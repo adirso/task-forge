@@ -1,9 +1,9 @@
-import { Archive, Bell, ChevronDown, LayoutDashboard, Layers3, Plus, Search, Settings } from "lucide-react";
+import { Archive, Bell, ChevronDown, Inbox, LayoutDashboard, Layers3, Plus, Search, Settings } from "lucide-react";
 import { Avatar } from "../Avatar";
 import type { SidebarProps } from "./types";
 import styles from "./Sidebar.module.css";
 
-export function Sidebar({ projects, archivedProjects, showArchived, onToggleArchived, currentId, user, unreadCount, settingsActive, dashboardActive, onSearch, onNotifications, onSettings, onSelect, onCreate, onLogout, onReorder, onHome, className, onNavigate }: SidebarProps) {
+export function Sidebar({ projects, archivedProjects, showArchived, onToggleArchived, currentId, user, unreadCount, inboxCount, inboxActive, settingsActive, dashboardActive, onSearch, onNotifications, onInbox, onSettings, onSelect, onCreate, onLogout, onReorder, onHome, className, onNavigate }: SidebarProps) {
   function moveProject(sourceId: string, targetId: string) {
     if (sourceId === targetId) return;
     const next = [...projects]; const sourceIndex = next.findIndex((project) => project.id === sourceId); const targetIndex = next.findIndex((project) => project.id === targetId);
@@ -15,6 +15,7 @@ export function Sidebar({ projects, archivedProjects, showArchived, onToggleArch
       <div className="brand-lockup"><span className="brand-mark"><Layers3 /></span>TaskForge</div>
       <nav className="main-nav">
         <button className={dashboardActive ? "active" : ""} onClick={() => { onHome(); onNavigate?.(); }}><LayoutDashboard /><span>Home</span></button>
+        <button className={inboxActive ? "active" : ""} onClick={() => { onInbox(); onNavigate?.(); }} aria-label={`Needs you${inboxCount ? `, ${inboxCount} waiting` : ""}`}><Inbox /><span>Needs you</span>{inboxCount > 0 && <i>{inboxCount > 99 ? "99+" : inboxCount}</i>}</button>
         <button onClick={() => { onSearch(); onNavigate?.(); }}><Search /><span>Search</span><kbd>⌘ K</kbd></button>
         <button onClick={() => { onNotifications(); onNavigate?.(); }} aria-label={`Notifications${unreadCount ? `, ${unreadCount} unread` : ""}`}><Bell /><span>Notifications</span>{unreadCount > 0 && <i>{unreadCount > 99 ? "99+" : unreadCount}</i>}</button>
       </nav>

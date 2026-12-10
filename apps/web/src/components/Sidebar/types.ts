@@ -8,10 +8,13 @@ export type SidebarProps = {
   currentId: string | null;
   user: User;
   unreadCount: number;
+  inboxCount: number;
+  inboxActive: boolean;
   settingsActive: boolean;
   dashboardActive: boolean;
   onSearch: () => void;
   onNotifications: () => void;
+  onInbox: () => void;
   onSettings: () => void;
   onSelect: (id: string) => void;
   onCreate: () => void;

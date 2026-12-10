@@ -778,6 +778,27 @@ export interface Notification {
   taskNumber?: number | null;
 }
 
+export type InboxItemType = "AGENT_QUESTION" | "PLAN_APPROVAL" | "MERGE_DECISION" | "PENDING_DECISION" | "FAILED_RUN";
+
+export interface InboxItem {
+  id: string;
+  type: InboxItemType;
+  /** Why the item is waiting on the current user. */
+  reason: string;
+  /** The question, plan summary, or failure, when there is one. */
+  detail: string | null;
+  projectId: string;
+  projectKey: string;
+  projectName: string;
+  taskId: string;
+  taskNumber: number;
+  taskTitle: string;
+  waitingSince: string;
+  /** Set for run-backed items, so a question can be answered in place. */
+  runId: string | null;
+  controlVersion: number | null;
+}
+
 export interface TaskSearchResult extends Task {
   projectName: string;
   projectKey: string;

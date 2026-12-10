@@ -15,6 +15,7 @@ import { projectRoutes } from "./routes/projects.js";
 import { taskRoutes } from "./routes/tasks.js";
 import { userRoutes } from "./routes/users.js";
 import { notificationRoutes } from "./routes/notifications.js";
+import { inboxRoutes } from "./routes/inbox.js";
 import { searchRoutes } from "./routes/search.js";
 import { contextRoutes } from "./routes/context.js";
 import { phaseRoutes } from "./routes/phases.js";
@@ -90,6 +91,7 @@ export async function buildApp(options: { startWebhookDispatcher?: boolean; forc
   await app.register(taskRoutes, { prefix: "/api" });
   await app.register(userRoutes, { prefix: "/api/users" });
   await app.register(notificationRoutes, { prefix: "/api/notifications" });
+  await app.register(inboxRoutes, { prefix: "/api/inbox" });
   await app.register(searchRoutes, { prefix: "/api/search" });
   await app.register(contextRoutes, { prefix: "/api/context" });
   await app.register(phaseRoutes, { prefix: "/api" });

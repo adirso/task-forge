@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { phaseBranchName, type Notification, type Phase, type Project, type Tag, type Task, type TaskCreate, type TaskPriority, type TaskSearchResult, type TaskStatus, type User } from "@taskforge/contracts";
-import { Archive, BarChart3, Bell, Filter, Flag, Kanban, LayoutList, Link2, Menu, Search, Settings, Tag as TagIcon, X, Zap } from "lucide-react";
+import { phaseBranchName, type InboxItem, type Notification, type Phase, type Project, type Tag, type Task, type TaskCreate, type TaskPriority, type TaskSearchResult, type TaskStatus, type User } from "@taskforge/contracts";
+import { Archive, BarChart3, Bell, Filter, Flag, Inbox, Kanban, LayoutList, Link2, Menu, Search, Settings, Tag as TagIcon, X, Zap } from "lucide-react";
 import { api, ApiError } from "./lib/api";
 import { Login } from "./pages/Login";
 import { Sidebar } from "./components/Sidebar";
@@ -20,13 +20,16 @@ import { LogoutConfirmModal } from "./components/LogoutConfirmModal";
 import { AutomationsPage } from "./pages/AutomationsPage";
 import { ProjectDashboardPage } from "./pages/ProjectDashboardPage";
 import { DashboardPage } from "./pages/DashboardPage";
+import { InboxPage } from "./pages/InboxPage";
 import { MultiFilterDropdown } from "./components/MultiFilterDropdown";
 import { PhaseMergeModal } from "./components/PhaseMergeModal";
 import { boardPhaseQueryValue, resolveBoardPhase } from "./lib/boardPhase";
+import { createLatestOnly } from "./lib/inbox";
 import { priorityMeta, statusMeta } from "./lib/ui";
 import styles from "./App.module.css";
 
 type DefaultView = "board" | "list";
+const INBOX_REFRESH_MS = 30_000;
 type View = DefaultView | "dashboard" | "phases" | "automations";
 
 export default function App() {
@@ -59,6 +62,12 @@ export default function App() {
   const [showNotifications, setShowNotifications] = useState(false);
   const [showSearch, setShowSearch] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
+  const [showInbox, setShowInbox] = useState(() => {
+    const params = new URLSearchParams(window.location.search);
+    return params.get("view") === "inbox" && !params.has("project") && !params.has("task");
+  });
+  const [inboxItems, setInboxItems] = useState<InboxItem[] | null>(null);
+  const [inboxFailed, setInboxFailed] = useState(false);
   const [textSize, setTextSize] = useState<"comfortable" | "large">(() => localStorage.getItem("taskforge_text_size") === "large" ? "large" : "comfortable");
   const [showDeleteProject, setShowDeleteProject] = useState(false);
   const [showArchiveProject, setShowArchiveProject] = useState(false);
@@ -81,6 +90,10 @@ export default function App() {
     setBoardPhaseId(resolveBoardPhase(phaseData.phases, phaseRef)?.id ?? null);
     return { project, tasks: taskData.tasks, phases: phaseData.phases };
   }, []);
+
+  const applyInbox = useMemo(() => createLatestOnly<InboxItem[]>(setInboxItems), []);
+  const refreshInbox = useCallback(() => applyInbox(async () => (await api.inbox()).items)
+    .then(() => setInboxFailed(false), () => setInboxFailed(true)), [applyInbox]);
 
   const loadWorkspace = useCallback(async () => {
     const [{ user: me }, { projects: projectList }, notificationData] = await Promise.all([api.me(), api.projects(), api.notifications()]);
@@ -109,6 +122,21 @@ export default function App() {
     if (!localStorage.getItem("taskforge_token")) { setLoading(false); return; }
     loadWorkspace().catch((error) => { if (error instanceof ApiError && error.status === 401) localStorage.removeItem("taskforge_token"); }).finally(() => setLoading(false));
   }, [loadWorkspace]);
+
+  const userId = user?.id;
+  useEffect(() => {
+    if (!userId) return;
+    let active = true;
+    void refreshInbox();
+    function poll() {
+      if (document.hidden) return;
+      void refreshInbox();
+      api.notifications().then((data) => { if (active) setNotifications(data.notifications); }).catch(() => undefined);
+    }
+    const timer = window.setInterval(poll, INBOX_REFRESH_MS);
+    document.addEventListener("visibilitychange", poll);
+    return () => { active = false; window.clearInterval(timer); document.removeEventListener("visibilitychange", poll); };
+  }, [userId, refreshInbox]);
 
   useEffect(() => {
     function handleShortcut(event: KeyboardEvent) {
@@ -140,6 +168,9 @@ export default function App() {
     if (showSettings) {
       if (!url.searchParams.get("settings")) url.searchParams.set("settings", "account");
       url.searchParams.delete("project"); url.searchParams.delete("task"); url.searchParams.delete("phase"); url.searchParams.delete("view");
+    } else if (showInbox) {
+      for (const param of ["settings", "agent", "agentTab", "project", "task", "phase"]) url.searchParams.delete(param);
+      url.searchParams.set("view", "inbox");
     } else if (currentProject) {
       url.searchParams.delete("settings");
       url.searchParams.delete("agent");
@@ -163,14 +194,16 @@ export default function App() {
     if (showArchived && !showSettings) url.searchParams.set("projects", "archived");
     else url.searchParams.delete("projects");
     window.history.replaceState({}, "", url);
-  }, [user, showSettings, currentProject, selectedTask, view, boardPhaseId, phases, showArchived]);
+  }, [user, showSettings, showInbox, currentProject, selectedTask, view, boardPhaseId, phases, showArchived]);
 
   async function login(email: string, password: string) {
     const result = await api.login(email, password);
     localStorage.setItem("taskforge_token", result.token); setUser(result.user); setLoading(true);
     await loadWorkspace(); setLoading(false);
   }
-  function logout() { localStorage.removeItem("taskforge_token"); setUser(null); setProjects([]); setArchivedProjects([]); setCurrentProject(null); setShowLogoutConfirm(false); }
+  function logout() { localStorage.removeItem("taskforge_token"); setUser(null); setProjects([]); setArchivedProjects([]); setCurrentProject(null); setInboxItems(null); setShowInbox(false); setShowLogoutConfirm(false); }
+  function leaveWorkspacePages() { setShowSettings(false); setShowInbox(false); }
+  function openInbox() { setShowSettings(false); setSelectedTask(null); setNewTaskStatus(null); setShowInbox(true); void refreshInbox(); }
   function flash(message: string) { setToast(message); window.setTimeout(() => setToast(""), 2600); }
 
   const visibleTasks = useMemo(() => tasks.filter((task) => {
@@ -245,7 +278,7 @@ export default function App() {
     setSelectedTask(null); flash("Task deleted");
   }
   async function createProject(input: { sourceProjectId?: string; key: string; name: string; description: string; repoUrl: string | null; localRepoPath: string | null; color: string }) {
-    const { project } = await api.createProject(input); setProjects((items) => [project, ...items]); setShowArchived(false); setShowSettings(false); await loadProject(project.id); flash(input.sourceProjectId ? "Project created with members, automations, and workflow settings copied" : "Project created");
+    const { project } = await api.createProject(input); setProjects((items) => [project, ...items]); setShowArchived(false); leaveWorkspacePages(); await loadProject(project.id); flash(input.sourceProjectId ? "Project created with members, automations, and workflow settings copied" : "Project created");
   }
   async function updateProject(input: { name: string; description: string; repoUrl: string | null; localRepoPath: string | null; color: string; availableStatuses: TaskStatus[]; defaultStatus: TaskStatus; agentWorkflow?: import("@taskforge/contracts").AgentWorkflow | null; hiddenEmptyStatuses?: TaskStatus[]; mergeTarget?: "main" | "phase"; dependencyResolutionStatuses?: import("@taskforge/contracts").DependencyResolutionStatus[]; reviewPolicy?: import("@taskforge/contracts").ProjectReviewPolicy }) {
     if (!currentProject) return;
@@ -267,7 +300,7 @@ export default function App() {
       const { notification: updated } = await api.readNotification(notification.id);
       setNotifications((items) => items.map((item) => item.id === updated.id ? updated : item));
     }
-    if (notification.projectId) { setShowSettings(false); await loadProject(notification.projectId); }
+    if (notification.projectId) { leaveWorkspacePages(); await loadProject(notification.projectId); }
     if (notification.taskId) {
       try { const { task } = await api.task(notification.taskId); setSelectedTask(task); }
       catch { flash("The related task is no longer available"); }
@@ -281,7 +314,7 @@ export default function App() {
   }
   async function openSearchResult(task: TaskSearchResult) {
     await loadProject(task.projectId);
-    setShowSettings(false);
+    leaveWorkspacePages();
     setSelectedTask(task);
     setShowSearch(false);
   }
@@ -335,19 +368,20 @@ export default function App() {
   const members = currentProject?.members ?? allUsers.filter((candidate) => candidate.id === user.id);
   return (
     <div className={`app-shell ${styles.root}`}>
-      <Sidebar projects={projects} archivedProjects={archivedProjects} showArchived={showArchived} onToggleArchived={() => setShowArchived((shown) => !shown)} currentId={showSettings ? null : currentProject?.id ?? null} user={user} unreadCount={notifications.filter((item) => !item.readAt).length} settingsActive={showSettings} dashboardActive={!showSettings && !currentProject} onSearch={() => setShowSearch(true)} onNotifications={() => setShowNotifications((shown) => !shown)} onSettings={() => { setSelectedTask(null); setShowSettings(true); }} onSelect={(id) => { setShowSettings(false); setSelectedTask(null); loadProject(id).catch(() => flash("Could not load project")); }} onCreate={() => { setShowSettings(false); setShowProjectModal(true); }} onLogout={() => setShowLogoutConfirm(true)} onReorder={(projectIds) => reorderProjects(projectIds).catch(() => undefined)} onHome={() => { setShowSettings(false); setCurrentProject(null); setSelectedTask(null); }} />
+      <Sidebar projects={projects} archivedProjects={archivedProjects} showArchived={showArchived} onToggleArchived={() => setShowArchived((shown) => !shown)} currentId={showSettings || showInbox ? null : currentProject?.id ?? null} user={user} unreadCount={notifications.filter((item) => !item.readAt).length} inboxCount={inboxItems?.length ?? 0} inboxActive={showInbox && !showSettings} onInbox={openInbox} settingsActive={showSettings} dashboardActive={!showSettings && !showInbox && !currentProject} onSearch={() => setShowSearch(true)} onNotifications={() => setShowNotifications((shown) => !shown)} onSettings={() => { setSelectedTask(null); setShowSettings(true); }} onSelect={(id) => { leaveWorkspacePages(); setSelectedTask(null); loadProject(id).catch(() => flash("Could not load project")); }} onCreate={() => { leaveWorkspacePages(); setShowProjectModal(true); }} onLogout={() => setShowLogoutConfirm(true)} onReorder={(projectIds) => reorderProjects(projectIds).catch(() => undefined)} onHome={() => { leaveWorkspacePages(); setCurrentProject(null); setSelectedTask(null); }} />
       {showMobileNav && <button className="mobile-nav-scrim" type="button" aria-label="Close navigation menu" onClick={() => setShowMobileNav(false)} />}
-      <Sidebar className={`mobile-sidebar${showMobileNav ? " mobile-open" : ""}`} onNavigate={() => setShowMobileNav(false)} projects={projects} archivedProjects={archivedProjects} showArchived={showArchived} onToggleArchived={() => setShowArchived((shown) => !shown)} currentId={showSettings ? null : currentProject?.id ?? null} user={user} unreadCount={notifications.filter((item) => !item.readAt).length} settingsActive={showSettings} dashboardActive={!showSettings && !currentProject} onSearch={() => setShowSearch(true)} onNotifications={() => setShowNotifications((shown) => !shown)} onSettings={() => { setSelectedTask(null); setShowSettings(true); }} onSelect={(id) => { setShowSettings(false); setSelectedTask(null); loadProject(id).catch(() => flash("Could not load project")); }} onCreate={() => { setShowSettings(false); setShowProjectModal(true); }} onLogout={() => setShowLogoutConfirm(true)} onReorder={(projectIds) => reorderProjects(projectIds).catch(() => undefined)} onHome={() => { setShowSettings(false); setCurrentProject(null); setSelectedTask(null); }} />
+      <Sidebar className={`mobile-sidebar${showMobileNav ? " mobile-open" : ""}`} onNavigate={() => setShowMobileNav(false)} projects={projects} archivedProjects={archivedProjects} showArchived={showArchived} onToggleArchived={() => setShowArchived((shown) => !shown)} currentId={showSettings || showInbox ? null : currentProject?.id ?? null} user={user} unreadCount={notifications.filter((item) => !item.readAt).length} inboxCount={inboxItems?.length ?? 0} inboxActive={showInbox && !showSettings} onInbox={openInbox} settingsActive={showSettings} dashboardActive={!showSettings && !showInbox && !currentProject} onSearch={() => setShowSearch(true)} onNotifications={() => setShowNotifications((shown) => !shown)} onSettings={() => { setSelectedTask(null); setShowSettings(true); }} onSelect={(id) => { leaveWorkspacePages(); setSelectedTask(null); loadProject(id).catch(() => flash("Could not load project")); }} onCreate={() => { leaveWorkspacePages(); setShowProjectModal(true); }} onLogout={() => setShowLogoutConfirm(true)} onReorder={(projectIds) => reorderProjects(projectIds).catch(() => undefined)} onHome={() => { leaveWorkspacePages(); setCurrentProject(null); setSelectedTask(null); }} />
       <main className="workspace">
         <header className="mobile-topbar">
           <button type="button" className="mobile-topbar-menu" aria-label="Open navigation menu" onClick={() => setShowMobileNav(true)}><Menu /></button>
           <strong>TaskForge</strong>
           <div>
             <button type="button" className="mobile-topbar-icon" aria-label="Search" onClick={() => setShowSearch(true)}><Search /></button>
+            <button type="button" className="mobile-topbar-icon" aria-label={`Needs you${inboxItems?.length ? `, ${inboxItems.length} waiting` : ""}`} onClick={openInbox}><Inbox />{Boolean(inboxItems?.length) && <i>{inboxItems!.length}</i>}</button>
             <button type="button" className="mobile-topbar-icon" aria-label="Notifications" onClick={() => setShowNotifications(true)}><Bell />{notifications.some((item) => !item.readAt) && <i>{notifications.filter((item) => !item.readAt).length}</i>}</button>
           </div>
         </header>
-        {showSettings ? <SettingsPage user={user} users={allUsers} defaultView={localStorage.getItem("taskforge_default_view") === "list" ? "list" : "board"} textSize={textSize} onUserUpdated={(updated) => { setUser(updated); setAllUsers((items) => items.map((item) => item.id === updated.id ? updated : item)); }} onAgentCreated={(created) => setAllUsers((items) => [...items, created])} onAgentUpdated={(updated) => { setAllUsers((items) => items.map((item) => item.id === updated.id ? updated : item)); setTasks((items) => items.map((task) => task.assigneeId === updated.id ? { ...task, assignee: updated } : task)); }} onAgentDeleted={(id) => setAllUsers((items) => items.filter((item) => item.id !== id))} onDefaultViewChange={changeDefaultView} onTextSizeChange={changeTextSize} /> : currentProject ? <>
+        {showSettings ? <SettingsPage user={user} users={allUsers} defaultView={localStorage.getItem("taskforge_default_view") === "list" ? "list" : "board"} textSize={textSize} onUserUpdated={(updated) => { setUser(updated); setAllUsers((items) => items.map((item) => item.id === updated.id ? updated : item)); }} onAgentCreated={(created) => setAllUsers((items) => [...items, created])} onAgentUpdated={(updated) => { setAllUsers((items) => items.map((item) => item.id === updated.id ? updated : item)); setTasks((items) => items.map((task) => task.assigneeId === updated.id ? { ...task, assignee: updated } : task)); }} onAgentDeleted={(id) => setAllUsers((items) => items.filter((item) => item.id !== id))} onDefaultViewChange={changeDefaultView} onTextSizeChange={changeTextSize} /> : showInbox ? <InboxPage items={inboxItems} loadFailed={inboxFailed} onRefresh={() => { void refreshInbox(); }} onResolved={(id) => { setInboxItems((items) => items?.filter((item) => item.id !== id) ?? null); void refreshInbox(); }} /> : currentProject ? <>
           <header className="project-header">
             <div className="breadcrumbs"><span>{currentProject.archivedAt ? "Archived projects" : "Projects"}</span><span>/</span><strong>{currentProject.name}</strong>{currentProject.archivedAt && <span className="project-archived-badge" title={`Archived ${new Date(currentProject.archivedAt).toLocaleDateString()}`}><Archive /> Archived</span>}</div>
             <div className="project-title-row">
