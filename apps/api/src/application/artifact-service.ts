@@ -8,6 +8,7 @@ import type { RepositorySet, UnitOfWork } from "./repositories.js";
 export const MAX_AGENT_ARTIFACT_BYTES = 5 * 1024 * 1024;
 export const MAX_AGENT_ARTIFACTS_PER_RUN = 100;
 const textMedia = /^(text\/|application\/(json|xml|yaml|x-yaml)|image\/svg\+xml)/i;
+const captureMedia = new Set(["image/png", "image/jpeg", "image/webp", "video/mp4", "video/webm"]);
 const secret = /(authorization\s*:\s*bearer\s+|["']?\b(?:token|password|secret|api[_-]?key)["']?\s*[=:]\s*["']?)([^\s,;"'}]+)/gi;
 const token = /\b(?:tfr?|sk|whsec)_[A-Za-z0-9_-]+\b/g;
 
@@ -22,7 +23,8 @@ function decode(input: AgentArtifactCreate) {
   const dataUrl = input.data.match(/^data:([^;]+);base64,([\s\S]+)$/);
   if (dataUrl && dataUrl[1]?.toLowerCase() !== input.mediaType.toLowerCase()) throw new ValidationError("Artifact data URL media type does not match mediaType");
   const encoded = (dataUrl?.[2] ?? input.data).replace(/\s/g, "");
-  if (!/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(encoded)) throw new ValidationError("Artifact data must be valid base64");
+  // A repeated group overflows the regex stack on multi-megabyte payloads, so check the length separately.
+  if (encoded.length % 4 || !/^[A-Za-z0-9+/]*={0,2}$/.test(encoded)) throw new ValidationError("Artifact data must be valid base64");
   const original = Buffer.from(encoded, "base64");
   if (!original.length || original.length > MAX_AGENT_ARTIFACT_BYTES) throw new ValidationError("Agent artifacts must be between 1 byte and 5 MB");
   const payloadHash = createHash("sha256").update(original).digest("hex");
@@ -31,7 +33,7 @@ function decode(input: AgentArtifactCreate) {
 }
 function validateMedia(input: AgentArtifactCreate) {
   const mediaType = input.mediaType.toLowerCase();
-  if (input.type === "SCREENSHOT" && !["image/png", "image/jpeg", "image/webp"].includes(mediaType)) throw new ValidationError("Screenshot artifacts must be PNG, JPEG, or WebP images");
+  if (input.type === "SCREENSHOT" && !captureMedia.has(mediaType)) throw new ValidationError("Screenshot artifacts must be PNG, JPEG, or WebP images, or MP4 or WebM recordings");
   if (input.type !== "SCREENSHOT" && !textMedia.test(mediaType)) throw new ValidationError("Structured agent artifacts must use a supported text or JSON media type");
   if (input.type === "COMMIT" && input.metadata.sha.toLowerCase() !== input.headSha.toLowerCase()) throw new ValidationError("Commit artifact SHA must match headSha");
 }

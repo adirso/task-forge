@@ -167,6 +167,8 @@ export const agentArtifactTypeSchema = z.enum([
 ]);
 const artifactSha = z.string().regex(/^[0-9a-f]{7,64}$/i);
 const artifactPath = z.string().trim().min(1).max(2048).refine((value) => !value.startsWith("/") && !value.split("/").includes(".."), "Artifact file paths must be repository-relative");
+export const captureStageSchema = z.enum(["BEFORE", "AFTER"]);
+export type CaptureStage = z.infer<typeof captureStageSchema>;
 const artifactCommon = {
   name: z.string().trim().min(1).max(180),
   headSha: artifactSha,
@@ -175,11 +177,11 @@ const artifactCommon = {
   payloadSha256: z.string().regex(/^[0-9a-f]{64}$/i).optional(),
 };
 export const agentArtifactCreateSchema = z.discriminatedUnion("type", [
-  z.object({ ...artifactCommon, type: z.literal("CHANGED_FILES"), metadata: z.object({ files: z.array(artifactPath).min(1).max(1_000) }).strict() }),
+  z.object({ ...artifactCommon, type: z.literal("CHANGED_FILES"), metadata: z.object({ files: z.array(artifactPath).min(1).max(1_000), added: z.array(artifactPath).max(1_000).optional() }).strict() }),
   z.object({ ...artifactCommon, type: z.literal("COMMIT"), metadata: z.object({ sha: artifactSha, message: z.string().trim().max(500).optional() }).strict() }),
   z.object({ ...artifactCommon, type: z.literal("TEST_RESULT"), metadata: z.object({ command: z.string().trim().min(1).max(1_000), status: z.enum(["PASS", "FAIL"]), durationMs: z.number().int().nonnegative().max(86_400_000).optional(), summary: z.string().trim().max(2_000).optional() }).strict() }),
   z.object({ ...artifactCommon, type: z.literal("COVERAGE"), metadata: z.object({ format: z.enum(["SUMMARY", "LCOV", "COBERTURA"]), lines: z.number().min(0).max(100).optional(), branches: z.number().min(0).max(100).optional(), functions: z.number().min(0).max(100).optional(), statements: z.number().min(0).max(100).optional() }).strict() }),
-  z.object({ ...artifactCommon, type: z.literal("SCREENSHOT"), metadata: z.object({ width: z.number().int().positive().max(20_000).optional(), height: z.number().int().positive().max(20_000).optional(), description: z.string().trim().max(1_000).optional() }).strict() }),
+  z.object({ ...artifactCommon, type: z.literal("SCREENSHOT"), metadata: z.object({ stage: captureStageSchema.optional(), width: z.number().int().positive().max(20_000).optional(), height: z.number().int().positive().max(20_000).optional(), description: z.string().trim().max(1_000).optional() }).strict() }),
   z.object({ ...artifactCommon, type: z.literal("TOOL_OUTCOME"), metadata: z.object({ tool: z.string().trim().min(1).max(160), status: z.enum(["PASS", "FAIL"]), summary: z.string().trim().max(2_000).optional() }).strict() }),
   z.object({ ...artifactCommon, type: z.literal("PROMPT"), metadata: z.object({ version: z.string().trim().min(1).max(120) }).strict() }),
   z.object({ ...artifactCommon, type: z.literal("MODEL"), metadata: z.object({ provider: z.string().trim().min(1).max(64), model: z.string().trim().min(1).max(120), version: z.string().trim().max(120).optional() }).strict() }),
@@ -192,6 +194,10 @@ export interface AgentArtifact {
   id: string; runId: string; taskId: string; projectId: string; headSha: string; type: AgentArtifactType;
   name: string; mediaType: string; size: number; contentHash: string; metadata: AgentArtifactMetadata;
   createdById: string; createdAt: string; downloadUrl: string;
+}
+/** Whether a capture shows the UI before or after the change; older captures only say so in their name. */
+export function captureStage(artifact: Pick<AgentArtifact, "name" | "metadata">): CaptureStage {
+  return (artifact.metadata as { stage?: CaptureStage }).stage ?? (/^before(?![a-z])/i.test(artifact.name) ? "BEFORE" : "AFTER");
 }
 
 export const agentPlanStatusSchema = z.enum(["PROPOSED", "APPROVED", "REJECTED"]);

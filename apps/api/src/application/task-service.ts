@@ -8,6 +8,7 @@ import type { TaskCreateInput, TaskFilters, TaskService, TaskUpdateInput } from 
 import { AutomationEngine, AutomationFailureError } from "./automation-service.js";
 import { decideFixEscalation, recordFixEscalation } from "./fix-escalation.js";
 import { createFixRun } from "./run-service.js";
+import { assertVisualProofForTask, withVisualProofRequest } from "./visual-proof.js";
 import { enqueueTaskStatusWebhook } from "./transition-effects.js";
 
 export class TaskApplicationService implements TaskService {
@@ -51,7 +52,7 @@ export class TaskApplicationService implements TaskService {
   }
 
   async update(context: RequestContext, taskId: string, input: TaskUpdateInput) {
-    return this.unitOfWork.run(async (repositories) => {
+    return withVisualProofRequest(this.unitOfWork, context, () => this.unitOfWork.run(async (repositories) => {
       const existing = await this.requireTask(repositories, taskId);
       await this.assertProjectAccess(repositories, context, existing.projectId);
       // Check field-level scopes when token has an explicit scope list
@@ -95,6 +96,10 @@ export class TaskApplicationService implements TaskService {
       const reviewStatuses = new Set<TaskStatus>(TASK_REVIEW_STATUSES);
       if (input.status && reviewStatuses.has(input.status) && !reviewStatuses.has(existing.status) && existing.creatorId !== context.actor.userId) await this.notify(repositories, existing.creatorId, { ...existing, ...task, title: input.title ?? existing.title }, context, "REVIEW_REQUESTED", "Review requested");
       const automated = await this.automationEngine.apply(repositories, context, existing, { ...task, updatedAt: now }, "TASK_UPDATED");
+      if (automated.status !== existing.status) {
+        const approvedStatus = (await repositories.projects.findById(existing.projectId))?.agentWorkflow?.approved ?? "APPROVED";
+        if (automated.status === approvedStatus) await assertVisualProofForTask(repositories, taskId);
+      }
       const escalated = automated.status !== existing.status ? await this.escalateFixRequest(repositories, context, automated, assigneeChanged && context.actor.kind === "HUMAN") : null;
       if (escalated) {
         // The escalated agent alone gets the fix; a second webhook would start the weaker one too.
@@ -104,7 +109,7 @@ export class TaskApplicationService implements TaskService {
       if (assigneeChanged && input.assigneeId && input.assigneeId !== context.actor.userId) await this.enqueueAssignmentWebhook(repositories, { ...task, assigneeId: input.assigneeId }, context);
       if (automated.status !== existing.status && automated.assigneeId !== context.actor.userId) await enqueueTaskStatusWebhook(repositories, automated, existing.status, context, runId ?? null, this.newId, this.now);
       return repositories.tasks.findById ? await repositories.tasks.findById(automated.id) ?? automated : automated;
-    }, (error) => this.persistAutomationFailure(error));
+    }, (error) => this.persistAutomationFailure(error)), this.now, this.newId);
   }
 
   async claimTask(context: ProjectContext, options?: { phaseId?: string | null; priority?: string; runId?: string | null }) {

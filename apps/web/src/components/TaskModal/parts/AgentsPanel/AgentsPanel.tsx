@@ -3,6 +3,7 @@ import { artifactProvenance, artifactTypeLabel } from "../../../../lib/agentArti
 import { canForceCycle } from "../../../../lib/cycleLimit";
 import { formatCountdown, getRunHealth, latestRunLog, runIsWaitingForInput, runLogs, runModelLabel } from "../../../../lib/runObservability";
 import type { AgentLog } from "../../../../lib/api";
+import { VisualProof } from "../VisualProof";
 import type { AgentsPanelProps } from "./types";
 import styles from "./AgentsPanel.module.css";
 
@@ -178,6 +179,7 @@ export function AgentsPanel({
               </div>
             ) : <p className={styles.runsEmpty}>No agent runs yet.</p>}
           </section>
+          <VisualProof artifacts={artifacts} />
           <section className={`${styles.artifacts} task-agent-artifacts`}>
             <div className="section-heading">
               <span><Paperclip /> Evidence &amp; provenance <b>{artifacts.length}</b></span>

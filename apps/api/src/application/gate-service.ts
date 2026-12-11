@@ -4,6 +4,7 @@ import type { TaskGateEntity } from "./models.js";
 import type { AgentArtifactType } from "@taskforge/contracts";
 import type { UnitOfWork } from "./repositories.js";
 import type { TaskGateService } from "./services.js";
+import { assertVisualProof, withVisualProofRequest } from "./visual-proof.js";
 import { enqueueTaskStatusWebhook } from "./transition-effects.js";
 
 const sha = (value: string) => /^[0-9a-f]{7,64}$/i.test(value);
@@ -39,7 +40,7 @@ export class TaskGateApplicationService implements TaskGateService {
   }
 
   async approve(context: RequestContext, taskId: string, headSha: string) {
-    return this.unitOfWork.run(async (r) => {
+    return withVisualProofRequest(this.unitOfWork, context, () => this.unitOfWork.run(async (r) => {
       const task = await r.tasks.findById(taskId); if (!task) throw new NotFoundError("Task"); const project = await this.authorize(r, context, task.projectId);
       if (context.actor.kind !== "AGENT" || !context.actor.tokenScopes?.includes("task:gate:approve")) throw new ForbiddenError("Only an agent with the task:gate:approve capability can approve a task gate");
       const policy = project.reviewPolicy;
@@ -49,17 +50,18 @@ export class TaskGateApplicationService implements TaskGateService {
       if (policy.requireIndependentReview && (!gate.implementationAgentId || gate.implementationAgentId === context.actor.userId)) throw new ForbiddenError("The implementing agent cannot approve its own work");
       if (policy.requireIndependentReview && await this.implementedEscalatedTask(r, taskId, context.actor.userId)) throw new ForbiddenError("The implementing agent cannot approve its own work");
       if (policy.allowedReviewerAgentIds.length && !policy.allowedReviewerAgentIds.includes(context.actor.userId)) throw new ForbiddenError("This agent is not allowed by the project review policy");
+      await assertVisualProof(r, taskId, headSha);
       const approved = await r.gates.approve(taskId, headSha, context.actor.userId, { requiredReviewerCount: policy.requiredReviewerCount, excludedReviewerId: policy.requireIndependentReview ? gate.implementationAgentId : null, allowedReviewerIds: policy.allowedReviewerAgentIds }, this.now()); if (!approved) throw new ValidationError("The PR head changed before approval");
       const eligibleReviewerCount = this.eligibleApprovals(approved, project.reviewPolicy).length;
       await r.activity.record({ projectId: task.projectId, taskId, actorId: context.actor.userId, action: "task.gate_approved", metadata: { headSha, requiredChecks: gate.requiredChecks, implementationRunId: gate.implementationRunId, reviewerCount: eligibleReviewerCount, requiredReviewerCount: policy.requiredReviewerCount } }); return approved;
-    });
+    }), this.now);
   }
 
   async merge(context: RequestContext, taskId: string, headSha: string) {
     return this.unitOfWork.run(async (r) => {
       const task = await r.tasks.findById(taskId); if (!task) throw new NotFoundError("Task"); const project = await this.authorize(r, context, task.projectId);
       if (context.actor.kind !== "HUMAN" || (context.actor.role !== "ADMIN" && context.actor.userId !== project.ownerId)) throw new ForbiddenError("Only a project owner or administrator can authorize a merge");
-      await this.requireReady(r, taskId, headSha); const gate = await r.gates.findByTask(taskId); if (!gate?.approvedHeadSha || gate.approvedHeadSha !== headSha) throw new ValidationError("A Codex approval for the current PR head is required before merging");
+      await this.requireReady(r, taskId, headSha); await assertVisualProof(r, taskId, headSha); const gate = await r.gates.findByTask(taskId); if (!gate?.approvedHeadSha || gate.approvedHeadSha !== headSha) throw new ValidationError("A Codex approval for the current PR head is required before merging");
       const eligibleApprovals = this.eligibleApprovals(gate, project.reviewPolicy);
       if (project.reviewPolicy.requireIndependentReview && !gate.implementationAgentId) throw new ValidationError("Independent review requires recorded implementation provenance for the current PR head");
       if (eligibleApprovals.length < project.reviewPolicy.requiredReviewerCount) throw new ValidationError(`The current review policy requires ${project.reviewPolicy.requiredReviewerCount} eligible agent approval(s)`);

@@ -2383,3 +2383,134 @@ test("escalation settings are validated, owner-only, and block removing the targ
   const cleared = await patch(f.ownerToken, null);
   assert.equal(cleared.json().project.escalationPolicy, null);
 });
+
+async function proofFixture(label: string) {
+  const f = await escalationFixture(label, null);
+  const statuses = [...f.project.availableStatuses, "PENDING_DECISION"];
+  await f.call(f.ownerToken, "PATCH", `/projects/${f.project.id}`, { availableStatuses: statuses });
+  const headSha = "a".repeat(40);
+  const run = (await f.call(f.ownerToken, "POST", `/tasks/${f.task.id}/runs`, { kind: "IMPLEMENTATION" })).run;
+  const { controlVersion } = (await f.call(f.inboxAgentToken, "POST", `/runs/${run.id}/claim`, { leaseMs: 60_000 })).run;
+  await f.call(f.inboxAgentToken, "PUT", `/runs/${run.id}/handoff`, { branch: "agent/proof", headSha, branchPublished: true, pullRequestUrl: "https://github.com/example/repo/pull/9", pullRequestTitle: "Proof", pullRequestState: "OPEN", status: "PUBLISHED", controlVersion });
+  await f.call(f.inboxAgentToken, "POST", `/runs/${run.id}/complete`, { status: "SUCCEEDED", controlVersion });
+  await f.call(f.ownerToken, "PUT", `/tasks/${f.task.id}/gate`, { headSha, requiredChecks: ["Quality"], checks: [{ name: "Quality", status: "PASS", headSha }] });
+  const { token: gateToken } = await f.call(f.adminToken, "POST", `/users/${f.reviewer.id}/tokens`, { name: "Gate", permissions: ["task:gate:approve"] });
+  const send = (token: string, method: "POST" | "PATCH", url: string, payload: object) => app.inject({ method, url: `/api${url}`, headers: { authorization: `Bearer ${token}` }, payload });
+  const approve = () => send(gateToken, "POST", `/tasks/${f.task.id}/gate/approve`, { headSha });
+  const upload = async (input: object) => (await f.call(f.ownerToken, "POST", `/runs/${run.id}/artifacts`, { headSha, mediaType: "application/json", data: Buffer.from(JSON.stringify(input)).toString("base64"), ...input })).artifact;
+  const changedFiles = (files: string[], added?: string[]) => upload({ type: "CHANGED_FILES", name: "Changed files", metadata: { files, ...(added ? { added } : {}) } });
+  const capture = (stage: "BEFORE" | "AFTER", input: object = {}) => upload({ type: "SCREENSHOT", name: `${stage} view`, mediaType: "image/png", metadata: { stage }, ...input });
+  const current = async () => (await f.call(f.ownerToken, "GET", `/tasks/${f.task.id}`)).task;
+  const fixRuns = async () => (await f.runs()).filter((item: { kind: string }) => item.kind === "FIX");
+  return { ...f, headSha, run, send, approve, upload, changedFiles, capture, current, fixRuns };
+}
+
+test("missing visual proof goes back to the implementer once, then to a human", async () => {
+  const f = await proofFixture("PRFONE");
+  await f.changedFiles(["apps/web/src/App.tsx"]);
+  await f.move("IN_REVIEW");
+  // The reviewer may be assigned by now; the request still belongs to the implementer.
+  await f.call(f.ownerToken, "PATCH", `/tasks/${f.task.id}`, { assigneeId: f.reviewer.id });
+
+  const first = await f.approve();
+  assert.equal(first.statusCode, 400, first.body);
+  assert.match(first.json().error, /"before" capture.*"after" capture/i);
+  assert.match(first.json().error, /returned to Inbox Agent/);
+  assert.equal((await f.current()).status, "FIX_NEEDED");
+  assert.equal((await f.current()).assigneeId, f.inboxAgentId);
+  const [fix, ...others] = await f.fixRuns();
+  assert.equal(others.length, 0);
+  assert.equal(fix.assignedAgentId, f.inboxAgentId);
+  const deliveries = await f.fixDeliveries();
+  // runKind lets Smithy start the fix while the reviewer's job for this task is still open.
+  assert.deepEqual(deliveries.map((item) => [item.agentId, item.payload.runId, (item.payload as { runKind?: string }).runKind]), [[f.inboxAgentId, fix.id, "FIX"]]);
+  const request = (await f.notes()).find((note) => /visual proof/i.test(note))!;
+  assert.match(request, /"stage":"BEFORE"/);
+  const pack = await f.call(f.ownerToken, "GET", `/runs/${fix.id}/context-pack`);
+  assert.match(JSON.stringify(pack), /visual proof/i, "the implementing agent sees what to capture");
+
+  // A repeated approval while the fix is pending changes nothing.
+  assert.equal((await f.approve()).statusCode, 400);
+  assert.equal((await f.current()).status, "FIX_NEEDED");
+
+  // Captures from another commit are not evidence for this one.
+  await f.capture("BEFORE", { headSha: "b".repeat(40) });
+  await f.capture("AFTER", { headSha: "b".repeat(40) });
+  await f.move("RE_REVIEW");
+  const second = await f.approve();
+  assert.equal(second.statusCode, 400, second.body);
+  assert.match(second.json().error, /human/i);
+  assert.equal((await f.current()).status, "PENDING_DECISION");
+  assert.equal((await f.fixRuns()).length, 1);
+  assert.ok((await f.inbox(f.ownerToken)).some((item) => item.type === "PENDING_DECISION"));
+  const { notifications } = await f.call(f.ownerToken, "GET", "/notifications");
+  assert.equal(notifications.filter((item: { type: string; taskId: string }) => item.type === "VISUAL_PROOF_MISSING" && item.taskId === f.task.id).length, 1);
+
+  await f.move("IN_REVIEW");
+  await f.capture("BEFORE");
+  const partial = await f.approve();
+  assert.match(partial.json().error, /"after" capture/);
+  assert.doesNotMatch(partial.json().error, /"before" capture/);
+  await f.move("IN_REVIEW");
+  await f.capture("AFTER");
+  const approved = await f.approve();
+  assert.equal(approved.statusCode, 200, approved.body);
+  assert.equal((await f.fixRuns()).length, 1);
+});
+
+test("changes without UI files are approved without captures", async () => {
+  const f = await proofFixture("PRFNON");
+  await f.changedFiles(["apps/api/src/app.ts", "README.md"]);
+  await f.move("IN_REVIEW");
+  const approved = await f.approve();
+  assert.equal(approved.statusCode, 200, approved.body);
+});
+
+test("approving by status requires the same visual proof", async () => {
+  const f = await proofFixture("PRFSTA");
+  await f.changedFiles(["web/New.tsx"], ["web/New.tsx"]);
+  await f.move("IN_REVIEW");
+  const denied = await f.send(f.reviewer.token, "PATCH", `/tasks/${f.task.id}`, { status: "APPROVED" });
+  assert.equal(denied.statusCode, 400, denied.body);
+  assert.match(denied.json().error, /"after" capture/);
+  assert.doesNotMatch(denied.json().error, /"before" capture/, "brand-new UI has no original to capture");
+  assert.equal((await f.current()).status, "FIX_NEEDED");
+  assert.equal((await f.fixRuns()).length, 1);
+  await f.move("RE_REVIEW");
+  await f.capture("AFTER");
+  assert.equal((await f.send(f.reviewer.token, "PATCH", `/tasks/${f.task.id}`, { status: "APPROVED" })).statusCode, 200);
+});
+
+test("a newer head without changed-files evidence does not skip visual proof", async () => {
+  const f = await proofFixture("PRFHED");
+  await f.call(f.ownerToken, "POST", `/runs/${f.run.id}/artifacts`, { type: "CHANGED_FILES", name: "Changed files", headSha: "c".repeat(40), mediaType: "application/json", data: "e30=", metadata: { files: ["src/App.css"] } });
+  await f.move("IN_REVIEW");
+  assert.match((await f.approve()).json().error, /"before" capture/);
+});
+
+test("a UI change nobody can be asked to fix goes straight to a human", async () => {
+  const f = await proofFixture("PRFHUM");
+  await f.changedFiles(["src/App.tsx"]);
+  await db.prepare("DELETE FROM project_members WHERE project_id = ? AND user_id = ?").run(f.project.id, f.inboxAgentId);
+  await f.call(f.ownerToken, "PATCH", `/tasks/${f.task.id}`, { assigneeId: null });
+  await f.move("IN_REVIEW");
+  assert.equal((await f.approve()).statusCode, 400);
+  assert.equal((await f.current()).status, "PENDING_DECISION");
+  assert.deepEqual(await f.fixRuns(), []);
+});
+
+test("recordings upload up to the 5 MB limit and stay private to the project", async () => {
+  const f = await proofFixture("PRFVID");
+  const bytes = Buffer.alloc(5 * 1024 * 1024, 7);
+  const artifact = await f.capture("AFTER", { mediaType: "video/mp4", data: bytes.toString("base64") });
+  const content = (token: string) => app.inject({ method: "GET", url: artifact.downloadUrl, headers: { authorization: `Bearer ${token}` } });
+  const allowed = await content(f.ownerToken);
+  assert.equal(allowed.statusCode, 200);
+  assert.equal(allowed.headers["content-type"], "video/mp4");
+  assert.equal(allowed.rawPayload.length, bytes.length);
+  await db.prepare("DELETE FROM project_members WHERE project_id = ? AND user_id = ?").run(f.project.id, f.outsiderId);
+  assert.equal((await content(f.outsiderToken)).statusCode, 403);
+  assert.equal((await app.inject({ method: "GET", url: artifact.downloadUrl })).statusCode, 401);
+  const tooBig = await f.send(f.ownerToken, "POST", `/runs/${f.run.id}/artifacts`, { type: "SCREENSHOT", name: "Big", headSha: f.headSha, mediaType: "video/mp4", data: Buffer.alloc(bytes.length + 1).toString("base64"), metadata: { stage: "AFTER" } });
+  assert.equal(tooBig.statusCode, 400, tooBig.body);
+});

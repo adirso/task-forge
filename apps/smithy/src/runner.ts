@@ -23,7 +23,7 @@ type RunContextPack = {
     repository?: { guidanceFiles?: string[]; relevantFiles?: string[] };
   };
 };
-type ContextResponse = { project: { id?: string; key: string; availableStatuses: string[]; localRepoPath?: string | null; agentWorkflow?: AgentWorkflow | null }; task: AgentEvent["task"] & { updates?: Array<{ body: string }>; findings?: TaskFinding[] } };
+type ContextResponse = { project: { id?: string; key: string; availableStatuses: string[]; localRepoPath?: string | null; mergeTarget?: "main" | "phase"; agentWorkflow?: AgentWorkflow | null }; task: AgentEvent["task"] & { updates?: Array<{ body: string }>; findings?: TaskFinding[] } };
 type WorktreeFactory = (repo: string, branch: string | null, taskId: string) => Promise<string>;
 
 // Legacy projects have no persisted mapping. Keep their historical routing
@@ -41,7 +41,27 @@ const LEGACY_AGENT_WORKFLOW: AgentWorkflow = {
 
 const noopWorktree: WorktreeFactory = async (repo) => repo;
 const readGit = promisify(execFile);
-const SMITHY_PROMPT_VERSION = "smithy-task-v1";
+const SMITHY_PROMPT_VERSION = "smithy-task-v2";
+const MAX_CHANGED_FILES_PER_ARTIFACT = 1_000;
+
+/** Everything the branch changes relative to the main branch, or null when the checkout cannot tell. */
+async function branchChanges(cwd: string): Promise<{ files: string[]; added: string[] } | null> {
+  const git = async (...args: string[]) => (await readGit("git", args, { cwd, maxBuffer: 32 * 1024 * 1024 })).stdout;
+  for (const base of ["origin/HEAD", "origin/main", "origin/master", "main", "master"]) {
+    try {
+      const mergeBase = (await git("merge-base", "HEAD", base)).trim();
+      // NUL-separated status/path pairs; renames are listed as a deletion plus an addition.
+      const fields = (await git("diff", "--name-status", "--no-renames", "-z", mergeBase, "HEAD")).split("\0");
+      const changes: { files: string[]; added: string[] } = { files: [], added: [] };
+      for (let index = 0; index + 1 < fields.length; index += 2) {
+        changes.files.push(fields[index + 1]!);
+        if (fields[index] === "A") changes.added.push(fields[index + 1]!);
+      }
+      return changes;
+    } catch { /* try the next base */ }
+  }
+  return null;
+}
 const artifactData = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("base64");
 
 type ProviderUsage = { inputTokens: number; outputTokens: number; costMicros: number; toolCalls: number };
@@ -203,6 +223,7 @@ export class SmithyRunner {
       "- Run completion is separate from task status: Smithy records the run result, but a successful run does not authorize or perform a task transition.",
     ];
     const configured = workflow ?? LEGACY_AGENT_WORKFLOW;
+    if (kind === "IMPLEMENTATION" || kind === "FIX") lines.push(`- UI changes cannot be approved without visual proof for the head SHA under review. POST each capture to /api/runs/${runId}/artifacts as type SCREENSHOT (PNG, JPEG, WebP, or a short MP4/WebM recording up to 5 MB): metadata {"stage":"AFTER"} for the changed UI, plus metadata {"stage":"BEFORE"} for the original UI when existing UI was edited. Upload both with the new head SHA, and repeat them after every later commit.`);
     if (kind === "IMPLEMENTATION") lines.push(transition(configured.implementationStart, "implementation start"), "- First make the implementation-start status transition, then edit and test the task.", `- Record changed-file, commit, test, coverage, screenshot, and tool evidence as applicable with POST /api/runs/${runId}/artifacts. Artifacts must use the final head SHA and base64 content; duplicate uploads are idempotent.`, "- Before requesting review, commit all changes, push the existing task branch, and create or update the pull request with the git/GitHub credentials available to you. Capture the exact pushed commit SHA and PR URL/title/state; never claim publication from a local branch alone.", `- Persist verified handoff evidence with PUT /api/runs/${runId}/handoff: include branch, pushed commit headSha, branchPublished=true, and pull-request URL/title/state. Retry idempotently if the callback fails; do not request review until it is accepted.`, `- If git, GitHub CLI, credentials, push, or PR creation fails, redact the diagnostic, record it in the agent log and task update, and leave the task in progress for recovery.`, transition(configured.reviewHandoff, "implementation handoff for review"));
     else if (kind === "FIX") lines.push(task.branch ? `- Fix needed mode: remain on the existing branch ${task.branch}; do not create or switch branches.` : "- Fix needed mode requires a configured existing task branch; stop before editing and ask the operator to set it. Never invent a branch.", `- Read the latest review findings from ${findings}, resolve and test each finding, then commit the fixes, push this same branch, and create or update the existing pull request. Capture the exact new head SHA and PR metadata.`, `- Persist the verified fix handoff with PUT /api/runs/${runId}/handoff using branchPublished=true, the pushed headSha, and pull-request URL/title/state; retry idempotently and request re-review only after it is accepted.`, "- If git/GitHub credentials, push, or PR publication fails, redact and record the actionable error and leave the task in fix progress for recovery.", transition(configured.fixStart, "fix start"), transition(configured.reReview, "fix handoff for re-review"));
     else if (kind === "RE_REVIEW") lines.push(`- Re-review mode: this task was previously reviewed. Read the latest findings from ${findings}, compare the current head against each finding and the Definition of done, and report remaining issues.`, `- Verify the task's canonical branch, pushed head SHA, and pull-request URL/state before reviewing; report missing or inconsistent publication evidence instead of assuming it is valid.`, transition(configured.reReview, "re-review start"), transition(configured.approved, "clean re-review approval"), transition(configured.fixNeeded, "remaining-finding fix request"), "- Do not assume approval or merge; report findings and evidence for the human/operator decision.");
@@ -387,6 +408,15 @@ export class SmithyRunner {
           { type: "EXECUTION_ENVIRONMENT", name: "Execution environment", metadata: { fingerprint: environmentFingerprint, platform: process.platform, architecture: process.arch, runtime: process.version }, value: environment },
         ];
         for (const artifact of provenance) await api.request(`/api/runs/${runId}/artifacts`, { method: "POST", body: JSON.stringify({ type: artifact.type, name: artifact.name, headSha, mediaType: "application/json", data: artifactData(artifact.value), metadata: artifact.metadata }) });
+      }
+      // TaskForge uses this list to decide whether the change needs before/after captures.
+      const changes = headSha && (kind === "IMPLEMENTATION" || kind === "FIX") && context.project.mergeTarget !== "phase" ? await branchChanges(cwd) : null;
+      for (let start = 0; changes && start < changes.files.length; start += MAX_CHANGED_FILES_PER_ARTIFACT) {
+        const files = changes.files.slice(start, start + MAX_CHANGED_FILES_PER_ARTIFACT);
+        const listed = new Set(files);
+        const metadata = { files, added: changes.added.filter((file) => listed.has(file)) };
+        // Older TaskForge versions reject the added list; that must not fail a finished run.
+        await api.request(`/api/runs/${runId}/artifacts`, { method: "POST", body: JSON.stringify({ type: "CHANGED_FILES", name: "Changed files", headSha, mediaType: "application/json", data: artifactData(metadata), metadata }) }).catch(() => appendLog("system", "callback", "Changed-file evidence could not be recorded."));
       }
       // A local branch is not proof that it was pushed. Only an explicit
       // provider callback may mark branchPublished/PUBLISHED.

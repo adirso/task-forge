@@ -1,0 +1,1 @@
+export { VisualProof } from "./VisualProof";
