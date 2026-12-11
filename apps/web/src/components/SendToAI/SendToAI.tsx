@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Check, Clipboard, ExternalLink, ShieldCheck, Sparkles, X } from "lucide-react";
 import { aiProviders, buildAIPrompt, buildTaskContextUrl, type AIProvider, type AIPromptMode } from "../../lib/aiPrompt";
+import { copyText } from "../../lib/clipboard";
 import type { SendToAIProps } from "./types";
 import styles from "./SendToAI.module.css";
 
@@ -33,7 +34,7 @@ export function SendToAI({ project, task, phaseNumber, initialMode, onClose }: S
   async function copy(value: string, kind: "prompt" | "link") {
     setError("");
     try {
-      await navigator.clipboard.writeText(value);
+      await copyText(value);
       setCopied(kind);
       window.setTimeout(() => setCopied(null), 1800);
     } catch {

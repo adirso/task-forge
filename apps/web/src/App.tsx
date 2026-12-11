@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { phaseBranchName, type InboxItem, type Notification, type Phase, type Project, type Tag, type Task, type TaskCreate, type TaskPriority, type TaskSearchResult, type TaskStatus, type User } from "@taskforge/contracts";
 import { Archive, BarChart3, Bell, Filter, Flag, Inbox, Kanban, LayoutList, Link2, Menu, Search, Settings, Tag as TagIcon, X, Zap } from "lucide-react";
 import { api, ApiError } from "./lib/api";
+import { copyText } from "./lib/clipboard";
 import { Login } from "./pages/Login";
 import { Sidebar } from "./components/Sidebar";
 import { BoardPage } from "./pages/BoardPage";
@@ -326,7 +327,7 @@ export default function App() {
     url.search = ""; url.searchParams.set("project", currentProject.key); url.searchParams.set("view", view);
     const phaseQuery = view === "board" ? boardPhaseQueryValue(selectedBoardPhase, activePhase) : null;
     if (phaseQuery) url.searchParams.set("phase", phaseQuery);
-    await navigator.clipboard.writeText(url.toString()); flash("Project link copied");
+    await copyText(url.toString()); flash("Project link copied");
   }
   async function deleteCurrentProject() {
     if (!currentProject) return;

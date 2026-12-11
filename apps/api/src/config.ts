@@ -1,6 +1,7 @@
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import dotenv from "dotenv";
+import { parseWebhookAllowedOrigins } from "./lib/webhook.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(here, "../../..");
@@ -21,6 +22,7 @@ export const config = {
     .filter(Boolean),
   isProduction: process.env.NODE_ENV === "production",
   trustedProxy: process.env.TRUST_PROXY === "true" ? true : (process.env.TRUST_PROXY ? process.env.TRUST_PROXY.split(",").map((value) => value.trim()).filter(Boolean) : false),
+  webhookAllowedOrigins: parseWebhookAllowedOrigins(process.env.WEBHOOK_ALLOWED_ORIGINS),
   loginRateLimitIp: Number(process.env.LOGIN_RATE_LIMIT_IP ?? 20),
   loginRateLimitAccount: Number(process.env.LOGIN_RATE_LIMIT_ACCOUNT ?? 8),
   sensitiveRateLimit: Number(process.env.SENSITIVE_RATE_LIMIT ?? 30),

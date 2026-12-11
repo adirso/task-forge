@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import type { ApiTokenMetadata } from "@taskforge/contracts";
 import { Activity, Bot, Check, HardDrive, Monitor, ShieldCheck, UserRound } from "lucide-react";
 import { api } from "../../lib/api";
+import { copyText } from "../../lib/clipboard";
 import { type AgentDetailTab, type SettingsTab, parseSettingsTab, readSettingsLocation, writeSettingsLocation } from "../../lib/settingsNav";
 import { AgentOpsPage } from "../AgentOpsPage";
 import { RevealTokenConfirmModal } from "../../components/RevealTokenConfirmModal";
@@ -273,7 +274,7 @@ export function SettingsPage({ user, users, defaultView, textSize, onUserUpdated
 
   async function copyToken() {
     try {
-      await navigator.clipboard.writeText(issuedToken);
+      await copyText(issuedToken);
       setCopied(true);
       window.setTimeout(() => setCopied(false), 1800);
     } catch {

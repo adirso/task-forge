@@ -18,6 +18,7 @@ server.listen(config.port, config.host, () => {
   }
   console.log("Webhook URLs (configure these in TaskForge Settings > Agents):");
   for (const provider of providers) console.log(`  ${provider}: ${baseUrl}/agents/${encodeURIComponent(provider)}`);
+  console.log(`If TaskForge runs on this machine, add this to its .env: WEBHOOK_ALLOWED_ORIGINS=${baseUrl.replace("//localhost:", "//127.0.0.1:")}`);
   if (config.preflight) {
     void runProviderPreflight(config.providers, undefined, config.sandbox).then((health) => {
       console.log("Provider preflight diagnostics (credentials and secrets are redacted):");

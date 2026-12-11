@@ -1,0 +1,37 @@
+# TaskForge API
+
+Interactive documentation is served at `http://127.0.0.1:4000/docs/` while the API runs.
+
+## API overview
+
+All application endpoints are under `/api`. Send either a human JWT or agent token as `Authorization: Bearer <credential>`.
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| `POST` | `/api/auth/login` | Exchange human credentials for a JWT |
+| `GET` | `/api/auth/me` | Resolve the current identity |
+| `GET/POST` | `/api/projects` | List or create projects |
+| `GET/PATCH/DELETE` | `/api/projects/:id` | Read, update, or owner/admin-delete a project |
+| `POST` | `/api/projects/:id/members` | Add a person or agent (owner/admin only) |
+| `DELETE` | `/api/projects/:id/members/:userId` | Remove a member and unassign their tasks (owner/admin only) |
+| `GET/POST` | `/api/projects/:id/tasks` | List or create project tasks |
+| `POST` | `/api/projects/:id/tasks/claim` | Atomically claim the next unassigned task whose dependencies satisfy the project policy |
+| `GET/POST` | `/api/projects/:id/phases` | List or create project phases |
+| `PATCH/DELETE` | `/api/phases/:id` | Activate, edit, or delete a phase |
+| `GET/PATCH/DELETE` | `/api/tasks/:id` | Read, update, or delete a task |
+| `GET/POST` | `/api/tasks/:id/updates` | Read or post task notes and progress updates |
+| `GET/POST` | `/api/tasks/:id/runs` | List or create autonomous agent runs |
+| `POST` | `/api/runs/:id/claim` | Claim a run lease |
+| `POST/DELETE` | `/api/runs/:id/credential` | Issue or revoke the current lease's task-scoped credential |
+| `POST` | `/api/runs/:id/heartbeat` | Renew a run lease |
+| `POST` | `/api/runs/:id/complete` | Complete, fail, or cancel a run |
+| `GET` | `/api/users` | List people and agents |
+| `POST` | `/api/users/agents` | Create an agent identity (admin) |
+| `POST/GET` | `/api/users/:id/tokens` | Issue or list token metadata |
+| `DELETE` | `/api/users/tokens/:id` | Revoke a token |
+| `GET` | `/api/inbox` | List everything waiting on the current user |
+| `GET` | `/api/notifications` | List notifications and unread count |
+| `PATCH` | `/api/notifications/:id/read` | Mark one notification as read |
+| `POST` | `/api/notifications/read-all` | Mark every notification as read |
+| `GET` | `/api/search?q=...` | Search accessible tasks across projects |
+| `GET` | `/api/context?project=TF&task=TF-4` | Resolve a shared project/task link without UUIDs |

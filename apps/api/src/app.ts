@@ -40,6 +40,7 @@ export async function buildApp(options: { startWebhookDispatcher?: boolean; forc
   const app = Fastify({ logger: !process.env.TEST, trustProxy: config.trustedProxy });
   app.decorate("securityRateLimiter", new RateLimiter(config.rateLimitWindowMs, config.sensitiveRateLimit, config.rateLimitMaxBackoffMs));
   const webhookDispatcher = new WebhookDispatcher(createUnitOfWork(db), (ciphertext) => decryptSecret(ciphertext, config.tokenEncryptionKey), {
+    allowedOrigins: config.webhookAllowedOrigins,
     logger: {
       info: (details, message) => app.log.info(details, message),
       warn: (details, message) => app.log.warn(details, message),
@@ -99,7 +100,7 @@ export async function buildApp(options: { startWebhookDispatcher?: boolean; forc
   await app.register(automationRoutes, { prefix: "/api" });
   await app.register(activityRoutes, { prefix: "/api/activity" });
   await app.register(dashboardRoutes, { prefix: "/api/dashboard" });
-  await app.register(runRoutes, { prefix: "/api", forceCycleOptions: options.forceCycleOptions });
+  await app.register(runRoutes, { prefix: "/api", forceCycleOptions: { allowedOrigins: config.webhookAllowedOrigins, ...options.forceCycleOptions } });
   await app.register(gateRoutes, { prefix: "/api" });
   await app.register(findingRoutes, { prefix: "/api" });
   await app.register(agentLogRoutes, { prefix: "/api" });

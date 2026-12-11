@@ -4,7 +4,7 @@ import { test } from "node:test";
 import type { RepositorySet, UnitOfWork } from "../src/application/repositories.js";
 import type { WebhookDeliveryEntity } from "../src/application/models.js";
 import type { WebhookDestination, WebhookRequest } from "../src/lib/webhook.js";
-import { requestWebhook, resolveWebhookDestination, WebhookDispatcher, verifyWebhookSignature } from "../src/lib/webhook.js";
+import { isExplicitlyUnsafeWebhookDestination, parseWebhookAllowedOrigins, requestWebhook, resolveWebhookDestination, WebhookDispatcher, verifyWebhookSignature } from "../src/lib/webhook.js";
 
 const secret = "whsec_test_signing_secret";
 
@@ -19,7 +19,7 @@ function delivery(): WebhookDeliveryEntity {
   };
 }
 
-function harness(input: { request?: WebhookRequest; resolveAddresses?: (hostname: string) => Promise<Array<{ address: string; family: 4 | 6 }>>; url?: string; maxAttempts?: number; timeoutMs?: number }) {
+function harness(input: { request?: WebhookRequest; resolveAddresses?: (hostname: string) => Promise<Array<{ address: string; family: 4 | 6 }>>; url?: string; maxAttempts?: number; timeoutMs?: number; allowedOrigins?: ReadonlySet<string> }) {
   let current = new Date("2026-08-23T10:00:00.000Z");
   let state = delivery();
   const logs: Record<string, unknown>[] = [];
@@ -40,7 +40,7 @@ function harness(input: { request?: WebhookRequest; resolveAddresses?: (hostname
   } as unknown as RepositorySet;
   const unitOfWork: UnitOfWork = { run: (work) => work(repositories) };
   const dispatcher = new WebhookDispatcher(unitOfWork, () => secret, {
-    request: input.request ?? (async () => ({ status: 204 })), resolveAddresses: input.resolveAddresses ?? (async () => [{ address: "93.184.216.34", family: 4 }]), now: () => new Date(current), maxAttempts: input.maxAttempts,
+    allowedOrigins: input.allowedOrigins, request: input.request ?? (async () => ({ status: 204 })), resolveAddresses: input.resolveAddresses ?? (async () => [{ address: "93.184.216.34", family: 4 }]), now: () => new Date(current), maxAttempts: input.maxAttempts,
     timeoutMs: input.timeoutMs ?? 50, retryBaseMs: 1_000, retryMaxMs: 4_000,
     logger: { info: (details) => logs.push(details), warn: (details) => logs.push(details) },
   });
@@ -198,4 +198,36 @@ test("transport pins the vetted address, does not follow redirects, and discards
   } finally {
     await Promise.all([new Promise<void>((resolve, reject) => source.close((error) => error ? reject(error) : resolve())), new Promise<void>((resolve, reject) => target.close((error) => error ? reject(error) : resolve()))]);
   }
+});
+
+test("an allowed local origin is accepted and every other local destination stays blocked", async () => {
+  const allowed = parseWebhookAllowedOrigins(" http://127.0.0.1:4500 , http://192.168.1.140:4500/ ");
+  for (const url of ["http://127.0.0.1:4500/agents/codex", "http://2130706433:4500/agents/codex", "http://192.168.1.140:4500/agents/claude"]) {
+    assert.equal(isExplicitlyUnsafeWebhookDestination(url, allowed), false, url);
+    assert.equal((await resolveWebhookDestination(url, undefined, allowed)).addresses.length, 1, url);
+  }
+  for (const url of ["http://127.0.0.1:4000/api", "http://127.0.0.1/agents/codex", "https://127.0.0.1:4500/agents/codex", "http://127.0.0.2:4500/agents/codex", "http://192.168.1.1:4500/hook", "http://user:pass@127.0.0.1:4500/hook"]) {
+    await assert.rejects(() => resolveWebhookDestination(url, undefined, allowed), /not allowed/, url);
+  }
+  // A public name that resolves to the allowed address is still rebinding.
+  await assert.rejects(() => resolveWebhookDestination("http://rebind.example:4500/hook", async () => [{ address: "127.0.0.1", family: 4 }], allowed), /not allowed/);
+});
+
+test("allowed origins must be exact local IP origins", () => {
+  assert.equal(parseWebhookAllowedOrigins(undefined).size, 0);
+  assert.equal(parseWebhookAllowedOrigins("").size, 0);
+  assert.deepEqual([...parseWebhookAllowedOrigins("http://[::1]:4500")], ["http://[::1]:4500"]);
+  for (const value of ["127.0.0.1:4500", "*", "http://localhost:4500", "http://runner.internal:4500", "http://169.254.169.254", "http://0.0.0.0:4500", "http://93.184.216.34", "ftp://127.0.0.1", "http://127.0.0.1:4500/agents", "http://user:pass@127.0.0.1:4500"]) {
+    assert.throws(() => parseWebhookAllowedOrigins(value), /WEBHOOK_ALLOWED_ORIGINS/, value);
+  }
+});
+
+test("dispatcher delivers to an allowed local runner", async () => {
+  const fixture = harness({ url: "http://127.0.0.1:4500/agents/codex", allowedOrigins: parseWebhookAllowedOrigins("http://127.0.0.1:4500") });
+  await fixture.dispatcher.tick();
+  assert.equal(fixture.state().status, "DELIVERED");
+
+  const blocked = harness({ url: "http://127.0.0.1:4500/agents/codex" });
+  await blocked.dispatcher.tick();
+  assert.equal(blocked.state().lastError, "Webhook destination is not allowed");
 });

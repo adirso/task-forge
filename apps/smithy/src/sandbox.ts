@@ -1,5 +1,6 @@
 import { constants } from "node:fs";
 import { access, realpath } from "node:fs/promises";
+import { realpathSync } from "node:fs";
 import path from "node:path";
 
 export type SandboxMode = "required" | "disabled";
@@ -139,10 +140,17 @@ const exists = async (candidate: string) => { try { await access(candidate); ret
 const quote = (value: string) => JSON.stringify(value);
 const uniquePaths = (values: string[]) => [...new Set(values.map((value) => path.resolve(value)))].sort((left, right) => left.length - right.length);
 
+/** The macOS sandbox matches real paths, but /tmp and /var are symlinks; keep both spellings. */
+const realPath = (value: string): string => {
+  try { return realpathSync(value); }
+  catch { const parent = path.dirname(value); return parent === value ? value : path.join(realPath(parent), path.basename(value)); }
+};
+const withRealPaths = (values: string[]) => uniquePaths(values.flatMap((value) => [value, realPath(path.resolve(value))]));
+
 function macProfile(cwd: string, executable: string, policy: SandboxPolicy, extraReadPaths: string[], extraWritePaths: string[], denyWritePaths: string[]) {
-  const readPaths = uniquePaths(["/System", "/usr", "/bin", "/sbin", "/Library", "/private/etc", path.dirname(executable), cwd, ...policy.readPaths, ...extraReadPaths]);
-  const writePaths = uniquePaths([cwd, process.env.TMPDIR ?? "/private/tmp", ...policy.writePaths, ...extraWritePaths]);
-  const deniedWrites = uniquePaths(denyWritePaths);
+  const writePaths = withRealPaths([cwd, process.env.TMPDIR ?? "/private/tmp", ...policy.writePaths, ...extraWritePaths]);
+  const readPaths = withRealPaths(["/System", "/usr", "/bin", "/sbin", "/Library", "/private/etc", "/private/var/db/timezone", path.dirname(executable), ...writePaths, ...policy.readPaths, ...extraReadPaths]);
+  const deniedWrites = withRealPaths(denyWritePaths);
   const network = policy.networkAllow.length === 0
     ? []
     : policy.networkAllow[0] === "*"
@@ -159,6 +167,10 @@ function macProfile(cwd: string, executable: string, policy: SandboxPolicy, extr
     // avoid the unrestricted mach-lookup capability.
     ...["com.apple.cfprefsd.agent", "com.apple.SecurityServer", "com.apple.trustd.agent", "com.apple.system.logger", "com.apple.system.opendirectoryd.libinfo", "com.apple.dnssd.service"].map((service) => `(allow mach-lookup (global-name ${quote(service)}))`),
     "(allow file-read-metadata)",
+    // macOS aborts every process that cannot read the root directory entry; this exposes only its listing.
+    "(allow file-read* (literal \"/\"))",
+    `(allow file-read* ${["/dev/null", "/dev/zero", "/dev/random", "/dev/urandom", "/dev/tty", "/dev/autofs_nowait", "/dev/dtracehelper"].map((device) => `(literal ${quote(device)})`).join(" ")})`,
+    `(allow file-write* ${["/dev/null", "/dev/zero", "/dev/tty", "/dev/dtracehelper"].map((device) => `(literal ${quote(device)})`).join(" ")})`,
     `(allow file-read* ${readPaths.map((entry) => `(subpath ${quote(entry)})`).join(" ")})`,
     `(allow file-write* ${writePaths.map((entry) => `(subpath ${quote(entry)})`).join(" ")})`,
     ...deniedWrites.map((entry) => `(deny file-write* (literal ${quote(entry)}) (subpath ${quote(entry)}))`),

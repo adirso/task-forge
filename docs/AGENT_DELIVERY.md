@@ -1,0 +1,63 @@
+# Agent delivery
+
+How TaskForge runs, reviews, and proves agent work. Back to the [README](../README.md).
+
+## Autonomous delivery handoff states
+
+Smithy persists handoff evidence by `runId`. `IN_PROGRESS` with a pending handoff means work or recovery is active; a failed handoff exposes a redacted publication or credential error for retry. `PUBLISHED` records the pushed branch, head SHA, and pull-request metadata, and is required before `READY_FOR_REVIEW`. Restarts and reassignment reuse the existing branch and run evidence, while duplicate callbacks are safe to retry. Review approval and merge remain separate human-authorized steps; a successful provider run never implies `APPROVED` or `DONE`.
+
+New projects require independent agent review by default. Project owners can configure the required reviewer count and optionally restrict approval to selected agent members in project settings. Task gates bind the implementation run, implementing agent, reviewer approvals, and CI evidence to one head SHA; a new head invalidates the approvals. The implementing agent cannot approve that head, and the current policy is checked again before a project owner or administrator authorizes a merge.
+
+## Task dependencies
+
+Task dependencies gate autonomous work. `DONE` dependencies always unblock a task; project owners and administrators can choose whether `CANCELLED` dependencies also count as resolved in project settings. Blocked tasks stay visible on the board and through the API with an actionable reason, but claim queries omit them until every dependency reaches an accepted terminal status.
+
+## Fix escalation
+
+Escalation is off by default. A project owner or administrator can turn it on in project settings, or with `PATCH /api/projects/:projectId` and `{"escalationPolicy":{"agentId":"<uuid or null>","model":"<label or null>","afterFixRequests":1}}`; set it to `null` to turn it off. From the configured fix request onward, TaskForge assigns the fix run to that agent, asks for that model, or both. The task's **Agents** tab and timeline show the model and the reason.
+
+Model labels are provider-neutral. Map them to commands in Smithy with an optional `models` object on the provider, for example `"model":"fast","models":{"strong":"my-agent --model strong -p {prompt}"}`. When the agent is missing, offline, paused, at capacity, or has no webhook, normal routing is used; when Smithy does not know the model, its default command runs. Both leave a note on the task. Choosing an assignee by hand in the same change as the fix request also keeps normal routing. Once a task has escalated, no agent that published implementation or fix work for it can approve it under independent review.
+
+## Agent usage and budgets
+
+Smithy records wall-clock runtime for every provider attempt. Provider-neutral commands can additionally emit one or more single-line `TASKFORGE_USAGE: {"inputTokens":100,"outputTokens":20,"costMicros":5000,"toolCalls":3}` envelopes; Smithy aggregates valid non-negative counters and submits one idempotent event before the run completion callback. Set the optional provider `model` label in `SMITHY_PROVIDERS` to group usage by model. Retries and operator-forced delivery cycles are derived by TaskForge from durable run state rather than trusted provider input.
+
+Authenticated project members can inspect current or historical aggregates with `GET /api/projects/:projectId/agent-usage`, optionally filtered by `phaseId`, `taskId`, `provider`, or `model`; per-run history is available at `GET /api/runs/:runId/usage` and project totals appear on the dashboard. Project owners and administrators configure project, phase, or task limits through `/api/projects/:projectId/agent-budgets/:scope/:scopeId`. `WARN` records an audit event, `PAUSE` fences the active run and revokes its credential, and `BLOCK` prevents new runs and claims after the limit is reached. Usage events remain immutable, and retrying the same run/event identifier never charges it twice.
+
+## Agent evidence and provenance
+
+Agents record structured evidence with `POST /api/runs/:runId/artifacts`. Supported types cover changed files, commits, test results, coverage, screenshots, tool outcomes, prompt versions, model versions, and execution-environment fingerprints. Every artifact is bound to its task, run, and head SHA; TaskForge stores its post-redaction SHA-256 digest and immutable content. Repeating the same type, head, and content upload returns the original record, so retries and Smithy restarts do not create duplicates. Each run accepts at most 100 artifacts of up to 5 MB each.
+
+Only the current run lease owner using a run-scoped `task:artifact` credential, the project owner, or an administrator can upload evidence. Project members can inspect provenance in the task's **Agents** tab or with `GET /api/tasks/:taskId/artifacts`; content downloads expose a `Content-Digest` header for integrity verification. Text, JSON, names, and metadata are redacted before hashing and persistence, and secrets must never be submitted as binary artifacts. Smithy records prompt, provider/model, and environment evidence automatically after a successful provider execution.
+
+Gate evidence may declare `requiredArtifactTypes` through `PUT /api/tasks/:taskId/gate`. Approval then fails closed until each required type exists for that exact head SHA. Changing the head invalidates the prior gate evidence and artifact requirements are evaluated against the replacement head.
+
+### Visual proof for UI changes
+
+Upload captures as `SCREENSHOT` artifacts: PNG, JPEG, or WebP images, or short MP4/WebM recordings, up to 5 MB. Set `metadata.stage` to `BEFORE` or `AFTER`; without it, a name starting with `before` counts as Before and anything else as After. The task's **Agents** tab shows the newest commit's captures side by side and plays recordings.
+
+TaskForge reads the `CHANGED_FILES` artifacts to decide what a change needs. Stylesheets, HTML, and component files (`.jsx`, `.tsx`, `.vue`, `.svelte`, `.astro`), plus scripts in top-level `public/`, `components/`, or `pages/` directories, count as UI; tests and stories do not. A UI change needs an After capture for the head SHA under review, plus a Before capture unless every UI file is in the artifact's optional `metadata.added` list. Until then, gate approval, gate merge, and moving the task to the project's approved status fail and name the missing capture. If the current head has no changed-files record, the latest one for the task is used. A task with no changed-files record is not checked; add `CHANGED_FILES` to `requiredArtifactTypes` to enforce one.
+
+The first approval attempt without proof, while the task is in review, returns it to the implementing agent with a fix run. This happens once per task. After that, or when no implementing agent can take it, the task moves to `PENDING_DECISION` where enabled and the project owner is notified.
+
+Smithy records changed files after implementation and fix runs by comparing the branch with the main branch. Projects that merge into phase branches must upload `CHANGED_FILES` themselves.
+
+## Delivery Monitor
+
+See the complete [Delivery Monitor operator runbook](DELIVERY_MONITOR_RUNBOOK.md) for setup, recovery, and troubleshooting.
+
+The Delivery Monitor is an optional worker that polls pull requests attached to tasks in the configured project workflow approval status (`agentWorkflow.approved`). It is deliberately separate from Smithy and uses a least-privilege GitHub App. Start it with `npm run dev:delivery-monitor`; run one poll with `npm run delivery-monitor:sync`.
+
+Configuration is supplied through environment variables: `GITHUB_APP_ID`, `GITHUB_INSTALLATION_ID`, and `GITHUB_PRIVATE_KEY` (all three are required together), `DELIVERY_MONITOR_POLL_INTERVAL_MS` (default 60000, 5 seconds–15 minutes), `DELIVERY_MONITOR_BATCH_SIZE` (default 100, maximum 500), and `DELIVERY_MONITOR_LEASE_DURATION_MS` (default 120000). Credentials are never written to logs or TaskForge updates. Polling is disabled with `DELIVERY_MONITOR_ENABLED=false`.
+
+The monitor accepts only `https://github.com/{owner}/{repository}/pull/{number}` URLs. A GitHub `merged_at` value maps to `DONE`; a closed, unmerged pull request maps to `CANCELLED`; open and draft requests remain in the approval workflow. Projects must explicitly enable both `DONE` and `CANCELLED` as available statuses before transitions are attempted.
+
+The GitHub App needs repository **Metadata: read**, **Contents: read**, and **Pull requests: read** permissions, installed only on repositories being monitored. It does not need write, issue, workflow, or administration permissions. Operators see redacted error categories: `AUTHENTICATION`, `PERMISSION`, `RATE_LIMIT`, `NOT_FOUND`, `INVALID_URL`, `NETWORK`, `TIMEOUT`, and `UNKNOWN`. For disabled destination statuses, missing App installation, or malformed URLs, correct the project status configuration or installation and retry; never paste a token or private key into diagnostics.
+
+## Credentials and sandboxing
+
+Humans receive short-lived JWTs, while Smithy keeps an opaque machine token for its control-plane API calls. After claiming a run, Smithy obtains a separate `tfr_` credential for the provider process. That credential is limited to the assigned project, task, run, and current lease attempt; it expires after at most 45 minutes, becomes invalid when the lease expires or rotates, and is revoked when the run completes or on explicit revocation. Smithy launches provider commands with a minimal environment containing only safe process settings, `TASKFORGE_API_URL`, and the run-scoped credential/context variables. Provider processes do not inherit `SMITHY_PROVIDERS`, webhook secrets, Smithy's long-lived TaskForge token, or unrelated credential variables.
+
+Smithy also runs each provider inside the task's dedicated worktree with an OS sandbox policy configured by `SMITHY_SANDBOX_POLICY`. The default required policy uses `sandbox-exec` on macOS and `bwrap` plus `prlimit` on Linux; startup fails visibly when the required backend is unavailable. Operators can grant extra read/write paths, inherited non-secret environment names, and explicit network destinations, while CPU time, memory, wall-clock runtime, process count, and captured output remain bounded. Network is denied by default. The shared Git directory is read-only except for its object, ref, and log stores; hooks, repository configuration, and the worktree `.git` pointer stay read-only. On macOS, child execution is permitted but Mach service lookup is limited to preferences, trust, identity, logging, and DNS services used by provider tooling. Bubblewrap supports isolated networking or an explicit all-network grant; granular hostname rules fail closed unless a network-filtering backend is supplied. Policy violations are recorded as redacted run failures, and cancellation terminates the provider process group. See [`apps/smithy/.env.example`](../apps/smithy/.env.example) for the complete policy shape. Setting `mode` to `disabled` is an explicit development escape hatch and should not be used for autonomous production runs.
+
+Smithy's loopback-only `POST /jobs/:eventId/cancel` control endpoint is disabled unless `SMITHY_CANCEL_SECRET` is configured (at least 32 characters). Authorized callers send the exact JSON body `{"eventId":"..."}` and `X-TaskForge-Signature` using the same timestamped HMAC-SHA256 format as agent webhooks (`t=<unix-seconds>,v1=<hex HMAC of "<timestamp>.<exact-body>">`). Requests without a valid, fresh signature are rejected, so a cross-site browser form cannot cancel jobs. Keep this secret in the operator's private environment file and share it only with trusted control clients.

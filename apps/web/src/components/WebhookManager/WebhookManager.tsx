@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { Check, Copy, RotateCcw, Save, ShieldCheck, Webhook } from "lucide-react";
 import { api } from "../../lib/api";
+import { copyText } from "../../lib/clipboard";
 import type { WebhookManagerProps } from "./types";
 import styles from "./WebhookManager.module.css";
 
@@ -38,7 +39,7 @@ export function WebhookManager({ agent, onAgentUpdated, onSuccess, onError }: We
   }
 
   async function copySecret() {
-    await navigator.clipboard.writeText(webhookSecret); setCopied(true); window.setTimeout(() => setCopied(false), 1800);
+    await copyText(webhookSecret); setCopied(true); window.setTimeout(() => setCopied(false), 1800);
   }
 
   return (

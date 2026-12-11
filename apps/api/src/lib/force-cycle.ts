@@ -6,6 +6,7 @@ export type ForceCyclePayload = { id: string; taskId: string; eventId: string; p
 export interface ForceCycleDispatchOptions {
   request?: WebhookRequest;
   resolveAddresses?: WebhookAddressResolver;
+  allowedOrigins?: ReadonlySet<string>;
   now?: () => number;
 }
 
@@ -23,7 +24,7 @@ export async function dispatchForceCycle(
   try {
     const target = new URL(webhookUrl);
     target.pathname = `${target.pathname.replace(/\/+$/, "")}/force-cycle`;
-    const destination = await resolveWebhookDestination(target.toString(), options.resolveAddresses);
+    const destination = await resolveWebhookDestination(target.toString(), options.resolveAddresses, options.allowedOrigins);
     const response = await (options.request ?? requestWebhook)(destination, { method: "POST", headers: { "Content-Type": "application/json", "Idempotency-Key": payload.id, "X-TaskForge-Secret-Version": String(secretVersion), "X-TaskForge-Signature": `t=${timestamp},v1=${signWebhookPayload(secret, timestamp, body)}` }, body, signal: controller.signal });
     if (response.status < 200 || response.status >= 300) throw new Error("Non-success status");
   } catch {
