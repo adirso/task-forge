@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from "react";
 import { Archive, ArchiveRestore, X } from "lucide-react";
-import { DEFAULT_AGENT_WORKFLOW, DEFAULT_DEPENDENCY_RESOLUTION_STATUSES, DEFAULT_PROJECT_REVIEW_POLICY, TASK_STATUSES, type AgentWorkflow, type DependencyResolutionStatus, type Project, type ProjectReviewPolicy, type TaskStatus } from "@taskforge/contracts";
+import { DEFAULT_AGENT_WORKFLOW, DEFAULT_DEPENDENCY_RESOLUTION_STATUSES, DEFAULT_PROJECT_REVIEW_POLICY, TASK_STATUSES, type AgentWorkflow, type DependencyResolutionStatus, type Project, type ProjectEscalationPolicy, type ProjectReviewPolicy, type TaskStatus } from "@taskforge/contracts";
 import { statusMeta } from "../../lib/ui";
 
 import type { ProjectFormInput, ProjectModalProps } from "./types";
@@ -22,9 +22,11 @@ export function ProjectModal({ project, projects = [], sourceProjects = projects
   const [mergeTarget, setMergeTarget] = useState<"main" | "phase">(project?.mergeTarget ?? "main");
   const [dependencyResolutionStatuses, setDependencyResolutionStatuses] = useState<DependencyResolutionStatus[]>(project?.dependencyResolutionStatuses ?? [...DEFAULT_DEPENDENCY_RESOLUTION_STATUSES]);
   const [reviewPolicy, setReviewPolicy] = useState<ProjectReviewPolicy>(project?.reviewPolicy ?? { ...DEFAULT_PROJECT_REVIEW_POLICY, allowedReviewerAgentIds: [] });
+  const [escalationPolicy, setEscalationPolicy] = useState<ProjectEscalationPolicy | null>(project?.escalationPolicy ?? null);
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
   const [enabling, setEnabling] = useState(false);
+  const agents = project?.members?.filter((member) => member.kind === "AGENT") ?? [];
   function suggestedKey(value: string) {
     const base = value.replace(/[^A-Za-z0-9]/g, "").slice(0, 3).toUpperCase() || "NEW";
     const used = new Set(projects.map((item) => item.key.toUpperCase()));
@@ -37,8 +39,10 @@ export function ProjectModal({ project, projects = [], sourceProjects = projects
   }
 
   async function submit(event: FormEvent) {
-    event.preventDefault(); setSaving(true); setError("");
-    try { await onSave({ name, key, description, repoUrl: repoUrl || null, localRepoPath: localRepoPath.trim() || null, color, ...(project ? { availableStatuses, defaultStatus, agentWorkflow, hiddenEmptyStatuses, mergeTarget, dependencyResolutionStatuses, reviewPolicy } : sourceProjectId ? { sourceProjectId } : {}) }); onClose(); }
+    event.preventDefault();
+    if (escalationPolicy && !escalationPolicy.agentId && !escalationPolicy.model) { setError("Choose an escalation agent, a model, or both"); return; }
+    setSaving(true); setError("");
+    try { await onSave({ name, key, description, repoUrl: repoUrl || null, localRepoPath: localRepoPath.trim() || null, color, ...(project ? { availableStatuses, defaultStatus, agentWorkflow, hiddenEmptyStatuses, mergeTarget, dependencyResolutionStatuses, reviewPolicy, escalationPolicy } : sourceProjectId ? { sourceProjectId } : {}) }); onClose(); }
     catch (err) { setError(err instanceof Error ? err.message : `Could not ${project ? "update" : "create"} project`); }
     finally { setSaving(false); }
   }
@@ -66,6 +70,18 @@ export function ProjectModal({ project, projects = [], sourceProjects = projects
               {project && <label>Merge target<select aria-label="Merge target" value={mergeTarget} onChange={(event) => setMergeTarget(event.target.value as "main" | "phase")}><option value="main">Main / master branch</option><option value="phase">Phase branch</option></select><small>Task pull requests target main by default. Phase mode uses a dedicated branch per phase and enables a guarded merge to main after completion.</small></label>}
               {project && <section className="dependency-policy-setting"><strong>Dependency completion</strong><label><input aria-label="Cancelled tasks satisfy dependencies" type="checkbox" checked={dependencyResolutionStatuses.includes("CANCELLED")} onChange={(event) => setDependencyResolutionStatuses(event.target.checked ? ["DONE", "CANCELLED"] : ["DONE"])} /> Cancelled tasks satisfy dependencies</label><small>DONE always unblocks dependent work. Choose whether cancellation also counts as an accepted terminal state.</small></section>}
               {project && <section className="dependency-policy-setting"><strong>Review policy</strong><label><input aria-label="Require independent review" type="checkbox" checked={reviewPolicy.requireIndependentReview} onChange={(event) => setReviewPolicy({ ...reviewPolicy, requireIndependentReview: event.target.checked })} /> Require a reviewer other than the implementing agent</label><label>Required reviewers<input aria-label="Required reviewer count" type="number" min={1} max={10} value={reviewPolicy.requiredReviewerCount} onChange={(event) => setReviewPolicy({ ...reviewPolicy, requiredReviewerCount: Number(event.target.value) })} /></label><div className="project-status-options">{project.members?.filter((member) => member.kind === "AGENT").map((agent) => <label key={agent.id} className={reviewPolicy.allowedReviewerAgentIds.includes(agent.id) ? "is-selected" : ""}><input aria-label={`Allowed reviewer: ${agent.name}`} type="checkbox" checked={reviewPolicy.allowedReviewerAgentIds.includes(agent.id)} onChange={() => setReviewPolicy({ ...reviewPolicy, allowedReviewerAgentIds: reviewPolicy.allowedReviewerAgentIds.includes(agent.id) ? reviewPolicy.allowedReviewerAgentIds.filter((id) => id !== agent.id) : [...reviewPolicy.allowedReviewerAgentIds, agent.id] })} />{agent.name}</label>)}</div><small>Leave every agent unchecked to allow any authorized agent member. Approvals are tied to the current head commit.</small></section>}
+              {project && <section className="dependency-policy-setting"><strong>Fix escalation</strong>
+                <label><input aria-label="Escalate fix runs" type="checkbox" checked={Boolean(escalationPolicy)} onChange={(event) => setEscalationPolicy(event.target.checked ? { agentId: null, model: null, afterFixRequests: 1 } : null)} /> Use a stronger agent or model after review requests changes</label>
+                {escalationPolicy && <div className="agent-workflow-options">
+                  <label>Agent<select aria-label="Escalation agent" value={escalationPolicy.agentId ?? ""} onChange={(event) => setEscalationPolicy({ ...escalationPolicy, agentId: event.target.value || null })}>
+                    <option value="">Keep the normally routed agent</option>
+                    {escalationPolicy.agentId && !agents.some((agent) => agent.id === escalationPolicy.agentId) && <option value={escalationPolicy.agentId}>Unavailable agent</option>}
+                    {agents.map((agent) => <option key={agent.id} value={agent.id}>{agent.name}</option>)}
+                  </select></label>
+                  <label>Model<input aria-label="Escalation model" value={escalationPolicy.model ?? ""} maxLength={120} placeholder="Runner default" onChange={(event) => setEscalationPolicy({ ...escalationPolicy, model: event.target.value.trim() || null })} /></label>
+                  <label>From fix request<input aria-label="Escalate from fix request" type="number" min={1} max={10} required value={escalationPolicy.afterFixRequests} onChange={(event) => setEscalationPolicy({ ...escalationPolicy, afterFixRequests: Number(event.target.value) })} /></label>
+                </div>}
+                <small>Off by default. The model is a label the Smithy runner maps to a command. If the target is unavailable, the fix uses normal routing and the task says why.</small></section>}
             </div>
             {project && <aside className="project-modal-side">
               <section className="project-status-settings">

@@ -251,6 +251,12 @@ Smithy persists handoff evidence by `runId`. `IN_PROGRESS` with a pending handof
 
 New projects require independent agent review by default. Project owners can configure the required reviewer count and optionally restrict approval to selected agent members in project settings. Task gates bind the implementation run, implementing agent, reviewer approvals, and CI evidence to one head SHA; a new head invalidates the approvals. The implementing agent cannot approve that head, and the current policy is checked again before a project owner or administrator authorizes a merge.
 
+## Fix escalation
+
+Escalation is off by default. A project owner or administrator can turn it on in project settings, or with `PATCH /api/projects/:projectId` and `{"escalationPolicy":{"agentId":"<uuid or null>","model":"<label or null>","afterFixRequests":1}}`; set it to `null` to turn it off. From the configured fix request onward, TaskForge assigns the fix run to that agent, asks for that model, or both. The task's **Agents** tab and timeline show the model and the reason.
+
+Model labels are provider-neutral. Map them to commands in Smithy with an optional `models` object on the provider, for example `"model":"fast","models":{"strong":"my-agent --model strong -p {prompt}"}`. When the agent is missing, offline, paused, at capacity, or has no webhook, normal routing is used; when Smithy does not know the model, its default command runs. Both leave a note on the task. Choosing an assignee by hand in the same change as the fix request also keeps normal routing. Once a task has escalated, no agent that published implementation or fix work for it can approve it under independent review.
+
 ## Agent usage and budgets
 
 Smithy records wall-clock runtime for every provider attempt. Provider-neutral commands can additionally emit one or more single-line `TASKFORGE_USAGE: {"inputTokens":100,"outputTokens":20,"costMicros":5000,"toolCalls":3}` envelopes; Smithy aggregates valid non-negative counters and submits one idempotent event before the run completion callback. Set the optional provider `model` label in `SMITHY_PROVIDERS` to group usage by model. Retries and operator-forced delivery cycles are derived by TaskForge from durable run state rather than trusted provider input.

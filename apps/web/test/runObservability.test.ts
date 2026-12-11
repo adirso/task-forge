@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { formatCountdown, getRunHealth, latestRunLog, runIsWaitingForInput, runLogs } from "../src/lib/runObservability.js";
+import { formatCountdown, getRunHealth, latestRunLog, runModelLabel, runIsWaitingForInput, runLogs } from "../src/lib/runObservability.js";
 import type { AgentLog, AgentRun } from "../src/lib/api.js";
 
 const now = Date.parse("2026-08-25T12:00:00.000Z");
@@ -26,4 +26,12 @@ test("selects the latest provider output for a run", () => {
   assert.equal(latestRunLog([log("first", 1), log("latest", 2)], "run-1")?.content, "latest");
   assert.deepEqual(runLogs([log("first", 1), log("latest", 2)], "run-1").map((item) => item.sequence), [2, 1]);
   assert.equal(latestRunLog([log("other", 1)], "run-2"), null);
+});
+
+test("names the model a run used, or the one it was asked to use", () => {
+  assert.equal(runModelLabel(run()), null);
+  assert.equal(runModelLabel(run({ model: "cheap-1", requestedModel: "strong-1" })), "Model cheap-1");
+  assert.equal(runModelLabel(run({ model: null, requestedModel: "strong-1" })), "Model strong-1 requested");
+  assert.equal(runModelLabel(run({ model: null, escalationStatus: "ESCALATED" })), "Model not reported");
+  assert.equal(runModelLabel(run({ status: "PENDING", model: null, escalationStatus: "ESCALATED" })), null);
 });

@@ -957,3 +957,56 @@ test("runner cancellation during worktree preparation prevents provider start", 
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(executions, 0);
 });
+
+async function runFix(config: object, claimedRun: object, modelEndpoint: () => unknown = () => ({})) {
+  const commands: string[] = [];
+  const calls: Array<{ path: string; body: Record<string, unknown> }> = [];
+  const api = { request: async (path: string, init?: RequestInit) => {
+    calls.push({ path, body: init?.body ? JSON.parse(String(init.body)) : {} });
+    if (path.endsWith("/credential")) return runCredential;
+    if (path.includes("/api/context")) return { project: { key: "TAS", availableStatuses: ["FIX_NEEDED"] }, task: { ...event.task, status: "FIX_NEEDED", branch: "agent/escalate" } };
+    if (path.endsWith("/claim")) return { run: { controlVersion: 4, ...claimedRun } };
+    if (path.endsWith("/model")) return modelEndpoint();
+    return {};
+  } };
+  const runner = new SmithyRunner({ claude: { ...provider, ...config } }, () => api as never, async (command) => { commands.push(command); return { code: 0, stdout: "ok", stderr: "" }; }, () => 1_700_000_000_000);
+  const body = JSON.stringify({ ...event, id: "event-escalated", event: "task.status_changed", previousStatus: "IN_REVIEW", runId: "run-fix", task: { ...event.task, status: "FIX_NEEDED", branch: "agent/escalate" } });
+  assert.equal((await runner.handle("claude", { "x-taskforge-signature": `t=1700000000,v1=${sign(secret, 1700000000, body)}` }, body)).status, 202);
+  for (let tick = 0; tick < 5; tick += 1) await new Promise((resolve) => setImmediate(resolve));
+  const last = (suffix: string) => calls.filter((call) => call.path.endsWith(suffix)).at(-1)?.body;
+  return { commands, reported: last("/model"), usage: last("/usage"), completed: last("/complete") };
+}
+
+test("runner uses the command an operator configured for the requested model", async () => {
+  const result = await runFix({ model: "cheap", models: { strong: "claude --strong -p {prompt}" } }, { requestedModel: "strong" });
+  assert.deepEqual(result.commands, ["claude --strong -p {prompt}"]);
+  assert.deepEqual(result.reported, { model: "strong", controlVersion: 4 });
+  assert.equal(result.usage?.model, "strong");
+  assert.equal(result.completed?.status, "SUCCEEDED");
+});
+
+test("runner falls back to its default command when the requested model is not configured", async () => {
+  for (const requestedModel of ["missing", "toString", "cheap"]) {
+    const result = await runFix({ model: "cheap", models: { strong: "claude --strong -p {prompt}" } }, { requestedModel });
+    assert.deepEqual(result.commands, ["claude -p {prompt}"], requestedModel);
+    assert.deepEqual(result.reported, { model: "cheap", controlVersion: 4 }, requestedModel);
+    assert.equal(result.usage?.model, "cheap");
+  }
+  const unlabelled = await runFix({}, { requestedModel: "missing" });
+  assert.deepEqual(unlabelled.reported, { model: null, controlVersion: 4 });
+});
+
+test("runner without a requested model keeps its command and tolerates an API without model reporting", async () => {
+  const result = await runFix({ model: "cheap" }, {}, () => { throw new Error("TaskForge API returned HTTP 404"); });
+  assert.deepEqual(result.commands, ["claude -p {prompt}"]);
+  assert.equal(result.completed?.status, "SUCCEEDED");
+  assert.equal((await runFix({}, {})).reported, undefined);
+});
+
+test("provider model commands are validated and survive reconfiguration", async () => {
+  const base = { cmd: "claude -p {prompt}", webhookSecret: "secret", apiToken: "token" };
+  const load = (models: unknown) => loadConfig({ SMITHY_PROVIDERS: JSON.stringify({ claude: { ...base, models } }) }).providers.claude!.models;
+  assert.deepEqual(load({ strong: "claude --strong -p {prompt}" }), { strong: "claude --strong -p {prompt}" });
+  assert.equal(load(undefined), undefined);
+  for (const invalid of [[], "strong", { strong: "" }, { strong: 1 }, { "bad label": "claude" }]) assert.throws(() => load(invalid), /models/);
+});

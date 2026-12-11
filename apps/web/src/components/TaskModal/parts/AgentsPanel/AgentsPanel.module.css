@@ -226,6 +226,21 @@
   color: #7a869a;
   font-size: 9px;
 }
+.runModel {
+  color: #42526e;
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+.escalation {
+  margin: 0;
+  border-left: 3px solid #8777d9;
+  background: #faf9ff;
+  color: #42526e;
+  font-size: 10px;
+  line-height: 1.4;
+  padding: 6px 8px;
+  overflow-wrap: anywhere;
+}
 .outputTimeline {
   display: grid;
   gap: 4px;

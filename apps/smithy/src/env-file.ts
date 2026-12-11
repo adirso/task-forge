@@ -4,6 +4,8 @@ import path from "node:path";
 
 export interface SmithyProviderValues {
   cmd: string;
+  model?: string;
+  models?: Record<string, string>;
   healthCmd?: string;
   webhookSecret: string;
   apiToken: string;

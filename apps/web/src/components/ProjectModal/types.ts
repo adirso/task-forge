@@ -1,4 +1,4 @@
-import type { AgentWorkflow, DependencyResolutionStatus, Project, ProjectReviewPolicy, TaskStatus } from "@taskforge/contracts";
+import type { AgentWorkflow, DependencyResolutionStatus, Project, ProjectEscalationPolicy, ProjectReviewPolicy, TaskStatus } from "@taskforge/contracts";
 
 export type ProjectFormInput = {
   sourceProjectId?: string;
@@ -15,6 +15,7 @@ export type ProjectFormInput = {
   mergeTarget?: "main" | "phase";
   dependencyResolutionStatuses?: DependencyResolutionStatus[];
   reviewPolicy?: ProjectReviewPolicy;
+  escalationPolicy?: ProjectEscalationPolicy | null;
 };
 
 export type ProjectModalProps = {

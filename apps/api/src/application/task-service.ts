@@ -6,6 +6,8 @@ import type { PageRequest, TaskDependencyEntity, TaskEntity, TaskUpdateEntity } 
 import type { RepositorySet, UnitOfWork } from "./repositories.js";
 import type { TaskCreateInput, TaskFilters, TaskService, TaskUpdateInput } from "./services.js";
 import { AutomationEngine, AutomationFailureError } from "./automation-service.js";
+import { decideFixEscalation, recordFixEscalation } from "./fix-escalation.js";
+import { createFixRun } from "./run-service.js";
 import { enqueueTaskStatusWebhook } from "./transition-effects.js";
 
 export class TaskApplicationService implements TaskService {
@@ -93,6 +95,12 @@ export class TaskApplicationService implements TaskService {
       const reviewStatuses = new Set<TaskStatus>(TASK_REVIEW_STATUSES);
       if (input.status && reviewStatuses.has(input.status) && !reviewStatuses.has(existing.status) && existing.creatorId !== context.actor.userId) await this.notify(repositories, existing.creatorId, { ...existing, ...task, title: input.title ?? existing.title }, context, "REVIEW_REQUESTED", "Review requested");
       const automated = await this.automationEngine.apply(repositories, context, existing, { ...task, updatedAt: now }, "TASK_UPDATED");
+      const escalated = automated.status !== existing.status ? await this.escalateFixRequest(repositories, context, automated, assigneeChanged && context.actor.kind === "HUMAN") : null;
+      if (escalated) {
+        // The escalated agent alone gets the fix; a second webhook would start the weaker one too.
+        await enqueueTaskStatusWebhook(repositories, escalated.task, existing.status, context, escalated.runId, this.newId, this.now);
+        return await repositories.tasks.findById(automated.id) ?? escalated.task;
+      }
       if (assigneeChanged && input.assigneeId && input.assigneeId !== context.actor.userId) await this.enqueueAssignmentWebhook(repositories, { ...task, assigneeId: input.assigneeId }, context);
       if (automated.status !== existing.status && automated.assigneeId !== context.actor.userId) await enqueueTaskStatusWebhook(repositories, automated, existing.status, context, runId ?? null, this.newId, this.now);
       return repositories.tasks.findById ? await repositories.tasks.findById(automated.id) ?? automated : automated;
@@ -247,6 +255,29 @@ export class TaskApplicationService implements TaskService {
   private async replaceMetadata(repositories: RepositorySet, task: TaskEntity, tags: string[] | undefined, dependencyIds: string[] | undefined, now: string) { if (tags !== undefined) await repositories.tags.replaceForTask(task.id, task.projectId, tags, now); if (dependencyIds !== undefined) await repositories.dependencies.replaceForTask(task.id, dependencyIds, now); }
 
   private async notify(repositories: RepositorySet, userId: string, task: TaskEntity, context: RequestContext, type: string, title: string) { await repositories.notifications.notify({ userId, projectId: task.projectId, taskId: task.id, type, title, message: `${context.actor.name ?? "A teammate"} updated “${task.title}”.` }); }
+
+  /** Returns the dispatched fix when the project escalates it, or null to continue with normal routing. */
+  private async escalateFixRequest(repositories: RepositorySet, context: RequestContext, task: TaskEntity, operatorChoseAssignee: boolean) {
+    const project = await repositories.projects.findById(task.projectId);
+    if (!project?.escalationPolicy) return null;
+    const workflow = project.agentWorkflow;
+    const fixStatus = workflow?.fixNeeded ?? "FIX_NEEDED";
+    // A workflow that reuses its implementation statuses for fixes cannot tell the two apart here.
+    if (task.status !== fixStatus || fixStatus === workflow?.implementationQueue || fixStatus === workflow?.implementationStart) return null;
+    // Normal routing never webhooks the actor, so a model-only policy has no run to upgrade.
+    if (!project.escalationPolicy.agentId && task.assigneeId === context.actor.userId) return null;
+    const escalation = await decideFixEscalation(repositories, project, task, await repositories.tasks.countStatusEntries(task.id, task.status), operatorChoseAssignee);
+    if (!escalation) return null;
+    const now = this.now();
+    if (escalation.outcome === "FALLBACK") { await recordFixEscalation(repositories, context, task, escalation, null, now, this.newId); return null; }
+    // At the cycle limit no run may start; let the normal path report it.
+    const cycle = await repositories.runs.cycleState(task.id);
+    if (cycle.count >= cycle.limit) return null;
+    const run = await createFixRun(repositories, context, task, escalation, now, this.newId);
+    const routed = task.assigneeId === escalation.agentId ? task : await repositories.tasks.update(task.id, { assigneeId: escalation.agentId });
+    await recordFixEscalation(repositories, context, task, escalation, run.id, now, this.newId);
+    return { task: routed, runId: run.id };
+  }
 
   private async persistAutomationFailure(error: unknown) {
     if (!(error instanceof AutomationFailureError)) return;

@@ -1,4 +1,4 @@
-import type { AgentArtifactMetadata, AgentArtifactType, AgentBudget, AgentCapabilityProfile, AgentContextPack, AgentPlanItem, AgentPlanStatus, AgentRunControlState, AgentRunInterventionAction, AgentUsageEventInput, AgentWorkflow, DependencyResolutionStatus, ProjectMergeTarget, ProjectReviewPolicy, PullRequestState, TaskPriority, TaskStatus, TaskType, UserKind, UserRole, WebhookDeliveryStatus, WebhookEventType, InboxItem } from "@taskforge/contracts";
+import type { AgentArtifactMetadata, AgentArtifactType, AgentBudget, AgentCapabilityProfile, AgentContextPack, AgentPlanItem, AgentPlanStatus, AgentRunControlState, AgentRunEscalationStatus, AgentRunInterventionAction, AgentUsageEventInput, AgentWorkflow, DependencyResolutionStatus, ProjectEscalationPolicy, ProjectMergeTarget, ProjectReviewPolicy, PullRequestState, TaskPriority, TaskStatus, TaskType, UserKind, UserRole, WebhookDeliveryStatus, WebhookEventType, InboxItem } from "@taskforge/contracts";
 
 export interface UserEntity {
   id: string;
@@ -66,6 +66,12 @@ export interface AgentRunEntity {
   completedAt: string | null;
   contextPackVersion: number;
   contextPackFingerprint: string | null;
+  /** Model label the runner was asked to use; null keeps the runner's default. */
+  requestedModel?: string | null;
+  /** Model label the runner reported it is using. */
+  model?: string | null;
+  escalationStatus?: AgentRunEscalationStatus | null;
+  escalationReason?: string | null;
 }
 export interface AgentUsageEventEntity extends AgentUsageEventInput { id: string; runId: string; taskId: string; phaseId: string | null; projectId: string; retry: boolean; forcedCycle: boolean; createdAt: string; }
 export type AgentBudgetEntity = AgentBudget;
@@ -267,6 +273,7 @@ export interface ProjectEntity {
   mergeTarget: ProjectMergeTarget;
   dependencyResolutionStatuses: DependencyResolutionStatus[];
   reviewPolicy: ProjectReviewPolicy;
+  escalationPolicy?: ProjectEscalationPolicy | null;
   ownerId: string;
   archivedAt?: string | null;
   createdAt: string;
