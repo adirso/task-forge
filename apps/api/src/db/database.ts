@@ -778,6 +778,24 @@ export const migrations: readonly Migration[] = [
       await executor.run(dialect === "mysql" ? "ALTER TABLE projects ADD COLUMN archived_at VARCHAR(30) NULL" : "ALTER TABLE projects ADD COLUMN archived_at TEXT NULL", []);
     },
   },
+  {
+    version: "0034_fix_escalation",
+    async up(executor, dialect) {
+      // All nullable: escalation is off until a project opts in, and existing runs have no recorded decision.
+      // MySQL auto-commits each ALTER, so a retry must tolerate columns that already exist.
+      const columns = [
+        ["projects", "escalation_policy", "TEXT"],
+        ["agent_runs", "requested_model", "VARCHAR(120)"],
+        ["agent_runs", "model", "VARCHAR(120)"],
+        ["agent_runs", "escalation_status", "VARCHAR(16)"],
+        ["agent_runs", "escalation_reason", "TEXT"],
+      ] as const;
+      for (const [table, column, mysqlType] of columns) {
+        if (await hasColumn(executor, dialect, table, column)) continue;
+        await executor.run(`ALTER TABLE ${table} ADD COLUMN ${column} ${dialect === "mysql" ? mysqlType : "TEXT"} NULL`, []);
+      }
+    },
+  },
 ];
 
 async function validateMigrationLedger(adapter: Adapter, registry: readonly Migration[]) {

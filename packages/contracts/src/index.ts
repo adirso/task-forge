@@ -55,6 +55,19 @@ export const DEFAULT_PROJECT_REVIEW_POLICY: ProjectReviewPolicy = {
   requiredReviewerCount: 1,
   allowedReviewerAgentIds: [],
 };
+/** Opt-in: who (or which runner-configured model) takes fix runs once review keeps asking for changes. */
+export const projectEscalationPolicySchema = z.object({
+  agentId: z.string().uuid().nullable(),
+  /** A label the runner maps to its own command; TaskForge never interprets it. */
+  model: z.string().trim().max(120).regex(/^[A-Za-z0-9][A-Za-z0-9._:\/@+-]*$/, "Model labels may contain only letters, numbers, and . _ : / @ + -").nullable(),
+  afterFixRequests: z.number().int().min(1).max(10),
+}).refine((policy) => policy.agentId !== null || policy.model !== null, { message: "Choose an escalation agent, a model, or both" });
+export type ProjectEscalationPolicy = z.infer<typeof projectEscalationPolicySchema>;
+export const agentRunModelSchema = z.object({
+  model: z.string().trim().min(1).max(120).nullable(),
+  controlVersion: z.number().int().nonnegative(),
+});
+export type AgentRunEscalationStatus = "ESCALATED" | "FALLBACK";
 export function phaseBranchName(projectKey: string, phaseNumber: number) {
   return `phase/${projectKey.toLowerCase().replace(/[^a-z0-9-]/g, "-")}-${phaseNumber}`;
 }
@@ -372,6 +385,7 @@ export const projectUpdateSchema = projectCreateSchema.omit({ key: true, sourceP
   mergeTarget: projectMergeTargetSchema.optional(),
   dependencyResolutionStatuses: dependencyResolutionStatusesSchema.optional(),
   reviewPolicy: projectReviewPolicySchema.optional(),
+  escalationPolicy: projectEscalationPolicySchema.nullable().optional(),
 });
 export const projectOrderSchema = z.object({ projectIds: z.array(z.string().uuid()).min(1).max(500) });
 export const PROJECT_ARCHIVE_FILTERS = ["active", "archived", "all"] as const;
@@ -629,6 +643,8 @@ export interface Project {
   mergeTarget: ProjectMergeTarget;
   dependencyResolutionStatuses: DependencyResolutionStatus[];
   reviewPolicy: ProjectReviewPolicy;
+  /** Null while escalation is off (the default). */
+  escalationPolicy?: ProjectEscalationPolicy | null;
   ownerId: string;
   /** ISO timestamp when the project was archived; null while active. */
   archivedAt?: string | null;

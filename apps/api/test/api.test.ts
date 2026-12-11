@@ -2185,3 +2185,201 @@ test("inbox shows each user only what they can access and act on", async () => {
   await f.call(f.ownerToken, "POST", `/projects/${f.project.id}/archive`);
   assert.deepEqual(await ids(f.ownerToken), new Set());
 });
+
+async function escalationFixture(label: string, policy: object | null) {
+  const f = await inboxFixture(label);
+  const now = new Date().toISOString();
+  const statuses = ["TODO", "IN_PROGRESS", "READY_FOR_REVIEW", "IN_REVIEW", "APPROVED", "FIX_NEEDED", "FIX_IN_PROGRESS", "RE_REVIEW", "DONE"];
+  const addAgent = async (name: string) => {
+    const id = randomUUID();
+    await db.prepare("INSERT INTO users (id, email, name, kind, role, created_at) VALUES (?, ?, ?, 'AGENT', 'MEMBER', ?)").run(id, `${id}@example.com`, name, now);
+    await db.prepare("INSERT INTO project_members (project_id, user_id, role, created_at) VALUES (?, ?, 'MEMBER', ?)").run(f.project.id, id, now);
+    await f.call(f.adminToken, "PATCH", `/users/${id}/webhook`, { webhookUrl: `https://agent.example/agents/codex` });
+    return { id, token: (await f.call(f.adminToken, "POST", `/users/${id}/tokens`, { name })).token as string };
+  };
+  const strong = await addAgent("Strong Agent");
+  const reviewer = await addAgent("Review Agent");
+  const { project } = await f.call(f.ownerToken, "PATCH", `/projects/${f.project.id}`, {
+    availableStatuses: statuses, agentWorkflow: { implementationQueue: "TODO", implementationStart: "IN_PROGRESS", reviewHandoff: "READY_FOR_REVIEW", reviewStart: "IN_REVIEW", approved: "APPROVED", fixNeeded: "FIX_NEEDED", fixStart: "FIX_IN_PROGRESS", reReview: "RE_REVIEW" },
+    reviewPolicy: { requireIndependentReview: true, requiredReviewerCount: 1, allowedReviewerAgentIds: [] },
+    ...(policy ? { escalationPolicy: { agentId: strong.id, model: null, afterFixRequests: 1, ...policy } } : {}),
+  });
+  const task = await f.createTask(`${label} task`, { status: "IN_PROGRESS", assigneeId: f.inboxAgentId, branch: `agent/${label.toLowerCase()}` });
+  const move = async (status: string, token = f.ownerToken) => (await f.call(token, "PATCH", `/tasks/${task.id}`, { status })).task;
+  const runs = async () => (await f.call(f.ownerToken, "GET", `/tasks/${task.id}/runs`)).runs;
+  const notes = async () => ((await f.call(f.ownerToken, "GET", `/tasks/${task.id}/updates`)).updates as Array<{ body: string }>).map((update) => update.body);
+  const fixDeliveries = async () => (await db.prepare("SELECT agent_id, event_type, payload FROM webhook_deliveries WHERE task_id = ?").all(task.id) as Array<{ agent_id: string; event_type: string; payload: string | object }>)
+    .map((row) => ({ agentId: row.agent_id, event: row.event_type, payload: (typeof row.payload === "string" ? JSON.parse(row.payload) : row.payload) as { runId?: string | null; task: { status: string; assigneeId: string } } }))
+    .filter((row) => row.payload.task.status === "FIX_NEEDED");
+  return { ...f, project, strong, reviewer, task, move, runs, notes, fixDeliveries };
+}
+
+test("fix requests keep normal routing when escalation is not configured", async () => {
+  const f = await escalationFixture("ESCOFF", null);
+  assert.equal(f.project.escalationPolicy, null);
+  await f.move("IN_REVIEW");
+  assert.equal((await f.move("FIX_NEEDED")).assigneeId, f.inboxAgentId);
+  assert.deepEqual(await f.runs(), []);
+  assert.deepEqual(await f.notes(), []);
+  const deliveries = await f.fixDeliveries();
+  assert.deepEqual(deliveries.map((item) => [item.agentId, item.payload.runId]), [[f.inboxAgentId, null]]);
+});
+
+test("a fix request escalates to the stronger agent and records why", async () => {
+  const f = await escalationFixture("ESCON", { model: "strong-1" });
+  // Project automations route fixes back to the implementer; escalation must win.
+  await f.call(f.ownerToken, "POST", `/projects/${f.project.id}/automations`, { name: "Route fixes", conditions: [{ field: "status", operator: "changed_to", value: "FIX_NEEDED" }], actions: [{ field: "assigneeId", valueType: "user", value: f.inboxAgentId }] });
+  await f.move("IN_REVIEW");
+  assert.equal((await f.move("FIX_NEEDED")).assigneeId, f.strong.id);
+
+  const [run, ...others] = await f.runs();
+  assert.equal(others.length, 0);
+  assert.equal(run.kind, "FIX");
+  assert.equal(run.status, "PENDING");
+  assert.equal(run.assignedAgentId, f.strong.id);
+  assert.equal(run.requestedModel, "strong-1");
+  assert.equal(run.model, null);
+  assert.equal(run.escalationStatus, "ESCALATED");
+  assert.match(run.escalationReason, /requested changes 1 time\b/);
+  assert.deepEqual((await f.fixDeliveries()).map((item) => [item.agentId, item.payload.runId, item.payload.task.assigneeId]), [[f.strong.id, run.id, f.strong.id]]);
+  const [note, ...otherNotes] = await f.notes();
+  assert.equal(otherNotes.length, 0);
+  assert.match(note!, /Strong Agent/);
+  assert.match(note!, /strong-1/);
+
+  const claimed = (await f.call(f.strong.token, "POST", `/runs/${run.id}/claim`, { leaseMs: 60_000 })).run;
+  const intruder = await app.inject({ method: "PUT", url: `/api/runs/${run.id}/model`, headers: { authorization: `Bearer ${f.inboxAgentToken}` }, payload: { model: "strong-1", controlVersion: claimed.controlVersion } });
+  assert.equal(intruder.statusCode, 403, intruder.body);
+  const stale = await app.inject({ method: "PUT", url: `/api/runs/${run.id}/model`, headers: { authorization: `Bearer ${f.strong.token}` }, payload: { model: "strong-1", controlVersion: claimed.controlVersion + 1 } });
+  assert.equal(stale.statusCode, 409, stale.body);
+  const reported = (await f.call(f.strong.token, "PUT", `/runs/${run.id}/model`, { model: "strong-1", controlVersion: claimed.controlVersion })).run;
+  assert.equal(reported.model, "strong-1");
+  assert.equal(reported.escalationStatus, "ESCALATED");
+  assert.equal((await f.notes()).length, 1);
+});
+
+test("escalation waits for the configured number of fix requests", async () => {
+  const f = await escalationFixture("ESCTWO", { afterFixRequests: 2 });
+  await f.move("IN_REVIEW");
+  assert.equal((await f.move("FIX_NEEDED")).assigneeId, f.inboxAgentId);
+  assert.deepEqual(await f.runs(), []);
+  await f.move("FIX_IN_PROGRESS");
+  await f.move("RE_REVIEW");
+  assert.equal((await f.move("FIX_NEEDED")).assigneeId, f.strong.id);
+  assert.match((await f.runs())[0].escalationReason, /requested changes 2 times/);
+});
+
+test("an unavailable escalation target falls back to normal routing with a visible note", async () => {
+  const profile = { provider: "any", model: "strong-1", skills: [], taskTypes: ["FEATURE"], repositories: ["*"], availability: "AVAILABLE", health: "HEALTHY", maxConcurrency: 1 };
+  const cases: Array<[string, (f: Awaited<ReturnType<typeof escalationFixture>>) => Promise<unknown>, RegExp]> = [
+    ["ESCNOHK", (f) => f.call(f.adminToken, "PATCH", `/users/${f.strong.id}/webhook`, { webhookUrl: null }), /webhook/],
+    ["ESCSICK", (f) => db.prepare("UPDATE users SET capability_profile = ? WHERE id = ?").run(JSON.stringify({ ...profile, health: "OFFLINE" }), f.strong.id), /offline/],
+    ["ESCBUSY", async (f) => { await db.prepare("UPDATE users SET capability_profile = ? WHERE id = ?").run(JSON.stringify(profile), f.strong.id); await f.createTask("Other work", { status: "IN_PROGRESS", assigneeId: f.strong.id }); }, /capacity/],
+    ["ESCGONE", (f) => db.prepare("DELETE FROM project_members WHERE project_id = ? AND user_id = ?").run(f.project.id, f.strong.id), /member/],
+  ];
+  for (const [label, breakTarget, why] of cases) {
+    const f = await escalationFixture(label, {});
+    await breakTarget(f);
+    await f.move("IN_REVIEW");
+    assert.equal((await f.move("FIX_NEEDED")).assigneeId, f.inboxAgentId, label);
+    assert.deepEqual((await f.fixDeliveries()).map((item) => [item.agentId, item.payload.runId]), [[f.inboxAgentId, null]], label);
+    const [note, ...rest] = await f.notes();
+    assert.equal(rest.length, 0, label);
+    assert.match(note!, /normal routing/, label);
+    assert.match(note!, why, label);
+  }
+});
+
+test("an operator's explicit assignee is kept instead of escalating", async () => {
+  const f = await escalationFixture("ESCHUM", {});
+  await f.move("IN_REVIEW");
+  const { task } = await f.call(f.ownerToken, "PATCH", `/tasks/${f.task.id}`, { status: "FIX_NEEDED", assigneeId: f.reviewer.id });
+  assert.equal(task.assigneeId, f.reviewer.id);
+  assert.match((await f.notes())[0]!, /operator/i);
+});
+
+test("an agent reassigning to the implementer does not also start the weaker agent", async () => {
+  const f = await escalationFixture("ESCRAC", {});
+  await f.call(f.ownerToken, "PATCH", `/tasks/${f.task.id}`, { status: "IN_REVIEW", assigneeId: f.reviewer.id });
+  const { task } = await f.call(f.reviewer.token, "PATCH", `/tasks/${f.task.id}`, { status: "FIX_NEEDED", assigneeId: f.inboxAgentId });
+  assert.equal(task.assigneeId, f.strong.id);
+  assert.deepEqual((await f.fixDeliveries()).map((item) => item.agentId), [f.strong.id]);
+});
+
+test("model-only escalation keeps the agent, and a model the runner lacks is recorded as a fallback", async () => {
+  const f = await escalationFixture("ESCMOD", { agentId: null, model: "strong-1" });
+  await f.move("IN_REVIEW");
+  assert.equal((await f.move("FIX_NEEDED")).assigneeId, f.inboxAgentId);
+  const [run] = await f.runs();
+  assert.equal(run.assignedAgentId, f.inboxAgentId);
+  assert.equal(run.requestedModel, "strong-1");
+  const { controlVersion } = (await f.call(f.inboxAgentToken, "POST", `/runs/${run.id}/claim`, { leaseMs: 60_000 })).run;
+  for (let attempt = 0; attempt < 2; attempt += 1) await f.call(f.inboxAgentToken, "PUT", `/runs/${run.id}/model`, { model: "cheap-1", controlVersion });
+  const [reported] = await f.runs();
+  assert.equal(reported.model, "cheap-1");
+  assert.equal(reported.escalationStatus, "FALLBACK");
+  assert.match(reported.escalationReason, /strong-1.*cheap-1/);
+  const fallbackNotes = (await f.notes()).filter((note) => /cheap-1/.test(note));
+  assert.equal(fallbackNotes.length, 1, "retries do not repeat the note");
+});
+
+test("finding dispositions escalate their fix run once per review round", async () => {
+  const f = await escalationFixture("ESCFND", {});
+  await f.move("IN_REVIEW");
+  const findings = [];
+  for (const title of ["First", "Second"]) findings.push((await f.call(f.ownerToken, "POST", `/tasks/${f.task.id}/findings`, { severity: "P2", title, body: "Needs work" })).finding);
+  for (const finding of findings) await f.call(f.ownerToken, "POST", `/findings/${finding.id}/disposition`, { disposition: "FIX_NEEDED", reason: "Please fix" });
+  const runs = await f.runs();
+  assert.ok(runs.length > 0);
+  for (const run of runs) {
+    assert.equal(run.assignedAgentId, f.strong.id);
+    assert.equal(run.escalationStatus, "ESCALATED");
+    assert.match(run.escalationReason, /requested changes 1 time\b/);
+  }
+  assert.equal((await f.call(f.ownerToken, "GET", `/tasks/${f.task.id}`)).task.assigneeId, f.strong.id);
+  assert.ok((await f.fixDeliveries()).every((item) => item.agentId === f.strong.id));
+  assert.equal((await f.notes()).filter((note) => /Strong Agent/.test(note)).length, 1);
+});
+
+test("no agent that implemented part of an escalated task can approve it", async () => {
+  const f = await escalationFixture("ESCGAT", {});
+  const publish = async (token: string, runId: string, headSha: string) => {
+    const { controlVersion } = (await f.call(token, "POST", `/runs/${runId}/claim`, { leaseMs: 60_000 })).run;
+    await f.call(token, "PUT", `/runs/${runId}/handoff`, { branch: "agent/escgat", headSha, branchPublished: true, pullRequestUrl: "https://github.com/example/repo/pull/9", pullRequestTitle: "Escalated", pullRequestState: "OPEN", status: "PUBLISHED", controlVersion });
+    await f.call(token, "POST", `/runs/${runId}/complete`, { status: "SUCCEEDED", controlVersion });
+  };
+  const first = (await f.call(f.ownerToken, "POST", `/tasks/${f.task.id}/runs`, { kind: "IMPLEMENTATION" })).run;
+  await publish(f.inboxAgentToken, first.id, "a".repeat(40));
+  await f.move("IN_REVIEW");
+  await f.move("FIX_NEEDED");
+  const fix = (await f.runs()).find((run: { kind: string }) => run.kind === "FIX");
+  const headSha = "b".repeat(40);
+  await publish(f.strong.token, fix.id, headSha);
+  await f.call(f.ownerToken, "PUT", `/tasks/${f.task.id}/gate`, { headSha, requiredChecks: ["Quality"], checks: [{ name: "Quality", status: "PASS", headSha }] });
+  const approve = async (userId: string) => {
+    const { token } = await f.call(f.adminToken, "POST", `/users/${userId}/tokens`, { name: "Gate", permissions: ["task:gate:approve"] });
+    return app.inject({ method: "POST", url: `/api/tasks/${f.task.id}/gate/approve`, headers: { authorization: `Bearer ${token}` }, payload: { headSha } });
+  };
+  for (const implementer of [f.strong.id, f.inboxAgentId]) {
+    const denied = await approve(implementer);
+    assert.equal(denied.statusCode, 403, denied.body);
+    assert.match(denied.json().error, /implementing agent cannot approve/i);
+  }
+  const approved = await approve(f.reviewer.id);
+  assert.equal(approved.statusCode, 200, approved.body);
+});
+
+test("escalation settings are validated, owner-only, and block removing the target agent", async () => {
+  const f = await escalationFixture("ESCVAL", {});
+  const patch = (token: string, escalationPolicy: object | null) => app.inject({ method: "PATCH", url: `/api/projects/${f.project.id}`, headers: { authorization: `Bearer ${token}` }, payload: { escalationPolicy } });
+  assert.equal((await patch(f.outsiderToken, null)).statusCode, 403);
+  assert.equal((await patch(f.ownerToken, { agentId: null, model: null, afterFixRequests: 1 })).statusCode, 400);
+  assert.equal((await patch(f.ownerToken, { agentId: f.strong.id, model: null, afterFixRequests: 0 })).statusCode, 400);
+  const human = await patch(f.ownerToken, { agentId: f.ownerId, model: null, afterFixRequests: 1 });
+  assert.equal(human.statusCode, 400, human.body);
+  assert.match(human.json().error, /agent member/);
+  const removal = await app.inject({ method: "DELETE", url: `/api/projects/${f.project.id}/members/${f.strong.id}`, headers: { authorization: `Bearer ${f.ownerToken}` } });
+  assert.equal(removal.statusCode, 400, removal.body);
+  const cleared = await patch(f.ownerToken, null);
+  assert.equal(cleared.json().project.escalationPolicy, null);
+});

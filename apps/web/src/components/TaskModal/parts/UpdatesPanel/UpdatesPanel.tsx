@@ -86,6 +86,8 @@ function activityLabel(action: string, metadata: Record<string, unknown>): strin
     case "task.claimed": return "claimed this task";
     case "task.auto_routed": return `auto-routed this task to agent ${String(metadata.selectedAgentId)}`;
     case "task.routing_overridden": return `overrode routing to agent ${String(metadata.selectedAgentId)}`;
+    case "task.fix_escalated": return "triggered an escalated fix run";
+    case "task.fix_escalation_fallback": return "requested a fix that could not be escalated";
     case "task.note_added": return "posted an update";
     case "task.agent_cycle_forced": return `authorized one additional agent cycle (${String(metadata.priorCount)} → limit ${String(metadata.newLimit)})`;
     case "agent_plan.proposed": return `proposed implementation plan v${String(metadata.version)}`;

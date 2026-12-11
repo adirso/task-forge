@@ -58,6 +58,12 @@ export function parseProviderUsage(output: string): ProviderUsage {
   return total;
 }
 
+/** The operator's command for a requested model, or the provider default when that model is not configured here. */
+function selectModel(config: ProviderConfig, requested: string | null): { cmd: string; model: string | undefined } {
+  if (requested && config.models && Object.hasOwn(config.models, requested)) return { cmd: config.models[requested]!, model: requested };
+  return { cmd: config.cmd, model: config.model };
+}
+
 export class SmithyRunner {
   private readonly store: JobStore;
   private readonly activeByTask = new Map<string, string>();
@@ -268,9 +274,16 @@ export class SmithyRunner {
         runId = String((created.run as { id: string }).id);
         this.store.setRunId(event.id, runId);
       }
-      const claimResponse = await api.request(`/api/runs/${runId}/claim`, { method: "POST", body: JSON.stringify({ leaseMs: 120_000 }) }) as unknown as { run?: { controlVersion?: number } };
+      const claimResponse = await api.request(`/api/runs/${runId}/claim`, { method: "POST", body: JSON.stringify({ leaseMs: 120_000 }) }) as unknown as { run?: { controlVersion?: number; requestedModel?: string | null } };
       controlVersion = claimResponse.run?.controlVersion ?? 1;
       if (!Number.isInteger(controlVersion) || controlVersion! < 1) throw new Error("TaskForge claim did not return a valid run control version");
+      const requestedModel = claimResponse.run?.requestedModel ?? null;
+      const { cmd, model } = selectModel(config, requestedModel);
+      if (requestedModel || model) {
+        const report = api.request(`/api/runs/${runId}/model`, { method: "PUT", body: JSON.stringify({ model: model ?? null, controlVersion }) });
+        // Reporting is only essential when TaskForge asked for a model; older APIs do not have the endpoint.
+        await (requestedModel ? report : report.catch(() => undefined));
+      }
       const credentialResponse = await api.request(`/api/runs/${runId}/credential`, { method: "POST" }) as unknown as { credential?: { token?: string; expiresAt?: string } };
       const runCredential = credentialResponse.credential;
       if (!runCredential?.token?.startsWith("tfr_") || !runCredential.expiresAt || Date.parse(runCredential.expiresAt) <= this.now()) {
@@ -334,13 +347,13 @@ export class SmithyRunner {
         return;
       }
       const startedAt = this.now();
-      const result = await this.execute(config.cmd, prompt, cwd, undefined, (stream, chunk) => {
+      const result = await this.execute(cmd, prompt, cwd, undefined, (stream, chunk) => {
         const text = redact(chunk.trim()).slice(0, 1_000).trim();
         if (!text) return;
         appendLog(stream, "output", text);
       }, controller.signal, providerEnvironment(process.env, { token: runCredential.token, apiUrl: this.apiUrl, runId, taskId: task.id, projectId: context.project.id ?? projectKey }, this.sandboxPolicy.environmentAllow), this.sandboxPolicy);
       const metrics = parseProviderUsage(`${result.stdout}\n${result.stderr}`);
-      const usageResponse = await api.request(`/api/runs/${runId}/usage`, { method: "POST", body: JSON.stringify({ eventId: `${event.id}:${job.attemptCount + 1}`, provider: job.provider, model: config.model ?? "unspecified", ...metrics, runtimeMs: Math.max(0, this.now() - startedAt) }) }) as { budgetDecisions?: Array<{ action?: string }> };
+      const usageResponse = await api.request(`/api/runs/${runId}/usage`, { method: "POST", body: JSON.stringify({ eventId: `${event.id}:${job.attemptCount + 1}`, provider: job.provider, model: model ?? "unspecified", ...metrics, runtimeMs: Math.max(0, this.now() - startedAt) }) }) as { budgetDecisions?: Array<{ action?: string }> };
       if (usageResponse.budgetDecisions?.some((decision) => decision.action === "PAUSE")) { controlSuperseded = true; controller.abort(); throw new Error("Agent usage budget paused this run"); }
       if (leaseLost) throw new Error("Run lease was lost; provider execution was stopped and recovery will resume the existing run");
       await logQueue;
@@ -370,7 +383,7 @@ export class SmithyRunner {
         const environmentFingerprint = createHash("sha256").update(JSON.stringify(environment)).digest("hex");
         const provenance = [
           { type: "PROMPT", name: "Smithy prompt version", metadata: { version: SMITHY_PROMPT_VERSION }, value: { version: SMITHY_PROMPT_VERSION } },
-          { type: "MODEL", name: "Provider model", metadata: { provider: job.provider, model: config.model ?? "unspecified" }, value: { provider: job.provider, model: config.model ?? "unspecified" } },
+          { type: "MODEL", name: "Provider model", metadata: { provider: job.provider, model: model ?? "unspecified" }, value: { provider: job.provider, model: model ?? "unspecified" } },
           { type: "EXECUTION_ENVIRONMENT", name: "Execution environment", metadata: { fingerprint: environmentFingerprint, platform: process.platform, architecture: process.arch, runtime: process.version }, value: environment },
         ];
         for (const artifact of provenance) await api.request(`/api/runs/${runId}/artifacts`, { method: "POST", body: JSON.stringify({ type: artifact.type, name: artifact.name, headSha, mediaType: "application/json", data: artifactData(artifact.value), metadata: artifact.metadata }) });

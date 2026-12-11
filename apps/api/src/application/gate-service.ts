@@ -47,6 +47,7 @@ export class TaskGateApplicationService implements TaskGateService {
       if (blockingFindings.length) throw new ValidationError(`Blocking review findings must be resolved before approval: ${blockingFindings.map((finding) => finding.id).join(", ")}`);
       const gate = await this.requireReady(r, taskId, headSha);
       if (policy.requireIndependentReview && (!gate.implementationAgentId || gate.implementationAgentId === context.actor.userId)) throw new ForbiddenError("The implementing agent cannot approve its own work");
+      if (policy.requireIndependentReview && await this.implementedEscalatedTask(r, taskId, context.actor.userId)) throw new ForbiddenError("The implementing agent cannot approve its own work");
       if (policy.allowedReviewerAgentIds.length && !policy.allowedReviewerAgentIds.includes(context.actor.userId)) throw new ForbiddenError("This agent is not allowed by the project review policy");
       const approved = await r.gates.approve(taskId, headSha, context.actor.userId, { requiredReviewerCount: policy.requiredReviewerCount, excludedReviewerId: policy.requireIndependentReview ? gate.implementationAgentId : null, allowedReviewerIds: policy.allowedReviewerAgentIds }, this.now()); if (!approved) throw new ValidationError("The PR head changed before approval");
       const eligibleReviewerCount = this.eligibleApprovals(approved, project.reviewPolicy).length;
@@ -65,6 +66,16 @@ export class TaskGateApplicationService implements TaskGateService {
       const merged = await r.gates.merge(taskId, headSha, context.actor.userId, this.now()); if (!merged) throw new ValidationError("The PR head changed before merge authorization");
       await r.tasks.update(taskId, { pullRequestState: "MERGED" }); await r.activity.record({ projectId: task.projectId, taskId, actorId: context.actor.userId, action: "task.merge_authorized", metadata: { headSha, approvedById: gate.approvedById } }); return merged;
     });
+  }
+
+  /** Escalation hands the branch to a second implementer, but the first one's commits are still in the head. */
+  private async implementedEscalatedTask(r: Parameters<Parameters<UnitOfWork["run"]>[0]>[0], taskId: string, agentId: string) {
+    const runs = await r.runs.listForTask(taskId);
+    if (!runs.some((run) => run.escalationStatus)) return false;
+    for (const run of runs) {
+      if (run.executedById === agentId && ["IMPLEMENTATION", "FIX"].includes(run.kind) && (await r.handoffs.findByRun(run.id))?.status === "PUBLISHED") return true;
+    }
+    return false;
   }
 
   private async requireReady(r: Parameters<Parameters<UnitOfWork["run"]>[0]>[0], taskId: string, headSha: string) {

@@ -20,6 +20,13 @@ export function getRunHealth(run: AgentRun, now = Date.now()): RunHealth {
   return { kind: "LIVE", label: "Live", detail: run.heartbeatAt ? `Heartbeat ${formatAge(now - Date.parse(run.heartbeatAt))} ago` : "Waiting for first heartbeat", stale: false };
 }
 
+/** Which model a run used. Runners without a model label report nothing, which only matters once a run was escalated. */
+export function runModelLabel(run: AgentRun): string | null {
+  if (run.model) return `Model ${run.model}`;
+  if (run.requestedModel) return `Model ${run.requestedModel} requested`;
+  return run.escalationStatus && run.status !== "PENDING" ? "Model not reported" : null;
+}
+
 export function latestRunLog(logs: AgentLog[], runId: string): AgentLog | null {
   return runLogs(logs, runId)[0] ?? null;
 }

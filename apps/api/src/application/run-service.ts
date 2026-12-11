@@ -6,6 +6,15 @@ import type { AgentRunEntity, TaskEntity } from "./models.js";
 import type { RepositorySet, UnitOfWork } from "./repositories.js";
 import { persistInitialContextPack } from "./context-pack-service.js";
 import { assertAgentBudgetAllows } from "./agent-usage-service.js";
+import { postTaskNote, type FixEscalation } from "./fix-escalation.js";
+
+/** Queue a fix run for a review that requested changes, honouring any escalation decision. */
+export async function createFixRun(r: RepositorySet, context: RequestContext, task: TaskEntity, escalation: FixEscalation | null, now: string, newId: () => string): Promise<AgentRunEntity> {
+  const assignee = task.assigneeId ? await r.users.findById(task.assigneeId) : null;
+  const run = await r.runs.create({ id: newId(), taskId: task.id, projectId: task.projectId, requestedById: context.actor.userId, executedById: null, kind: "FIX", status: "PENDING", controlState: "ACTIVE", controlVersion: 0, assignedAgentId: escalation?.agentId ?? (assignee?.kind === "AGENT" ? assignee.id : null), inputRequest: null, inputResponse: null, inputRequestedAt: null, inputAnsweredAt: null, takeoverById: null, attemptCount: 0, maxAttempts: 3, leaseOwner: null, leaseExpiresAt: null, heartbeatAt: null, timeoutAt: null, lastError: null, createdAt: now, updatedAt: now, completedAt: null, contextPackVersion: 0, contextPackFingerprint: null, requestedModel: escalation?.model ?? null, model: null, escalationStatus: escalation?.outcome ?? null, escalationReason: escalation?.reason ?? null });
+  await persistInitialContextPack(r, run, context.actor.userId, now, newId);
+  return run;
+}
 
 export class AgentRunApplicationService {
   constructor(private readonly unitOfWork: UnitOfWork, private readonly now = () => new Date().toISOString(), private readonly newId = randomUUID) {}
@@ -66,6 +75,28 @@ export class AgentRunApplicationService {
   }
 
   async heartbeat(context: RequestContext, runId: string, controlVersion: number, leaseMs = 60_000) { return this.unitOfWork.run(async (r) => { await r.runs.expire(this.now()); const run = await r.runs.findById(runId); if (!run) throw new NotFoundError("Agent run"); await this.authorize(r, context, run.projectId); const now = this.now(); const ok = await r.runs.heartbeat(runId, context.actor.userId, controlVersion, now, new Date(Date.parse(now) + Math.max(5_000, Math.min(15 * 60_000, leaseMs))).toISOString()); if (!ok) { const current = await r.runs.findById(runId); if (current && (current.controlVersion !== controlVersion || current.controlState !== "ACTIVE")) throw new ConflictError("Agent run control decision superseded this worker"); throw new ValidationError("Agent run lease is stale"); } return r.runs.findById(runId); }); }
+
+  /** The lease owner reports which model it is running; a different model than requested is a visible fallback. */
+  async recordModel(context: RequestContext, runId: string, input: { model: string | null; controlVersion: number }) {
+    return this.unitOfWork.run(async (r) => {
+      const run = await r.runs.findById(runId);
+      if (!run) throw new NotFoundError("Agent run");
+      await this.authorize(r, context, run.projectId);
+      if (context.actor.kind !== "AGENT" || run.leaseOwner !== context.actor.userId) throw new ForbiddenError("Only the current run lease owner can report its model");
+      const model = input.model === null ? null : redact(input.model);
+      const now = this.now();
+      const missed = run.escalationStatus === "ESCALATED" && run.requestedModel && model !== run.requestedModel
+        ? `Requested model ${run.requestedModel} is not available on the runner, so ${model ?? "its default model"} was used.`
+        : null;
+      const ok = await r.runs.recordModel(runId, context.actor.userId, input.controlVersion, { model, escalationStatus: missed ? "FALLBACK" : run.escalationStatus ?? null, escalationReason: missed ? `${run.escalationReason ?? ""} ${missed}`.trim() : run.escalationReason ?? null }, now);
+      if (!ok) throw new ConflictError("Agent run control decision superseded this worker");
+      if (missed) {
+        await postTaskNote(r, context, run.taskId, `Fix run fell back to a different model. ${missed}`, now, this.newId);
+        await r.activity.record({ projectId: run.projectId, taskId: run.taskId, actorId: context.actor.userId, action: "task.fix_escalation_fallback", metadata: { runId, requestedModel: run.requestedModel, model } });
+      }
+      return r.runs.findById(runId);
+    });
+  }
 
   async complete(context: RequestContext, runId: string, controlVersion: number, status: "SUCCEEDED" | "FAILED", error?: string | null) { return this.unitOfWork.run(async (r) => { await r.runs.expire(this.now()); const run = await r.runs.findById(runId); if (!run) throw new NotFoundError("Agent run"); await this.authorize(r, context, run.projectId); const now = this.now(); if (!(await r.runs.complete(runId, context.actor.userId, controlVersion, status, now, error ?? null))) { const current = await r.runs.findById(runId); if (current && (current.controlVersion !== controlVersion || current.controlState !== "ACTIVE")) throw new ConflictError("Agent run control decision superseded this worker"); throw new ValidationError("Agent run lease is stale"); } await r.tokens.revokeRunCredential(runId, now); return r.runs.findById(runId); }); }
 
