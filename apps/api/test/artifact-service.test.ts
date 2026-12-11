@@ -43,3 +43,15 @@ test("artifact integrity, authorization, and retention limits fail closed", asyn
   artifacts.push(...Array.from({ length: MAX_AGENT_ARTIFACTS_PER_RUN }, (_, index) => ({ id: `existing-${index}` })));
   await assert.rejects(() => service.create(context, run.id, { ...input, payloadSha256: undefined }), /retain at most/);
 });
+
+test("captures accept images and playable recordings only", async () => {
+  const { service } = setup();
+  const input = { type: "SCREENSHOT" as const, name: "Settings", headSha: "d".repeat(40), data: Buffer.from("capture").toString("base64"), metadata: { stage: "AFTER" as const } };
+  for (const mediaType of ["image/png", "video/mp4", "video/webm"]) {
+    const { artifact } = await setup().service.create(context, run.id, { ...input, mediaType });
+    assert.equal(artifact.mediaType, mediaType);
+    assert.deepEqual(artifact.metadata, { stage: "AFTER" });
+  }
+  for (const mediaType of ["video/quicktime", "image/svg+xml", "text/html"]) await assert.rejects(() => service.create(context, run.id, { ...input, mediaType }), /PNG, JPEG, or WebP.*MP4 or WebM/);
+  await assert.rejects(() => service.create(context, run.id, { ...input, type: "TEST_RESULT", mediaType: "video/mp4", metadata: { command: "x", status: "PASS" } }), /text or JSON/);
+});

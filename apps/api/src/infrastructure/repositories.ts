@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { DEFAULT_DEPENDENCY_RESOLUTION_STATUSES, DEFAULT_PROJECT_REVIEW_POLICY, DEFAULT_PROJECT_STATUSES, TASK_STATUSES, agentBudgetLimitsSchema, agentCapabilityProfileSchema, agentWorkflowSchema, dependencyResolutionStatusesSchema, projectEscalationPolicySchema, projectReviewPolicySchema, type AgentArtifactMetadata, type AgentArtifactType, type AgentUsageBreakdown, type AgentUsageReport, type AgentUsageTotals, type TaskStatus } from "@taskforge/contracts";
-import type { ActivityEntity, InboxEntryEntity, AgentArtifactEntity, AgentBudgetEntity, AgentContextPackEntity, AgentHandoffEntity, AgentLastActiveEntity, AgentLogEntity, AgentPlanEntity, AgentRunCredentialEntity, AgentRunEntity, AgentUsageEventEntity, ApiTokenEntity, AttachmentEntity, AutomationEntity, DeliveryMonitorHealthEntity, NotificationEntity, PageRequest, PhaseEntity, ProjectEntity, ProjectTrackedTimeEntity, ReportingTaskEntity, TaskDependencyEntity, TaskEntity, TaskFindingEntity, TaskGateEntity, TaskStatusCountEntity, TaskTagEntity, TaskUpdateEntity, UserEntity, WebhookDeliveryEntity } from "../application/models.js";
+import type { ActivityEntity, InboxEntryEntity, AgentArtifactEntity, AgentArtifactSummary, AgentBudgetEntity, AgentContextPackEntity, AgentHandoffEntity, AgentLastActiveEntity, AgentLogEntity, AgentPlanEntity, AgentRunCredentialEntity, AgentRunEntity, AgentUsageEventEntity, ApiTokenEntity, AttachmentEntity, AutomationEntity, DeliveryMonitorHealthEntity, NotificationEntity, PageRequest, PhaseEntity, ProjectEntity, ProjectTrackedTimeEntity, ReportingTaskEntity, TaskDependencyEntity, TaskEntity, TaskFindingEntity, TaskGateEntity, TaskStatusCountEntity, TaskTagEntity, TaskUpdateEntity, UserEntity, WebhookDeliveryEntity } from "../application/models.js";
 import type { AgentArtifactRepository, AgentBudgetRepository, AgentContextPackRepository, AgentHandoffRepository, AgentLogRepository, AgentPlanRepository, AgentRunRepository, AgentUsageRepository, ApiTokenRepository, AttachmentRepository, ActivityRepository, AutomationRepository, DeliveryMonitorRepository, MembershipRepository, InboxRepository, NotificationRepository, PhaseRepository, ProjectRepository, ReportingRepository, RepositorySet, SearchRepository, TaskDependencyRepository, TaskFindingRepository, TaskGateRepository, TaskRepository, TaskTagRepository, TaskUpdateRepository, UserRepository, WebhookDeliveryRepository } from "../application/repositories.js";
 import type { TaskFilters } from "../application/services.js";
 import { decodeCursor, toPage } from "./pagination.js";
@@ -515,6 +515,7 @@ function createTokenRepository(db: DatabasePort): ApiTokenRepository {
 function createActivityRepository(db: DatabasePort): ActivityRepository {
   return {
     async record(input) { await db.prepare("INSERT INTO activity (id, project_id, task_id, actor_id, action, metadata, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)").run(randomUUID(), input.projectId, input.taskId ?? null, input.actorId, input.action, JSON.stringify(input.metadata ?? {}), new Date().toISOString()); },
+    async exists(taskId, action) { return Boolean(await db.prepare("SELECT 1 AS found FROM activity WHERE task_id = ? AND action = ? LIMIT 1").get(taskId, action)); },
     async list(filters) {
       const where: string[] = [];
       const params: unknown[] = [];
@@ -828,20 +829,23 @@ function createAgentBudgetRepository(db: DatabasePort): AgentBudgetRepository {
   };
 }
 
-function toAgentArtifact(row: Row): AgentArtifactEntity {
+function toAgentArtifactSummary(row: Row): AgentArtifactSummary {
   const metadata = typeof row.metadata_json === "string" ? JSON.parse(row.metadata_json) : row.metadata_json;
-  const value = row.content;
-  const content = Buffer.isBuffer(value) ? value : Buffer.from(value as Uint8Array);
-  return { id: text(row.id), runId: text(row.run_id), taskId: text(row.task_id), projectId: text(row.project_id), headSha: text(row.head_sha), type: row.artifact_type as AgentArtifactType, name: text(row.name), mediaType: text(row.media_type), size: Number(row.file_size), contentHash: text(row.content_hash), metadata: metadata as AgentArtifactMetadata, content, createdById: text(row.created_by_id), createdAt: date(row.created_at) };
+  return { id: text(row.id), runId: text(row.run_id), taskId: text(row.task_id), projectId: text(row.project_id), headSha: text(row.head_sha), type: row.artifact_type as AgentArtifactType, name: text(row.name), mediaType: text(row.media_type), size: Number(row.file_size), contentHash: text(row.content_hash), metadata: metadata as AgentArtifactMetadata, createdById: text(row.created_by_id), createdAt: date(row.created_at) };
 }
+function toAgentArtifact(row: Row): AgentArtifactEntity {
+  const value = row.content;
+  return { ...toAgentArtifactSummary(row), content: Buffer.isBuffer(value) ? value : Buffer.from(value as Uint8Array) };
+}
+const agentArtifactSummaryColumns = "id, run_id, task_id, project_id, head_sha, artifact_type, name, media_type, file_size, content_hash, metadata_json, created_by_id, created_at";
 function createAgentArtifactRepository(db: DatabasePort): AgentArtifactRepository {
   return {
     async lockRun(runId) { await db.prepare(`SELECT id FROM agent_runs WHERE id = ?${db.dialect === "mysql" ? " FOR UPDATE" : ""}`).get(runId); },
     async countForRun(runId) { return Number((await db.prepare("SELECT COUNT(*) AS count FROM agent_artifacts WHERE run_id = ?").get(runId))?.count ?? 0); },
     async findDuplicate(runId, type, headSha, contentHash) { const row = await db.prepare("SELECT * FROM agent_artifacts WHERE run_id = ? AND artifact_type = ? AND head_sha = ? AND content_hash = ?").get(runId, type, headSha, contentHash); return row ? toAgentArtifact(row) : null; },
     async findById(id) { const row = await db.prepare("SELECT * FROM agent_artifacts WHERE id = ?").get(id); return row ? toAgentArtifact(row) : null; },
-    async listForRun(runId) { return (await db.prepare("SELECT * FROM agent_artifacts WHERE run_id = ? ORDER BY created_at DESC, id DESC").all(runId)).map(toAgentArtifact); },
-    async listForTask(taskId, headSha) { const rows = headSha ? await db.prepare("SELECT * FROM agent_artifacts WHERE task_id = ? AND head_sha = ? ORDER BY created_at DESC, id DESC").all(taskId, headSha) : await db.prepare("SELECT * FROM agent_artifacts WHERE task_id = ? ORDER BY created_at DESC, id DESC").all(taskId); return rows.map(toAgentArtifact); },
+    async listForRun(runId) { return (await db.prepare(`SELECT ${agentArtifactSummaryColumns} FROM agent_artifacts WHERE run_id = ? ORDER BY created_at DESC, id DESC`).all(runId)).map(toAgentArtifactSummary); },
+    async listForTask(taskId, headSha) { const rows = headSha ? await db.prepare(`SELECT ${agentArtifactSummaryColumns} FROM agent_artifacts WHERE task_id = ? AND head_sha = ? ORDER BY created_at DESC, id DESC`).all(taskId, headSha) : await db.prepare(`SELECT ${agentArtifactSummaryColumns} FROM agent_artifacts WHERE task_id = ? ORDER BY created_at DESC, id DESC`).all(taskId); return rows.map(toAgentArtifactSummary); },
     async create(input) {
       await db.prepare("INSERT OR IGNORE INTO agent_artifacts (id,run_id,task_id,project_id,head_sha,artifact_type,name,media_type,file_size,content_hash,metadata_json,content,created_by_id,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)").run(input.id, input.runId, input.taskId, input.projectId, input.headSha, input.type, input.name, input.mediaType, input.size, input.contentHash, JSON.stringify(input.metadata), input.content, input.createdById, input.createdAt);
       return (await this.findDuplicate(input.runId, input.type, input.headSha, input.contentHash)) ?? input;

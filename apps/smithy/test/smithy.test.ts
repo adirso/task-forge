@@ -5,7 +5,8 @@ import { SmithyRunner, parseProviderUsage } from "../src/runner.js";
 import { sign, verifySignature, redact } from "../src/security.js";
 import { MemoryJobStore } from "../src/store.js";
 import { loadConfig } from "../src/config.js";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rename, rm, writeFile } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { readFile } from "node:fs/promises";
@@ -369,7 +370,8 @@ test("runner routes signed events, executes once, and deduplicates delivery", as
   assert.ok(calls.includes("/api/runs/run-1/claim"));
   assert.ok(calls.includes("/api/runs/run-1/credential"));
   assert.ok(calls.includes("/api/runs/run-1/usage"));
-  assert.equal(calls.filter((path) => path === "/api/runs/run-1/artifacts").length, 3);
+  // A fourth record lists changed files when this checkout is ahead of its base.
+  assert.ok([3, 4].includes(calls.filter((path) => path === "/api/runs/run-1/artifacts").length));
   assert.equal(JSON.parse(bodies["/api/runs/run-1/artifacts"] ?? "{}").type, "EXECUTION_ENVIRONMENT");
   assert.match(JSON.parse(bodies["/api/runs/run-1/artifacts"] ?? "{}").metadata?.fingerprint ?? "", /^[0-9a-f]{64}$/);
   assert.ok(calls.includes("/api/runs/run-1/complete"));
@@ -1009,4 +1011,42 @@ test("provider model commands are validated and survive reconfiguration", async 
   assert.deepEqual(load({ strong: "claude --strong -p {prompt}" }), { strong: "claude --strong -p {prompt}" });
   assert.equal(load(undefined), undefined);
   for (const invalid of [[], "strong", { strong: "" }, { strong: 1 }, { "bad label": "claude" }]) assert.throws(() => load(invalid), /models/);
+});
+
+test("implementation runs record the branch's changed files and ask for visual proof", async () => {
+  const repo = await mkdtemp(path.join(tmpdir(), "smithy-changed-files-"));
+  const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false", ...args], { cwd: repo });
+  git("init", "-q", "-b", "main");
+  await writeFile(path.join(repo, "App.tsx"), "old");
+  await writeFile(path.join(repo, "Old.css"), "renamed content");
+  git("add", "."); git("commit", "-qm", "base");
+  git("switch", "-qc", "agent/ui");
+  await writeFile(path.join(repo, "App.tsx"), "new");
+  await writeFile(path.join(repo, "New view.tsx"), "new");
+  await rename(path.join(repo, "Old.css"), path.join(repo, "Renamed.css"));
+  git("add", "."); git("commit", "-qm", "ui");
+  const run = async (project: object) => {
+    const artifacts: Array<{ type: string; headSha: string; metadata: { files: string[]; added: string[] } }> = [];
+    let prompt = ""; let done = false;
+    const api = { request: async (url: string, init?: RequestInit) => {
+      if (url.endsWith("/artifacts")) artifacts.push(JSON.parse(String(init?.body)));
+      if (url.endsWith("/complete")) done = true;
+      if (url.endsWith("/credential")) return runCredential;
+      if (url.includes("/api/context")) return { project: { key: "TAS", availableStatuses: ["TODO", "IN_PROGRESS"], ...project }, task: event.task };
+      return url.endsWith("/runs") ? { run: { id: "run-1" } } : {};
+    } };
+    const runner = new SmithyRunner({ claude: { ...provider, repo } }, () => api as never, async (...args: unknown[]) => { prompt = String(args[1]); return { code: 0, stdout: "ok", stderr: "" }; }, () => 1_700_000_000_000);
+    const body = JSON.stringify(event);
+    await runner.handle("claude", { "x-taskforge-signature": `t=1700000000,v1=${sign(secret, 1700000000, body)}` }, body);
+    for (let attempt = 0; attempt < 200 && !done; attempt += 1) await new Promise((resolve) => setTimeout(resolve, 5));
+    return { changed: artifacts.filter((item) => item.type === "CHANGED_FILES"), prompt };
+  };
+  const { changed, prompt } = await run({ mergeTarget: "main" });
+  assert.equal(changed.length, 1);
+  assert.equal(changed[0]!.headSha, git("rev-parse", "HEAD").toString().trim());
+  assert.deepEqual(changed[0]!.metadata, { files: ["App.tsx", "New view.tsx", "Old.css", "Renamed.css"], added: ["New view.tsx", "Renamed.css"] });
+  assert.match(prompt, /"stage":"BEFORE"/);
+  assert.match(prompt, /"stage":"AFTER"/);
+  // A phase branch carries other tasks' changes, so a diff against main would blame this task for them.
+  assert.equal((await run({ mergeTarget: "phase" })).changed.length, 0);
 });

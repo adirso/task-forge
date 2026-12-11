@@ -80,6 +80,8 @@ export interface AgentArtifactEntity {
   name: string; mediaType: string; size: number; contentHash: string; metadata: AgentArtifactMetadata;
   content: Buffer; createdById: string; createdAt: string;
 }
+/** Listings leave the payload in the database; recordings can be several megabytes each. */
+export type AgentArtifactSummary = Omit<AgentArtifactEntity, "content">;
 export type AgentContextPackEntity = AgentContextPack;
 export interface AgentRunInterventionEntity {
   requestId: string;
