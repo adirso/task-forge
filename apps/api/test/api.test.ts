@@ -24,6 +24,8 @@ if (mysqlTestUrl) {
   process.env.DATABASE_DRIVER = "sqlite";
   process.env.DATABASE_PATH = path.join(testDir, "test.db");
 }
+// The restore test replaces the attachment directory; keep it away from real workspace data.
+process.env.ATTACHMENTS_PATH = path.join(testDir, "attachments");
 process.env.JWT_SECRET = "test-secret-at-least-long-enough";
 process.env.TEST = "1";
 
