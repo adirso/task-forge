@@ -63,7 +63,7 @@ export async function userRoutes(app: FastifyInstance) {
 
   app.patch<{ Params: UserParams }>("/:id/webhook", { schema: { tags: ["Agents"], summary: "Set the dispatch webhook URL for an agent" } }, async (request) => {
     const { webhookUrl } = agentWebhookSchema.parse(request.body);
-    if (webhookUrl && isExplicitlyUnsafeWebhookDestination(webhookUrl)) throw new ValidationError("Webhook URLs cannot target local or non-public IP addresses");
+    if (webhookUrl && isExplicitlyUnsafeWebhookDestination(webhookUrl, config.webhookAllowedOrigins)) throw new ValidationError("Webhook URLs cannot target local or non-public IP addresses unless WEBHOOK_ALLOWED_ORIGINS lists their origin");
     return service.updateAgentWebhook(context(request), request.params.id, webhookUrl);
   });
 

@@ -26,6 +26,7 @@ if (mysqlTestUrl) {
 }
 // The restore test replaces the attachment directory; keep it away from real workspace data.
 process.env.ATTACHMENTS_PATH = path.join(testDir, "attachments");
+process.env.WEBHOOK_ALLOWED_ORIGINS = "http://127.0.0.1:4500";
 process.env.JWT_SECRET = "test-secret-at-least-long-enough";
 process.env.TEST = "1";
 
@@ -788,10 +789,12 @@ test("administrators manage signed webhook secrets and durable deliveries", asyn
 
   const forbiddenConfig = await app.inject({ method: "PATCH", url: `/api/users/${agentId}/webhook`, headers: { authorization: `Bearer ${memberToken}` }, payload: { webhookUrl: "https://agent.example/webhook" } });
   assert.equal(forbiddenConfig.statusCode, 403, forbiddenConfig.body);
-  for (const webhookUrl of ["http://127.0.0.1/agents/codex", "http://2130706433/agents/codex", "http://[::1]/agents/codex", "http://localhost/agents/codex", "http://runner.localhost/agents/codex"]) {
+  for (const webhookUrl of ["http://127.0.0.1/agents/codex", "http://2130706433/agents/codex", "http://[::1]/agents/codex", "http://localhost/agents/codex", "http://runner.localhost/agents/codex", "http://127.0.0.1:4501/agents/codex", "https://127.0.0.1:4500/agents/codex"]) {
     const rejected = await app.inject({ method: "PATCH", url: `/api/users/${agentId}/webhook`, headers: { authorization: `Bearer ${jwtToken}` }, payload: { webhookUrl } });
     assert.equal(rejected.statusCode, 400, `${webhookUrl}: ${rejected.body}`);
   }
+  const localSmithy = await app.inject({ method: "PATCH", url: `/api/users/${agentId}/webhook`, headers: { authorization: `Bearer ${memberToken}` }, payload: { webhookUrl: "http://127.0.0.1:4500/agents/codex" } });
+  assert.equal(localSmithy.statusCode, 403, "the allowlist must not bypass administrator access");
   const credentialUrl = await app.inject({ method: "PATCH", url: `/api/users/${agentId}/webhook`, headers: { authorization: `Bearer ${jwtToken}` }, payload: { webhookUrl: "https://user:password@agent.example/webhook" } });
   assert.equal(credentialUrl.statusCode, 400, credentialUrl.body);
 
@@ -800,6 +803,9 @@ test("administrators manage signed webhook secrets and durable deliveries", asyn
   assert.match(configured.json().webhookSecret, /^whsec_/);
   assert.equal(configured.json().user.webhookSecretConfigured, true);
   const firstSecret = configured.json().webhookSecret as string;
+
+  const allowedLocal = await app.inject({ method: "PATCH", url: `/api/users/${agentId}/webhook`, headers: { authorization: `Bearer ${jwtToken}` }, payload: { webhookUrl: "http://127.0.0.1:4500/agents/codex" } });
+  assert.equal(allowedLocal.statusCode, 200, allowedLocal.body);
 
   const savedAgain = await app.inject({ method: "PATCH", url: `/api/users/${agentId}/webhook`, headers: { authorization: `Bearer ${jwtToken}` }, payload: { webhookUrl: "https://agent.example/updated" } });
   assert.equal(savedAgain.statusCode, 200, savedAgain.body);

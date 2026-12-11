@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { dispatchForceCycle } from "../src/lib/force-cycle.js";
-import { verifyWebhookSignature } from "../src/lib/webhook.js";
+import { parseWebhookAllowedOrigins, verifyWebhookSignature } from "../src/lib/webhook.js";
 
 test("TaskForge signs the Smithy force-cycle request without exposing its secret", async () => {
   let observedUrl = "";
@@ -49,4 +49,13 @@ test("force-cycle dispatch rejects alternate loopback IP literals before request
     request: async () => { requested = true; return { status: 202 }; },
   }), /could not start/);
   assert.equal(requested, false);
+});
+
+test("force-cycle dispatch reaches an allowed local runner", async () => {
+  let observedUrl = "";
+  await dispatchForceCycle("http://127.0.0.1:4500/agents/codex", "force-secret", 1, { id: "force-1", taskId: "task-1", eventId: "event-1", priorCount: 6, newLimit: 7 }, {
+    allowedOrigins: parseWebhookAllowedOrigins("http://127.0.0.1:4500"),
+    request: async (destination) => { observedUrl = destination.url.toString(); return { status: 202 }; },
+  });
+  assert.equal(observedUrl, "http://127.0.0.1:4500/agents/codex/force-cycle");
 });

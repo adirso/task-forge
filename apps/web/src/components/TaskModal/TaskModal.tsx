@@ -2,6 +2,8 @@ import { useEffect, useState, type DragEvent, type FormEvent } from "react";
 import type { ActivityEvent, AgentArtifact, AgentPlan, AgentRunInterventionAction, Attachment, Task, TaskCreate, TaskNote } from "@taskforge/contracts";
 import { Activity, Check, FileText, Link2, ListTree, Sparkles, Terminal, Trash2, X } from "lucide-react";
 import { api, type AgentCycleState, type AgentLog, type AgentRun } from "../../lib/api";
+import { copyText } from "../../lib/clipboard";
+import { createRequestId } from "../../lib/inbox";
 import { SendToAI } from "../SendToAI";
 import { selectAIPromptMode, type AIPromptMode } from "../../lib/aiPrompt";
 import { canForceCycle, FORCE_CYCLE_FAILURE_MESSAGE, forceCycleRequestId } from "../../lib/cycleLimit";
@@ -87,7 +89,7 @@ export function TaskModal({ task, initialStatus, defaultPhaseId, project, curren
     if (!task) return;
     const url = new URL(window.location.href);
     url.search = ""; url.searchParams.set("project", project.key); url.searchParams.set("task", `${project.key}-${task.number}`);
-    await navigator.clipboard.writeText(url.toString()); setLinkCopied(true); window.setTimeout(() => setLinkCopied(false), 1800);
+    await copyText(url.toString()); setLinkCopied(true); window.setTimeout(() => setLinkCopied(false), 1800);
   }
   async function autoRoute() {
     if (!task) return;
@@ -119,7 +121,7 @@ export function TaskModal({ task, initialStatus, defaultPhaseId, project, curren
     if ((action === "CANCEL" || action === "TAKEOVER") && !window.confirm(action === "TAKEOVER" ? "Stop this agent run and take ownership of the task?" : "Cancel this agent run?")) return;
     setControllingRun(run.id); setError("");
     try {
-      const result = await api.interveneRun(run.id, crypto.randomUUID(), { action, controlVersion: run.controlVersion, ...(action === "ANSWER" ? { input } : {}), ...(action === "REASSIGN" ? { agentId } : {}) });
+      const result = await api.interveneRun(run.id, createRequestId(), { action, controlVersion: run.controlVersion, ...(action === "ANSWER" ? { input } : {}), ...(action === "REASSIGN" ? { agentId } : {}) });
       setRuns((items) => items.map((candidate) => candidate.id === run.id ? result.run : candidate));
       if (action === "ANSWER") setRunInputs((items) => ({ ...items, [run.id]: "" }));
       const refreshedActivity = task ? await api.taskActivity(task.id).catch(() => null) : null;

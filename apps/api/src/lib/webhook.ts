@@ -36,6 +36,7 @@ type DeliveryLogger = {
 type DispatcherOptions = {
   request?: WebhookRequest;
   resolveAddresses?: (hostname: string) => Promise<LookupAddress[]>;
+  allowedOrigins?: ReadonlySet<string>;
   now?: () => Date;
   decryptSecret: (ciphertext: string) => string;
   logger?: DeliveryLogger;
@@ -72,10 +73,28 @@ const isPublicAddress = (address: string) => {
   catch { return false; }
 };
 
+const NO_ORIGINS: ReadonlySet<string> = new Set();
+const LOCAL_RANGES = new Set(["loopback", "private", "uniqueLocal"]);
+
+/** Parse the operator's exact local origins. Only IP literals are accepted, so DNS can never widen the exception. */
+export function parseWebhookAllowedOrigins(value: string | undefined): ReadonlySet<string> {
+  const origins = (value ?? "").split(",").map((entry) => entry.trim()).filter(Boolean);
+  return new Set(origins.map((entry) => {
+    try {
+      const url = new URL(entry);
+      const hostname = url.hostname.replace(/^\[|\]$/g, "");
+      const bare = url.pathname === "/" && !url.search && !url.hash && !url.username && !url.password;
+      if (["http:", "https:"].includes(url.protocol) && bare && isIP(hostname) && LOCAL_RANGES.has(ipaddr.process(hostname).range())) return url.origin;
+    } catch { /* Report one stable configuration error below. */ }
+    throw new Error("WEBHOOK_ALLOWED_ORIGINS must list local IP origins such as http://127.0.0.1:4500");
+  }));
+}
+
 /** Reject local names and non-public IP literals at configuration time; DNS names are checked again for every delivery. */
-export function isExplicitlyUnsafeWebhookDestination(value: string) {
+export function isExplicitlyUnsafeWebhookDestination(value: string, allowedOrigins = NO_ORIGINS) {
   try {
     const url = new URL(value);
+    if (allowedOrigins.has(url.origin)) return false;
     const hostname = url.hostname.replace(/^\[|\]$/g, "").replace(/\.$/, "").toLowerCase();
     if (hostname === "localhost" || hostname.endsWith(".localhost") || hostname === "localhost.localdomain") return true;
     return Boolean(isIP(hostname) && !isPublicAddress(hostname));
@@ -85,7 +104,7 @@ export function isExplicitlyUnsafeWebhookDestination(value: string) {
 }
 
 /** Resolve once, reject the entire answer set if any answer is non-public, and retain it for the request. */
-export async function resolveWebhookDestination(value: string, resolveAddresses: WebhookAddressResolver = (hostname) => dnsLookup(hostname, { all: true, verbatim: true })) {
+export async function resolveWebhookDestination(value: string, resolveAddresses: WebhookAddressResolver = (hostname) => dnsLookup(hostname, { all: true, verbatim: true }), allowedOrigins = NO_ORIGINS) {
   let url: URL;
   try { url = new URL(value); }
   catch { throw new Error("Webhook destination is not allowed"); }
@@ -99,7 +118,7 @@ export async function resolveWebhookDestination(value: string, resolveAddresses:
     try { addresses = await resolveAddresses(hostname); }
     catch { throw new Error("Webhook destination could not be resolved"); }
   }
-  if (!addresses.length || addresses.some(({ address, family }) => !isIP(address) || isIP(address) !== family || !isPublicAddress(address))) {
+  if (!addresses.length || addresses.some(({ address, family }) => !isIP(address) || isIP(address) !== family || (!isPublicAddress(address) && !allowedOrigins.has(url.origin)))) {
     throw new Error("Webhook destination is not allowed");
   }
   return { url, addresses, [validatedWebhookDestination]: true as const };
@@ -136,6 +155,7 @@ export const requestWebhook: WebhookRequest = (destination, options) => new Prom
 export class WebhookDispatcher {
   private readonly request: WebhookRequest;
   private readonly resolveAddresses: (hostname: string) => Promise<LookupAddress[]>;
+  private readonly allowedOrigins: ReadonlySet<string>;
   private readonly now: () => Date;
   private readonly logger: DeliveryLogger;
   private readonly maxAttempts: number;
@@ -151,6 +171,7 @@ export class WebhookDispatcher {
   constructor(private readonly unitOfWork: UnitOfWork, private readonly decryptSecret: (ciphertext: string) => string, options: Omit<DispatcherOptions, "decryptSecret"> = {}) {
     this.request = options.request ?? requestWebhook;
     this.resolveAddresses = options.resolveAddresses ?? ((hostname) => dnsLookup(hostname, { all: true, verbatim: true }));
+    this.allowedOrigins = options.allowedOrigins ?? NO_ORIGINS;
     this.now = options.now ?? (() => new Date());
     this.logger = options.logger ?? {};
     this.maxAttempts = options.maxAttempts ?? WEBHOOK_MAX_ATTEMPTS;
@@ -214,7 +235,7 @@ export class WebhookDispatcher {
 
     let destination: WebhookDestination;
     try {
-      destination = await resolveWebhookDestination(configuration.webhookUrl, this.resolveAddresses);
+      destination = await resolveWebhookDestination(configuration.webhookUrl, this.resolveAddresses, this.allowedOrigins);
     } catch (error) {
       const reason = error instanceof Error && error.message === "Webhook destination could not be resolved"
         ? error.message
