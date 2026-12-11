@@ -6,8 +6,8 @@ import { sign, verifySignature, redact } from "../src/security.js";
 import { MemoryJobStore } from "../src/store.js";
 import { loadConfig } from "../src/config.js";
 import { mkdtemp, rename, rm, writeFile } from "node:fs/promises";
-import { execFileSync } from "node:child_process";
-import { tmpdir } from "node:os";
+import { execFileSync, spawnSync } from "node:child_process";
+import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { readFile } from "node:fs/promises";
 import { readProviders, writeProviders } from "../src/env-file.js";
@@ -1049,4 +1049,23 @@ test("implementation runs record the branch's changed files and ask for visual p
   assert.match(prompt, /"stage":"AFTER"/);
   // A phase branch carries other tasks' changes, so a diff against main would blame this task for them.
   assert.equal((await run({ mergeTarget: "phase" })).changed.length, 0);
+});
+
+test("the macOS sandbox lets a command start but not read outside its grants", { skip: process.platform !== "darwin" }, async () => {
+  const cwd = await mkdtemp(path.join(tmpdir(), "smithy-sandbox-"));
+  try {
+    const run = async (executable: string, ...args: string[]) => {
+      const sandboxed = await buildSandboxInvocation(executable, args, cwd, DEFAULT_SANDBOX_POLICY);
+      return spawnSync(sandboxed.executable, sandboxed.args, { cwd, encoding: "utf8", timeout: 15_000 });
+    };
+    const started = await run("/bin/echo", "started");
+    assert.equal(started.signal, null);
+    assert.equal(started.stdout.trim(), "started");
+    assert.notEqual((await run("/bin/ls", homedir())).status, 0);
+    assert.equal((await run("/bin/sh", "-c", "echo discarded > /dev/null")).status, 0);
+    // macOS temp directories are symlinks, and the sandbox only sees the real path.
+    assert.equal((await run("/bin/sh", "-c", 'echo kept > "$1/kept"', "sh", cwd)).status, 0);
+    assert.equal((await run("/bin/sh", "-c", 'echo x > "$TMPDIR/smithy-sandbox-probe" && cat "$TMPDIR/smithy-sandbox-probe" && rm "$TMPDIR/smithy-sandbox-probe"')).status, 0);
+    assert.notEqual((await run("/usr/bin/touch", path.join(homedir(), "smithy-sandbox-probe"))).status, 0);
+  } finally { await rm(cwd, { recursive: true, force: true }); }
 });
