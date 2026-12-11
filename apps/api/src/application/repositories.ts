@@ -1,5 +1,5 @@
 import type { AgentArtifactType, AgentBudgetLimits, AgentBudgetScope, AgentUsageReport, AgentUsageTotals, AgentCapabilityProfile } from "@taskforge/contracts";
-import type { ActivityEntity, AgentArtifactEntity, AgentBudgetEntity, AgentContextPackEntity, AgentCycleGrantEntity, AgentCycleStateEntity, AgentHandoffEntity, AgentLastActiveEntity, AgentLogEntity, AgentPlanEntity, AgentRunCredentialEntity, AgentRunEntity, AgentRunInterventionEntity, AgentUsageEventEntity, AgentWebhookConfiguration, ApiTokenEntity, AttachmentEntity, AutomationEntity, DeliveryMonitorHealthEntity, NotificationEntity, Page, PageRequest, PhaseEntity, ProjectEntity, ProjectPhaseMetricEntity, ProjectTrackedTimeEntity, ReportingTaskEntity, TaskDependencyEntity, TaskEntity, TaskFindingEntity, TaskGateEntity, TaskStatusCountEntity, TaskTagEntity, TaskUpdateEntity, UserEntity, WebhookDeliveryEntity } from "./models.js";
+import type { ActivityEntity, InboxEntryEntity, AgentArtifactEntity, AgentBudgetEntity, AgentContextPackEntity, AgentCycleGrantEntity, AgentCycleStateEntity, AgentHandoffEntity, AgentLastActiveEntity, AgentLogEntity, AgentPlanEntity, AgentRunCredentialEntity, AgentRunEntity, AgentRunInterventionEntity, AgentUsageEventEntity, AgentWebhookConfiguration, ApiTokenEntity, AttachmentEntity, AutomationEntity, DeliveryMonitorHealthEntity, NotificationEntity, Page, PageRequest, PhaseEntity, ProjectEntity, ProjectPhaseMetricEntity, ProjectTrackedTimeEntity, ReportingTaskEntity, TaskDependencyEntity, TaskEntity, TaskFindingEntity, TaskGateEntity, TaskStatusCountEntity, TaskTagEntity, TaskUpdateEntity, UserEntity, WebhookDeliveryEntity } from "./models.js";
 import type { TaskFilters } from "./services.js";
 
 export interface UserRepository {
@@ -205,6 +205,11 @@ export interface TaskFindingRepository {
   dispose(id: string, disposition: TaskFindingEntity["disposition"], actorId: string, reason: string | null, decisionOwnerId: string | null, dueAt: string | null, updatedAt: string): Promise<TaskFindingEntity | null>;
 }
 
+export interface InboxRepository {
+  /** Every unresolved human decision in the given projects, regardless of who may act on it. */
+  listWaiting(projectIds: string[]): Promise<InboxEntryEntity[]>;
+}
+
 export interface ReportingRepository {
   countTasksByProject(projectIds: string[]): Promise<TaskStatusCountEntity[]>;
   countNonDonePhasesByProject(projectIds: string[]): Promise<ProjectPhaseMetricEntity[]>;
@@ -228,6 +233,7 @@ export interface RepositorySet {
   attachments: AttachmentRepository;
   automations: AutomationRepository;
   notifications: NotificationRepository;
+  inbox: InboxRepository;
   activity: ActivityRepository;
   webhookDeliveries: WebhookDeliveryRepository;
   reporting: ReportingRepository;

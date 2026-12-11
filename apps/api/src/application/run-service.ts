@@ -132,6 +132,7 @@ export class AgentRunApplicationService {
       if (input.action === "REASSIGN" && dispatchAgentId) await r.tasks.update(task.id, { assigneeId: dispatchAgentId, updatedAt: now });
       if (input.action === "TAKEOVER") await r.tasks.update(task.id, { assigneeId: context.actor.userId, updatedAt: now });
       await r.activity.record({ projectId: run.projectId, taskId: run.taskId, actorId: context.actor.userId, action: "agent_run.intervention", metadata: { runId, intervention: input.action, controlVersion: resultVersion, targetAgentId: dispatchAgentId } });
+      if (isRequest) await r.notifications.notify({ userId: project.ownerId, projectId: run.projectId, taskId: run.taskId, type: "AGENT_INPUT_REQUESTED", title: "An agent needs your answer", message: `${context.actor.name ?? "An agent"} asked about “${task.title}”: ${update.inputRequest}` });
       if (dispatchAgentId) await this.enqueueRun(r, task, project.key, run, dispatchAgentId, input.action, input.action === "ANSWER" ? redact(input.input!) : null, now);
       return { run: await r.runs.findById(runId), duplicate: false };
     });

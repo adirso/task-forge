@@ -14,7 +14,8 @@ Contributor and agent workflow conventions are documented in [AGENTS.md](AGENTS.
 - Numbered project phases with goals, one active phase for the board, and phase-grouped list planning
 - Five-column drag-and-drop board and sortable-feeling structured list view
 - Current-project filtering plus cross-project task search with `⌘K`
-- Persistent notifications for assignments and review requests, with unread state and direct task navigation
+- "Needs you" inbox across projects for agent questions (answerable in place), plans, merges, pending decisions, and failed runs
+- Persistent notifications for assignments, review requests, and agent questions, with unread state and direct task navigation
 - Working settings for account details, default view, text size, agent identities, and API-token lifecycle management
 - Shareable `?project=KEY&task=KEY-N` deep links for people and agents
 - SQLite or MySQL persistence, validation, project access checks, activity records, and cascade-safe nested tasks
@@ -188,6 +189,7 @@ All application endpoints are under `/api`. Send either a human JWT or agent tok
 | `POST` | `/api/users/agents` | Create an agent identity (admin) |
 | `POST/GET` | `/api/users/:id/tokens` | Issue or list token metadata |
 | `DELETE` | `/api/users/tokens/:id` | Revoke a token |
+| `GET` | `/api/inbox` | List everything waiting on the current user |
 | `GET` | `/api/notifications` | List notifications and unread count |
 | `PATCH` | `/api/notifications/:id/read` | Mark one notification as read |
 | `POST` | `/api/notifications/read-all` | Mark every notification as read |

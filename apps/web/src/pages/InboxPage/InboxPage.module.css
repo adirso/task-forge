@@ -1,0 +1,47 @@
+.root { flex: 1 1 auto; min-height: 0; overflow: auto; padding: 28px 30px 40px; background: #f4f5f7; }
+.header, .list, .empty, .loadError, .loading { max-width: 780px; margin-inline: auto; }
+.header { margin-bottom: 18px; }
+.header h1 { margin: 0 0 4px; font-size: 26px; letter-spacing: -.4px; color: var(--ink); }
+.header p { margin: 0; font-size: 13px; color: var(--muted); }
+.loading { color: var(--muted); font-size: 13px; }
+.loadError { margin-bottom: 12px; padding: 10px 12px; border-radius: 6px; background: #ffebe6; color: #bf2600; font-size: 13px; }
+.loadError button { min-height: 32px; border: 0; background: transparent; color: inherit; font-weight: 650; text-decoration: underline; }
+
+.list { display: grid; gap: 12px; }
+.card { --tone: #505f79; --tint: #ebecf0; min-width: 0; padding: 14px 16px; border: 1px solid var(--line); border-radius: 8px; background: white; }
+.question { --tone: #7a4f00; --tint: #fff0b3; border-color: #ffe380; }
+.plan { --tone: #403294; --tint: #eae6ff; }
+.merge { --tone: #006644; --tint: #e3fcef; }
+.decision { --tone: #0747a6; --tint: #deebff; }
+.failed { --tone: #bf2600; --tint: #ffebe6; }
+
+.meta { display: flex; align-items: center; gap: 9px; min-width: 0; font-size: 12px; color: var(--muted); }
+.badge { flex: 0 0 auto; display: inline-flex; align-items: center; gap: 5px; padding: 3px 8px; border-radius: 4px; background: var(--tint); color: var(--tone); font-size: 11px; font-weight: 700; }
+.badge svg { width: 13px; height: 13px; }
+.project { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.meta time { flex: 0 0 auto; margin-left: auto; font-variant-numeric: tabular-nums; }
+.task { display: block; margin-top: 9px; color: var(--ink); font-size: 15px; font-weight: 650; text-decoration: none; overflow-wrap: anywhere; }
+.task:hover { color: var(--purple-dark); text-decoration: underline; }
+.task span { margin-right: 8px; color: var(--muted); font-size: 12px; }
+.reason { margin: 4px 0 0; color: #505f79; font-size: 13px; }
+.detail { margin: 10px 0 0; padding: 9px 11px; max-height: 220px; overflow: auto; border-radius: 6px; background: #f4f5f7; color: var(--ink); font-size: 13px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+.answer { display: grid; gap: 9px; margin-top: 10px; }
+.answer textarea { width: 100%; min-height: 62px; resize: vertical; padding: 9px 11px; border: 1px solid var(--line); border-radius: 6px; color: var(--ink); font-size: 14px; }
+.answer textarea:focus { outline: 2px solid #8777d9; outline-offset: -1px; }
+.answer > button { justify-self: end; }
+.answer > button:disabled { cursor: not-allowed; }
+.error { color: #bf2600; font-size: 12px; }
+
+.empty { display: grid; justify-items: center; gap: 6px; padding: 56px 16px; color: var(--muted); font-size: 13px; text-align: center; }
+.empty svg { width: 28px; height: 28px; }
+.empty strong { color: var(--ink); font-size: 15px; }
+
+@media (max-width: 650px) {
+  .root { padding: 18px 12px 32px; }
+  .card { padding: 13px; }
+  .task { min-height: 44px; display: flex; align-items: center; margin-top: 4px; }
+  .task span { flex: 0 0 auto; }
+  /* 16px stops iOS from zooming the page when the field is focused. */
+  .answer textarea { font-size: 16px; }
+  .answer > button { width: 100%; height: 44px; }
+}

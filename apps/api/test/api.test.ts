@@ -2026,3 +2026,162 @@ test("copy automations validates destination references, preserves independent r
   assert.equal(adminCopy.statusCode, 200, adminCopy.body);
   assert.equal(adminCopy.json().copied.length, 1);
 });
+
+async function inboxFixture(label: string) {
+  const now = new Date().toISOString();
+  const ownerId = randomUUID();
+  const outsiderId = randomUUID();
+  const inboxAgentId = randomUUID();
+  const password = await bcrypt.hash("password123", 4);
+  for (const [id, role] of [[ownerId, "owner"], [outsiderId, "outsider"]] as const) {
+    await db.prepare("INSERT INTO users (id, email, name, password_hash, kind, role, created_at) VALUES (?, ?, ?, ?, 'HUMAN', 'MEMBER', ?)").run(id, `${label}-${role}@example.com`.toLowerCase(), `${label} ${role}`, password, now);
+  }
+  await db.prepare("INSERT INTO users (id, email, name, kind, role, created_at) VALUES (?, ?, ?, 'AGENT', 'MEMBER', ?)").run(inboxAgentId, `${label}-agent@example.com`.toLowerCase(), "Inbox Agent", now);
+  const login = async (email: string) => (await app.inject({ method: "POST", url: "/api/auth/login", payload: { email, password: "password123" } })).json().token as string;
+  const [adminToken, ownerToken, outsiderToken] = [await login("admin@example.com"), await login(`${label}-owner@example.com`.toLowerCase()), await login(`${label}-outsider@example.com`.toLowerCase())];
+  const call = async (token: string, method: "GET" | "POST" | "PATCH" | "PUT" | "DELETE", url: string, payload?: object, key?: string) => {
+    const response = await app.inject({ method, url: `/api${url}`, headers: { authorization: `Bearer ${token}`, ...(key ? { "idempotency-key": key } : {}) }, ...(payload ? { payload } : {}) });
+    assert.ok(response.statusCode < 300, `${method} ${url}: ${response.statusCode} ${response.body}`);
+    return response.body ? response.json() : null;
+  };
+  const { project } = await call(ownerToken, "POST", "/projects", { key: label, name: `${label} project`, description: "", color: "#6554C0" });
+  await call(ownerToken, "PATCH", `/projects/${project.id}`, { availableStatuses: ["TODO", "IN_PROGRESS", "IN_REVIEW", "APPROVED", "PENDING_DECISION", "CANCELLED", "DONE"], defaultStatus: "TODO", reviewPolicy: { requireIndependentReview: false, requiredReviewerCount: 1, allowedReviewerAgentIds: [] } });
+  for (const userId of [inboxAgentId, outsiderId]) await db.prepare("INSERT INTO project_members (project_id, user_id, role, created_at) VALUES (?, ?, 'MEMBER', ?)").run(project.id, userId, now);
+  await call(adminToken, "PATCH", `/users/${inboxAgentId}/webhook`, { webhookUrl: "https://agent.example/agents/codex" });
+  const inboxAgentToken = (await call(adminToken, "POST", `/users/${inboxAgentId}/tokens`, { name: "Inbox agent" })).token as string;
+  const createTask = async (title: string, input: object = {}) => (await call(ownerToken, "POST", `/projects/${project.id}/tasks`, { title, ...input })).task;
+  const startRun = async (id: string) => {
+    const { run } = await call(ownerToken, "POST", `/tasks/${id}/runs`, { kind: "IMPLEMENTATION" });
+    return (await call(inboxAgentToken, "POST", `/runs/${run.id}/claim`, { leaseMs: 120_000 })).run as { id: string; controlVersion: number };
+  };
+  const inbox = async (token: string) => ((await call(token, "GET", "/inbox")).items as import("@taskforge/contracts").InboxItem[]).filter((item) => item.projectId === project.id);
+  return { project, ownerId, outsiderId, inboxAgentId, adminToken, ownerToken, outsiderToken, inboxAgentToken, call, createTask, startRun, inbox };
+}
+
+test("inbox requires authentication", async () => {
+  assert.equal((await app.inject({ method: "GET", url: "/api/inbox" })).statusCode, 401);
+});
+
+test("inbox lists an agent question, notifies the owner once, and clears when it is answered", async () => {
+  const f = await inboxFixture("INBQ");
+  const task = await f.createTask("Pick a region");
+  const run = await f.startRun(task.id);
+  const request = { action: "REQUEST_INPUT", controlVersion: run.controlVersion, input: "Which region? token=do-not-store" };
+  await f.call(f.inboxAgentToken, "POST", `/runs/${run.id}/interventions`, request, "inbq-ask");
+  await f.call(f.inboxAgentToken, "POST", `/runs/${run.id}/interventions`, request, "inbq-ask");
+
+  const [item, ...rest] = await f.inbox(f.ownerToken);
+  assert.equal(rest.length, 0);
+  assert.equal(item?.type, "AGENT_QUESTION");
+  assert.equal(item?.taskId, task.id);
+  assert.equal(item?.taskNumber, task.number);
+  assert.equal(item?.projectKey, "INBQ");
+  assert.equal(item?.runId, run.id);
+  assert.equal(item?.controlVersion, run.controlVersion + 1);
+  assert.match(item!.reason, /waiting for your answer/i);
+  assert.match(item!.detail!, /Which region\?/);
+  assert.doesNotMatch(item!.detail!, /do-not-store/);
+
+  const { notifications, unreadCount } = await f.call(f.ownerToken, "GET", "/notifications");
+  assert.equal(unreadCount, 1);
+  assert.equal(notifications[0].type, "AGENT_INPUT_REQUESTED");
+  assert.equal(notifications[0].taskId, task.id);
+  assert.equal(notifications[0].readAt, null);
+  assert.match(notifications[0].message, /Which region\?/);
+  assert.doesNotMatch(notifications[0].message, /do-not-store/);
+  assert.equal((await f.call(f.outsiderToken, "GET", "/notifications")).unreadCount, 0);
+
+  await f.call(f.ownerToken, "POST", `/runs/${run.id}/interventions`, { action: "ANSWER", controlVersion: item!.controlVersion, input: "eu-west-1" }, "inbq-answer");
+  assert.deepEqual(await f.inbox(f.ownerToken), []);
+  const resumed = (await f.call(f.ownerToken, "GET", `/tasks/${task.id}/runs`)).runs[0];
+  assert.equal(resumed.status, "PENDING");
+  assert.equal(resumed.controlState, "ACTIVE");
+});
+
+test("inbox lists proposed plans until they are decided", async () => {
+  const f = await inboxFixture("INBP");
+  const task = await f.createTask("Plan the work");
+  const run = await f.startRun(task.id);
+  const { plan } = await f.call(f.inboxAgentToken, "POST", `/tasks/${task.id}/plans`, { sourceRunId: run.id, summary: "Split into one task", items: [{ key: "a", title: "Do it", description: "", definitionOfDone: "Done", priority: "MEDIUM", type: "FEATURE", estimatePoints: null, dependencyKeys: [] }] }, "inbp-plan");
+  const [item, ...rest] = await f.inbox(f.ownerToken);
+  assert.equal(rest.length, 0);
+  assert.equal(item?.type, "PLAN_APPROVAL");
+  assert.equal(item?.taskId, task.id);
+  assert.match(item!.reason, /plan/i);
+  assert.equal(item?.detail, "Split into one task");
+  await f.call(f.ownerToken, "POST", `/tasks/${task.id}/plans/${plan.id}/decision`, { action: "REJECT" });
+  assert.deepEqual(await f.inbox(f.ownerToken), []);
+});
+
+test("inbox lists approved work until its merge is decided", async () => {
+  const f = await inboxFixture("INBM");
+  const byStatus = await f.createTask("Approved task", { status: "APPROVED" });
+  const byGate = await f.createTask("Approved gate", { status: "IN_REVIEW" });
+  const headSha = "a".repeat(40);
+  await f.call(f.ownerToken, "PUT", `/tasks/${byGate.id}/gate`, { headSha, requiredChecks: ["ci"], checks: [{ name: "ci", status: "PASS", headSha }] });
+  assert.deepEqual((await f.inbox(f.ownerToken)).map((item) => item.taskId), [byStatus.id]);
+  const approver = (await f.call(f.adminToken, "POST", `/users/${f.inboxAgentId}/tokens`, { name: "Gate approver", permissions: ["task:gate:approve"] })).token;
+  await f.call(approver, "POST", `/tasks/${byGate.id}/gate/approve`, { headSha });
+  const items = await f.inbox(f.ownerToken);
+  assert.deepEqual(items.map((item) => item.type), ["MERGE_DECISION", "MERGE_DECISION"]);
+  assert.deepEqual(new Set(items.map((item) => item.taskId)), new Set([byStatus.id, byGate.id]));
+  assert.ok(items.every((item) => /merge/i.test(item.reason)));
+  await f.call(f.ownerToken, "POST", `/tasks/${byGate.id}/gate/merge`, { headSha });
+  assert.deepEqual((await f.inbox(f.ownerToken)).map((item) => item.taskId), [byStatus.id]);
+  await f.call(f.ownerToken, "PATCH", `/tasks/${byStatus.id}`, { status: "DONE" });
+  assert.deepEqual(await f.inbox(f.ownerToken), []);
+});
+
+test("inbox lists pending decisions until the task moves on", async () => {
+  const f = await inboxFixture("INBD");
+  const task = await f.createTask("Choose a vendor", { status: "PENDING_DECISION" });
+  const [item, ...rest] = await f.inbox(f.ownerToken);
+  assert.equal(rest.length, 0);
+  assert.equal(item?.type, "PENDING_DECISION");
+  assert.equal(item?.taskId, task.id);
+  assert.match(item!.reason, /decision/i);
+  await f.call(f.ownerToken, "PATCH", `/tasks/${task.id}`, { status: "TODO" });
+  assert.deepEqual(await f.inbox(f.ownerToken), []);
+});
+
+test("inbox lists a failed run only while it is the task's latest run", async () => {
+  const f = await inboxFixture("INBF");
+  const task = await f.createTask("Fails once");
+  const run = await f.startRun(task.id);
+  await f.call(f.inboxAgentToken, "POST", `/runs/${run.id}/complete`, { status: "FAILED", controlVersion: run.controlVersion, error: "Build broke" });
+  const [item, ...rest] = await f.inbox(f.ownerToken);
+  assert.equal(rest.length, 0);
+  assert.equal(item?.type, "FAILED_RUN");
+  assert.equal(item?.runId, run.id);
+  assert.match(item!.reason, /failed/i);
+  assert.equal(item?.detail, "Build broke");
+  await db.prepare("UPDATE agent_runs SET created_at = ? WHERE id = ?").run("2026-01-01T00:00:00.000Z", run.id);
+  await f.startRun(task.id);
+  assert.deepEqual(await f.inbox(f.ownerToken), []);
+
+  const finished = await f.createTask("Finished elsewhere");
+  const finishedRun = await f.startRun(finished.id);
+  await f.call(f.inboxAgentToken, "POST", `/runs/${finishedRun.id}/complete`, { status: "FAILED", controlVersion: finishedRun.controlVersion });
+  assert.equal((await f.inbox(f.ownerToken)).length, 1);
+  await f.call(f.ownerToken, "PATCH", `/tasks/${finished.id}`, { status: "DONE" });
+  assert.deepEqual(await f.inbox(f.ownerToken), []);
+});
+
+test("inbox shows each user only what they can access and act on", async () => {
+  const f = await inboxFixture("INBA");
+  const other = await inboxFixture("INBB");
+  const task = await f.createTask("Owner decides", { status: "PENDING_DECISION" });
+  const assigned = await f.createTask("Member decides", { status: "PENDING_DECISION", assigneeId: f.outsiderId });
+  const approved = await f.createTask("Owner merges", { status: "APPROVED", assigneeId: f.outsiderId });
+  const ids = async (token: string) => new Set((await f.inbox(token)).map((item) => item.taskId));
+  assert.deepEqual(await ids(f.ownerToken), new Set([task.id, assigned.id, approved.id]));
+  assert.deepEqual(await ids(f.adminToken), new Set([task.id, assigned.id, approved.id]));
+  // A plain member cannot merge or answer, so only their own pending decision waits on them.
+  assert.deepEqual(await ids(f.outsiderToken), new Set([assigned.id]));
+  assert.deepEqual(await ids(other.ownerToken), new Set());
+  // Assignment alone must not outlive project access.
+  await db.prepare("DELETE FROM project_members WHERE project_id = ? AND user_id = ?").run(f.project.id, f.outsiderId);
+  assert.deepEqual(await ids(f.outsiderToken), new Set());
+  await f.call(f.ownerToken, "POST", `/projects/${f.project.id}/archive`);
+  assert.deepEqual(await ids(f.ownerToken), new Set());
+});

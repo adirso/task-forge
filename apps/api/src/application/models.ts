@@ -1,4 +1,4 @@
-import type { AgentArtifactMetadata, AgentArtifactType, AgentBudget, AgentCapabilityProfile, AgentContextPack, AgentPlanItem, AgentPlanStatus, AgentRunControlState, AgentRunInterventionAction, AgentUsageEventInput, AgentWorkflow, DependencyResolutionStatus, ProjectMergeTarget, ProjectReviewPolicy, PullRequestState, TaskPriority, TaskStatus, TaskType, UserKind, UserRole, WebhookDeliveryStatus, WebhookEventType } from "@taskforge/contracts";
+import type { AgentArtifactMetadata, AgentArtifactType, AgentBudget, AgentCapabilityProfile, AgentContextPack, AgentPlanItem, AgentPlanStatus, AgentRunControlState, AgentRunInterventionAction, AgentUsageEventInput, AgentWorkflow, DependencyResolutionStatus, ProjectMergeTarget, ProjectReviewPolicy, PullRequestState, TaskPriority, TaskStatus, TaskType, UserKind, UserRole, WebhookDeliveryStatus, WebhookEventType, InboxItem } from "@taskforge/contracts";
 
 export interface UserEntity {
   id: string;
@@ -218,6 +218,12 @@ export interface ReportingTaskEntity {
   assigneeId: string | null;
   assigneeName: string | null;
   updatedAt: string;
+}
+
+export interface InboxEntryEntity extends Omit<InboxItem, "id" | "reason"> {
+  /** Run, plan, or task id the entry was derived from. */
+  sourceId: string;
+  assigneeId: string | null;
 }
 
 export interface TaskStatusCountEntity {
