@@ -116,68 +116,6 @@
   opacity: 0;
   cursor: pointer;
 }
-.attachmentList {
-  display: grid;
-  gap: 5px;
-}
-.attachmentItem {
-  min-width: 0;
-  display: grid;
-  grid-template-columns: 27px minmax(0, 1fr) 25px 25px;
-  gap: 7px;
-  align-items: center;
-  padding: 7px;
-  border: 1px solid #ebecf0;
-  border-radius: 6px;
-  background: white;
-}
-.attachmentIcon {
-  width: 27px;
-  height: 27px;
-  border-radius: 5px;
-  display: grid;
-  place-items: center;
-  color: #5243aa;
-  background: #eae6ff;
-}
-.attachmentIcon svg {
-  width: 14px;
-}
-.attachmentItem > span:nth-child(2) {
-  min-width: 0;
-  display: grid;
-  gap: 3px;
-}
-.attachmentItem strong {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: #253858;
-  font-size: 10px;
-}
-.attachmentItem small {
-  color: #8993a4;
-  font-size: 9px;
-}
-.attachmentItem button {
-  width: 25px;
-  height: 25px;
-  border: 0;
-  border-radius: 5px;
-  background: transparent;
-  color: #6554c0;
-  display: grid;
-  place-items: center;
-}
-.attachmentItem button:hover {
-  background: #efecff;
-}
-.attachmentItem button:last-child {
-  color: #de350b;
-}
-.attachmentItem button svg {
-  width: 13px;
-}
 .statusDuration {
   border: 1px solid #ebecf0;
   border-radius: 8px;

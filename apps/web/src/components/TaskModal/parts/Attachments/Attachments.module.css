@@ -1,0 +1,190 @@
+.list {
+  display: grid;
+  gap: 5px;
+}
+.item {
+  min-width: 0;
+  display: grid;
+  grid-template-columns: 40px minmax(0, 1fr) 25px 25px 25px;
+  gap: 7px;
+  align-items: center;
+  padding: 7px;
+  border: 1px solid #ebecf0;
+  border-radius: 6px;
+  background: white;
+}
+.icon {
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  color: #5243aa;
+  background: #eae6ff;
+}
+button.icon {
+  cursor: zoom-in;
+}
+.icon svg {
+  width: 15px;
+}
+.thumbnail img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.meta {
+  min-width: 0;
+  display: grid;
+  gap: 3px;
+}
+.meta strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: #253858;
+  font-size: 10px;
+}
+.meta small {
+  color: #8993a4;
+  font-size: 9px;
+}
+.item > button:not(.icon),
+.dialogHeader button {
+  width: 25px;
+  height: 25px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: #6554c0;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+.item > button:not(.icon):hover,
+.dialogHeader button:hover {
+  background: #efecff;
+}
+.item > button.remove {
+  color: #de350b;
+}
+.item > button svg,
+.dialogHeader button svg {
+  width: 13px;
+}
+.backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 300;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: rgba(9, 30, 66, 0.72);
+}
+.dialog {
+  width: min(1100px, 100%);
+  height: min(860px, 100%);
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  border-radius: 8px;
+  overflow: hidden;
+  background: #fafbfc;
+  box-shadow: 0 20px 48px rgba(9, 30, 66, 0.35);
+}
+.dialogHeader {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border-bottom: 1px solid #ebecf0;
+  background: white;
+}
+.dialogHeader strong {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: #253858;
+  font-size: 13px;
+}
+.dialogHeader small {
+  color: #6b778c;
+  font-size: 11px;
+}
+.stage {
+  position: relative;
+  min-height: 0;
+  display: grid;
+  place-items: center;
+  padding: 12px 52px;
+}
+.image {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+}
+.document {
+  width: 100%;
+  height: 100%;
+  border: 0;
+  background: white;
+}
+.text {
+  width: 100%;
+  height: 100%;
+  overflow: auto;
+  background: white;
+  border: 1px solid #ebecf0;
+  border-radius: 6px;
+}
+.text pre {
+  margin: 0;
+  padding: 14px;
+  white-space: pre-wrap;
+  word-break: break-word;
+  color: #172b4d;
+  font-size: 12px;
+}
+.placeholder {
+  color: #6b778c;
+  font-size: 12px;
+  text-align: center;
+}
+.nav {
+  position: absolute;
+  top: 50%;
+  width: 36px;
+  height: 36px;
+  transform: translateY(-50%);
+  border: 0;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  color: #253858;
+  background: white;
+  box-shadow: 0 2px 8px rgba(9, 30, 66, 0.2);
+  cursor: pointer;
+}
+.nav svg {
+  width: 18px;
+}
+.previous {
+  left: 8px;
+}
+.next {
+  right: 8px;
+}
+@media (max-width: 640px) {
+  .backdrop {
+    padding: 8px;
+  }
+  .stage {
+    padding: 8px 44px;
+  }
+}
