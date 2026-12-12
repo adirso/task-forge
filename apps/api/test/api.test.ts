@@ -1143,6 +1143,13 @@ test("task attachments persist, download, and appear in task responses", async (
   const download = await app.inject({ method: "GET", url: `/api/attachments/${attachment.id}/download`, headers: { authorization: `Bearer ${jwtToken}` } });
   assert.equal(download.statusCode, 200);
   assert.equal(download.body, "attachment content");
+  // Previews load through the same download route, so a non-member must not be able to fetch them.
+  const outsiderId = randomUUID();
+  await db.prepare("INSERT INTO users (id, email, name, password_hash, kind, role, created_at) VALUES (?, ?, ?, ?, 'HUMAN', 'MEMBER', ?)").run(outsiderId, `attachment-outsider-${outsiderId}@example.com`, "Attachment Outsider", await bcrypt.hash("password123", 8), new Date().toISOString());
+  const outsiderToken = (await app.inject({ method: "POST", url: "/api/auth/login", payload: { email: `attachment-outsider-${outsiderId}@example.com`, password: "password123" } })).json().token as string;
+  const outsiderDownload = await app.inject({ method: "GET", url: `/api/attachments/${attachment.id}/download`, headers: { authorization: `Bearer ${outsiderToken}` } });
+  assert.equal(outsiderDownload.statusCode, 403);
+  assert.notEqual(outsiderDownload.body, "attachment content");
   const removed = await app.inject({ method: "DELETE", url: `/api/attachments/${attachment.id}`, headers: { authorization: `Bearer ${jwtToken}` } });
   assert.equal(removed.statusCode, 204);
   assert.equal((await app.inject({ method: "GET", url: `/api/tasks/${taskId}/attachments`, headers: { authorization: `Bearer ${jwtToken}` } })).json().attachments.length, 0);

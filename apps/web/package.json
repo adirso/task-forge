@@ -7,7 +7,7 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "typecheck": "tsc -b --pretty false",
-    "test": "node --import tsx --test test/*.test.ts"
+    "test": "node --import ./test/support/register.mjs --test test/*.test.ts"
   },
   "dependencies": {
     "@taskforge/contracts": "*",

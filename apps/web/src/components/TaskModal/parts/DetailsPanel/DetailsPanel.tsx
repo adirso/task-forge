@@ -1,8 +1,9 @@
-import { Download, ExternalLink, FileText, GitBranch, GitPullRequest, Image, Paperclip, Sparkles, UploadCloud, X } from "lucide-react";
+import { ExternalLink, GitBranch, GitPullRequest, Paperclip, Sparkles, UploadCloud } from "lucide-react";
 import type { PullRequestState, TaskPriority, TaskStatus, TaskType } from "@taskforge/contracts";
 import { priorityMeta, statusMeta, taskTypeMeta } from "../../../../lib/ui";
 import { TaskTagEditor } from "../../../TaskTags";
 import { TaskDependencyEditor } from "../../../TaskDependencies";
+import { AttachmentGallery } from "../Attachments";
 import type { DetailsPanelProps } from "./types";
 import styles from "./DetailsPanel.module.css";
 
@@ -63,21 +64,7 @@ export function DetailsPanel({
                 Browse files
               </label>
             </div>
-            {attachments.length > 0 && (
-              <div className={styles.attachmentList}>
-                {attachments.map((attachment) => (
-                  <article className={styles.attachmentItem} key={attachment.id}>
-                    <span className={styles.attachmentIcon}>{attachment.mimeType.startsWith("image/") ? <Image /> : <FileText />}</span>
-                    <span>
-                      <strong title={attachment.fileName}>{attachment.fileName}</strong>
-                      <small>{formatBytes(attachment.size)} · {attachment.uploadedBy.name}</small>
-                    </span>
-                    <button type="button" title="Download attachment" onClick={() => void onDownloadAttachment(attachment)}><Download /></button>
-                    <button type="button" title="Remove attachment" onClick={() => void onRemoveAttachment(attachment)}><X /></button>
-                  </article>
-                ))}
-              </div>
-            )}
+            {attachments.length > 0 && <AttachmentGallery attachments={attachments} onDownload={(attachment) => void onDownloadAttachment(attachment)} onRemove={(attachment) => void onRemoveAttachment(attachment)} />}
           </section>
         )}
         <section className={styles.prEditor}>
@@ -140,12 +127,6 @@ export function DetailsPanel({
       </aside>
     </div>
   );
-}
-
-function formatBytes(bytes: number) {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
 function formatDuration(seconds: number) {
