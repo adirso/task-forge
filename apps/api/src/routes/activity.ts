@@ -7,7 +7,7 @@ import { pageRequest } from "../infrastructure/pagination.js";
 
 type ActivityQuery = { projectId?: string; taskId?: string; actorId?: string; limit?: string; cursor?: string };
 const service = new ActivityApplicationService(createUnitOfWork(db));
-const context = (request: { authUser: { id: string; kind: "HUMAN" | "AGENT"; role: "ADMIN" | "MEMBER"; name: string; tokenScopes: string[] | null } }) => ({ actor: { userId: request.authUser.id, kind: request.authUser.kind, role: request.authUser.role, name: request.authUser.name, tokenScopes: (request.authUser.tokenScopes ?? null) as TokenScope[] | null } });
+const context = (request: { authUser: { id: string; kind: import("@taskforge/contracts").UserKind; role: "ADMIN" | "MEMBER"; name: string; tokenScopes: string[] | null } }) => ({ actor: { userId: request.authUser.id, kind: request.authUser.kind, role: request.authUser.role, name: request.authUser.name, tokenScopes: (request.authUser.tokenScopes ?? null) as TokenScope[] | null } });
 
 export async function activityRoutes(app: FastifyInstance) {
   app.addHook("preHandler", app.authenticate);

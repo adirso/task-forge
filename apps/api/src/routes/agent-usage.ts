@@ -6,7 +6,7 @@ import { createUnitOfWork } from "../infrastructure/database.js";
 import { AgentUsageApplicationService } from "../application/agent-usage-service.js";
 import type { TokenScope } from "../application/context.js";
 const service = new AgentUsageApplicationService(createUnitOfWork(db));
-const context = (request: { authUser: { id: string; kind: "HUMAN" | "AGENT"; role: "ADMIN" | "MEMBER"; name: string; tokenScopes: string[] | null } }) => ({ actor: { userId: request.authUser.id, kind: request.authUser.kind, role: request.authUser.role, name: request.authUser.name, tokenScopes: (request.authUser.tokenScopes ?? null) as TokenScope[] | null } });
+const context = (request: { authUser: { id: string; kind: import("@taskforge/contracts").UserKind; role: "ADMIN" | "MEMBER"; name: string; tokenScopes: string[] | null } }) => ({ actor: { userId: request.authUser.id, kind: request.authUser.kind, role: request.authUser.role, name: request.authUser.name, tokenScopes: (request.authUser.tokenScopes ?? null) as TokenScope[] | null } });
 const reportQuery = z.object({ phaseId: z.string().uuid().optional(), taskId: z.string().uuid().optional(), provider: z.string().trim().max(64).optional(), model: z.string().trim().max(120).optional() });
 export async function agentUsageRoutes(app: FastifyInstance) {
   app.addHook("preHandler", app.authenticate);

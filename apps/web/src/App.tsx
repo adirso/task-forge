@@ -12,6 +12,7 @@ import { ProjectModal } from "./components/ProjectModal";
 import { NotificationPanel } from "./components/NotificationPanel";
 import { SearchPalette } from "./components/SearchPalette";
 import { SettingsPage } from "./pages/SettingsPage";
+import { assignableUsers } from "./lib/userKind";
 import { PhasesPage } from "./pages/PhasesPage";
 import { ProjectDeleteModal } from "./components/ProjectDeleteModal";
 import { ProjectArchiveModal } from "./components/ProjectArchiveModal";
@@ -428,7 +429,7 @@ export default function App() {
                 label="Assignee"
                 allLabel="All assignees"
                 icon={<Filter />}
-                options={members.map((member) => ({ value: member.id, label: member.name }))}
+                options={assignableUsers(members).map((member) => ({ value: member.id, label: member.name }))}
                 value={assigneeFilter}
                 onChange={setAssigneeFilter}
               />
@@ -461,7 +462,7 @@ export default function App() {
             </div>
             <span className="task-total">{view === "board" ? boardTasks.length : visibleTasks.length} {view === "board" ? boardTasks.length === 1 ? "task" : "tasks" : visibleTasks.length === 1 ? "task" : "tasks"}</span>
           </section>}
-          {view === "automations" && <AutomationsPage key={currentProject?.id} project={currentProject} users={allUsers} phases={phases} />}
+          {view === "automations" && <AutomationsPage key={currentProject?.id} project={currentProject} users={assignableUsers(allUsers)} phases={phases} />}
           {view === "dashboard" && <ProjectDashboardPage project={currentProject} />}
           <section className={`content-area${view === "automations" ? " automations-hidden" : ""}${view === "dashboard" ? " dashboard-hidden" : ""}`}>
             {view === "phases" ? <PhasesPage project={currentProject} phases={phases} onChange={({ phases: updated, deletedPhaseId, taskAction, targetPhaseId }) => {

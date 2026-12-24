@@ -242,6 +242,7 @@ async function mockRequest<T>(path: string, options: Options = {}): Promise<T> {
   if (pathname === "/auth/me" && method === "GET") return { user: MOCK_USER } as T;
   if (pathname === "/projects" && method === "GET") return { projects: url.searchParams.get("archived") === "archived" ? [] : mockProjects } as T;
   if (pathname === "/projects/order" && method === "PATCH") return undefined as T;
+  if (pathname === "/users/integrations" && method === "POST") return { user: { ...MOCK_AGENT, id: `u_integration_${Date.now()}`, name: (options.body as { name: string }).name, kind: "INTEGRATION" } } as T;
   if (pathname === "/users" && method === "GET") return { users: [MOCK_USER, MOCK_MEMBER, MOCK_AGENT] } as T;
   if (pathname === "/notifications" && method === "GET") return { notifications: mockNotifications, unreadCount: mockNotifications.filter((n) => !n.readAt).length } as T;
   if (pathname === "/notifications/read-all" && method === "POST") return { updated: mockNotifications.length } as T;
@@ -547,6 +548,7 @@ export const api = {
   users: () => request<{ users: User[] }>("/users"),
   updateProfile: (input: { name: string; email: string }) => request<{ user: User }>("/users/me", { method: "PATCH", body: input }),
   createAgent: (input: { name: string; email?: string }) => request<{ user: User }>("/users/agents", { method: "POST", body: input }),
+  createIntegration: (input: { name: string }) => request<{ user: User }>("/users/integrations", { method: "POST", body: input }),
   updateAgentCapabilities: (userId: string, input: AgentCapabilityProfile) => request<{ user: User }>(`/users/${userId}/capabilities`, { method: "PATCH", body: input }),
   uploadUserAvatar: (userId: string, input: { mimeType: string; data: string }) => request<{ user: User }>(`/users/${userId}/avatar`, { method: "POST", body: input }),
   deleteUserAvatar: (userId: string) => request<{ user: User }>(`/users/${userId}/avatar`, { method: "DELETE" }),

@@ -94,6 +94,7 @@ export interface UserService {
   updateAgentWebhook(context: RequestContext, agentId: string, webhookUrl: string | null): Promise<{ user: UserEntity; webhookSecret?: string }>;
   rotateAgentWebhookSecret(context: RequestContext, agentId: string): Promise<{ user: UserEntity; webhookSecret: string }>;
   createAgent(context: RequestContext, input: { name: string; email?: string }): Promise<UserEntity>;
+  createIntegration(context: RequestContext, input: { name: string }): Promise<UserEntity>;
   deleteAgent(context: RequestContext, agentId: string): Promise<void>;
   listTokens(context: RequestContext, userId: string): Promise<ApiTokenEntity[]>;
   issueToken(context: RequestContext, userId: string, input: { name: string; expiresInDays: number | null; permissions?: string[] | null }): Promise<{ token: string; prefix: string; expiresAt: string | null }>;

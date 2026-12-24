@@ -1,20 +1,22 @@
 import crypto from "node:crypto";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import jwt from "jsonwebtoken";
+import type { UserKind } from "@taskforge/contracts";
 import { config } from "../config.js";
 import { db } from "../db/database.js";
+import { INTEGRATION_FORBIDDEN_MESSAGE, integrationMayAccess, integrationResponse } from "./integration-access.js";
 
 type AuthRow = {
   id: string;
   name: string;
   email: string | null;
-  kind: "HUMAN" | "AGENT";
+  kind: UserKind;
   role: "ADMIN" | "MEMBER";
   tokenScopes: string[] | null;
   runCredential: { runId: string; taskId: string; projectId: string } | null;
 };
 
-export function createJwt(user: { id: string; kind: "HUMAN" | "AGENT"; role: "ADMIN" | "MEMBER" }) {
+export function createJwt(user: { id: string; kind: UserKind; role: "ADMIN" | "MEMBER" }) {
   return jwt.sign({ sub: user.id, kind: user.kind, role: user.role }, config.jwtSecret, { expiresIn: "8h" });
 }
 
@@ -145,6 +147,10 @@ export function installAuth(app: FastifyInstance) {
     if (user.runCredential && !(await runCredentialMayAccess(request, user.runCredential))) {
       return reply.code(403).send({ error: "Run-scoped credential is limited to its assigned task and run" });
     }
+    if (user.kind === "INTEGRATION" && !integrationMayAccess(request)) {
+      return reply.code(403).send({ error: INTEGRATION_FORBIDDEN_MESSAGE });
+    }
     request.authUser = user;
   });
+  app.addHook("preSerialization", async (request, reply, payload) => request.authUser?.kind === "INTEGRATION" && reply.statusCode < 400 ? integrationResponse(payload) : payload);
 }

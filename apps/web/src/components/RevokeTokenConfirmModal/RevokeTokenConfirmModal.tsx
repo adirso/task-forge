@@ -11,7 +11,7 @@ export function RevokeTokenConfirmModal({ token, busy, onClose, onConfirm }: Rev
           <button type="button" className="icon-button" onClick={onClose} disabled={busy} aria-label="Close revoke token confirmation"><X /></button>
         </header>
         <h2 id="revoke-token-title">Revoke API token?</h2>
-        <p>Any agent using this token will immediately lose access. This cannot be undone.</p>
+        <p>Anything using this token will immediately lose access. This cannot be undone.</p>
         <div className={styles.summary}>
           <span className={styles.summaryIcon}><KeyRound /></span>
           <span>

@@ -12,7 +12,7 @@ import { DeliveryMonitorApplicationService } from "../application/delivery-monit
 export async function deliveryMonitorRoutes(app: FastifyInstance) {
   app.addHook("preHandler", app.authenticate);
   const service = new DeliveryMonitorApplicationService(createUnitOfWork(db));
-  const context = (request: { authUser: { id: string; kind: "HUMAN" | "AGENT"; role: "ADMIN" | "MEMBER"; name: string; tokenScopes: string[] | null } }) => ({ actor: { userId: request.authUser.id, kind: request.authUser.kind, role: request.authUser.role, name: request.authUser.name, tokenScopes: request.authUser.tokenScopes as import("../application/context.js").TokenScope[] | null } });
+  const context = (request: { authUser: { id: string; kind: import("@taskforge/contracts").UserKind; role: "ADMIN" | "MEMBER"; name: string; tokenScopes: string[] | null } }) => ({ actor: { userId: request.authUser.id, kind: request.authUser.kind, role: request.authUser.role, name: request.authUser.name, tokenScopes: request.authUser.tokenScopes as import("../application/context.js").TokenScope[] | null } });
 
   app.get("/health", { schema: { tags: ["Delivery Monitor"], summary: "Delivery Monitor liveness and checkpoint diagnostics" } }, async (request, reply) => {
     try {

@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-export const userKindSchema = z.enum(["HUMAN", "AGENT"]);
+export const userKindSchema = z.enum(["HUMAN", "AGENT", "INTEGRATION"]);
 export const userRoleSchema = z.enum(["ADMIN", "MEMBER"]);
 export const projectMemberRoleSchema = z.enum(["OWNER", "MEMBER"]);
 // Keep the canonical order aligned with the delivery workflow. Project subsets
@@ -446,6 +446,10 @@ export const taskUpdateSchema = taskCreateSchema.partial().extend({
 export const memberAddSchema = z.object({
   userId: z.string().uuid(),
   role: z.enum(["OWNER", "MEMBER"]).default("MEMBER"),
+});
+
+export const integrationCreateSchema = z.object({
+  name: z.string().trim().min(2).max(120),
 });
 
 export const agentCreateSchema = z.object({
