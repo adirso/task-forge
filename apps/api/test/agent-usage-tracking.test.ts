@@ -10,15 +10,10 @@ import { HEADLESS_PROVIDER_COMMANDS } from "../../smithy/src/config.js";
 import { SmithyRunner } from "../../smithy/src/runner.js";
 import { sign } from "../../smithy/src/security.js";
 import { MemoryJobStore } from "../../smithy/src/store.js";
+import { useIsolatedDatabase } from "./support/isolated-database.js";
 
 const testDir = mkdtempSync(join(tmpdir(), "taskforge-usage-"));
-if (process.env.TEST_DATABASE_URL) {
-  process.env.DATABASE_DRIVER = "mysql";
-  process.env.DATABASE_URL = process.env.TEST_DATABASE_URL;
-} else {
-  process.env.DATABASE_DRIVER = "sqlite";
-  process.env.DATABASE_PATH = join(testDir, "test.db");
-}
+const dropDatabase = await useIsolatedDatabase(testDir);
 process.env.ATTACHMENTS_PATH = join(testDir, "attachments");
 process.env.JWT_SECRET = "test-secret-at-least-long-enough";
 process.env.TEST = "1";
@@ -45,7 +40,7 @@ before(async () => {
   for (const [id, kind, role] of [[adminId, "HUMAN", "ADMIN"], [memberId, "HUMAN", "MEMBER"], [agentId, "AGENT", "MEMBER"]])
     await db.prepare("INSERT INTO users (id, email, name, kind, role, created_at) VALUES (?, ?, ?, ?, ?, ?)").run(id, `${id}@example.com`, `Usage ${kind}`, kind, role, new Date().toISOString());
 });
-after(async () => { await app.close(); await db.close?.(); rmSync(testDir, { recursive: true, force: true }); });
+after(async () => { await app.close(); await db.close(); await dropDatabase(); rmSync(testDir, { recursive: true, force: true }); });
 
 async function createProject() {
   const key = `U${suffix}${String.fromCharCode(65 + sequence++)}`;
@@ -79,7 +74,9 @@ async function runSmithy(project: { key: string }, label: "claude" | "codex" | "
   assert.equal((await runner.handle(label, { "x-taskforge-signature": `t=${timestamp},v1=${sign(provider.webhookSecret, timestamp, body)}` }, body)).status, 202);
   const job = store.accept(event.id, label, task.id, body).job;
   for (let attempt = 0; attempt < 500 && ["PENDING", "RUNNING"].includes(job.status); attempt += 1) await new Promise((resolve) => setTimeout(resolve, 10));
-  const run = (await call("GET", `/api/tasks/${task.id}/runs`)).body.runs[0] as { id: string; status: string; controlState: string } | undefined;
+  const listed = await call("GET", `/api/tasks/${task.id}/runs`);
+  assert.equal(listed.status, 200, JSON.stringify(listed.body));
+  const run = listed.body.runs[0] as { id: string; status: string; controlState: string } | undefined;
   return { task, job, run };
 }
 
