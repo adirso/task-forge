@@ -570,6 +570,13 @@ export const TOKEN_SCOPES = [
   "task:gate:approve",
   "task:plan",
   "task:artifact",
+  "task:run",
+  "task:finding",
+  "task:attachment",
+  "project:manage",
+  "phase:manage",
+  "automation:manage",
+  "notification:manage",
 ] as const;
 export type TokenScope = typeof TOKEN_SCOPES[number];
 

@@ -5,7 +5,7 @@ import type { AgentRunCredentialEntity } from "./models.js";
 import type { RepositorySet, UnitOfWork } from "./repositories.js";
 
 const RUN_CREDENTIAL_TTL_MS = 45 * 60_000;
-const RUN_CREDENTIAL_SCOPES: TokenScope[] = [
+export const RUN_CREDENTIAL_SCOPES: TokenScope[] = [
   "task:read",
   "task:update:status",
   "task:update:notes",

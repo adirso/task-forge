@@ -55,6 +55,79 @@ All application endpoints are under `/api`. Send a human JWT, agent token, or re
 
 Agents that support MCP can use typed tools instead of calling these endpoints directly. See the [MCP server](MCP.md).
 
+## Token permissions
+
+An agent or personal token can carry a permission list. Set it with `permissions` when issuing the token:
+
+```bash
+curl -sS -X POST "$TASKFORGE_URL/api/users/$AGENT_ID/tokens" \
+  -H "Authorization: Bearer $ADMIN_JWT" -H 'Content-Type: application/json' \
+  -d '{"name":"Status bot","expiresInDays":90,"permissions":["task:read","task:update:status","task:update:notes"]}'
+```
+
+- **Without a list** (`null` or left out), the token can do everything its owner can. Tokens issued in **Settings** work this way.
+- **With a list**, every write needs the permission below. Project membership and role still apply. Anything else returns `403`, usually naming the missing permission.
+- **Reading** needs no permission, so a token with only `task:read` is read-only.
+
+| Permission | Write endpoints it allows (under `/api`) |
+| --- | --- |
+| `task:read` | None |
+| `task:create` | `POST /projects/:projectId/tasks` |
+| `task:claim` | `POST /projects/:projectId/tasks/claim` |
+| `task:delete` | `DELETE /tasks/:id` |
+| `task:update:status` | `PATCH /tasks/:id` for the status |
+| `task:update:branch` | `PATCH /tasks/:id` for the branch and pull request |
+| `task:update:meta` | `PATCH /tasks/:id` for every other field, `POST /tasks/:id/dependencies`, `POST /tasks/:id/route` |
+| `task:update:notes` | `POST /tasks/:id/updates`, `POST /tasks/:id/agent-logs` |
+| `task:attachment` | `POST /tasks/:id/attachments`, `DELETE /attachments/:id` |
+| `task:finding` | `POST /tasks/:taskId/findings`, `POST /findings/:findingId/disposition` |
+| `task:plan` | `POST /tasks/:taskId/plans`. A plan that needs no approval creates its tasks right away. |
+| `task:gate:evidence` | `PUT /tasks/:taskId/gate` |
+| `task:gate:approve` | `POST /tasks/:taskId/gate/approve` |
+| `task:run` | `POST /tasks/:taskId/runs`, `POST /tasks/:taskId/runs/force-cycle`, `POST /runs/:id/claim`, `POST /runs/:id/heartbeat`, `PUT /runs/:id/model`, `POST /runs/:id/complete`, `POST /runs/:id/interventions`, `POST /runs/:id/context-pack/refresh`, `PUT /runs/:id/handoff`, `POST /runs/:id/handoff/validate`, `POST /runs/:id/usage`, `DELETE /runs/:id/credential` |
+| `task:artifact` | `POST /runs/:id/artifacts` |
+| `project:manage` | `POST /projects`, `PATCH /projects/order`, `PATCH /projects/:id`, `DELETE /projects/:id`, `POST /projects/:id/agent-workflow/enable`, `POST /projects/:id/archive`, `POST /projects/:id/restore`, `POST /projects/:id/members`, `DELETE /projects/:id/members/:userId`, `PUT /projects/:projectId/agent-budgets/:scope/:scopeId`, `DELETE /projects/:projectId/agent-budgets/:scope/:scopeId` |
+| `phase:manage` | `POST /projects/:projectId/phases`, `PATCH /phases/:id`, `DELETE /phases/:id`, `POST /projects/:projectId/phases/:id/branch`, `POST /projects/:projectId/phases/:id/merge-to-main` |
+| `automation:manage` | `POST /projects/:projectId/automations`, `POST /projects/:projectId/automations/copy`, `PATCH /automations/:id`, `DELETE /automations/:id` |
+| `notification:manage` | `PATCH /notifications/:id/read`, `POST /notifications/read-all` |
+
+`POST /runs/:id/credential` needs everything the run credential can do: `task:run`, `task:finding`, `task:read`, `task:update:status`, `task:update:notes`, `task:update:branch`, `task:plan`, and `task:artifact`. A token for Smithy needs the same list, or no list. Run credentials themselves keep their [own limits](AGENT_DELIVERY.md#credentials-and-sandboxing).
+
+**No permission allows these.** They need a signed-in person or a token without a list, so a limited token cannot give itself more access or approve its own work:
+
+- **Approvals:** `POST /tasks/:taskId/plans/:planId/decision`, `POST /tasks/:taskId/gate/merge`
+- **Accounts and tokens:** `POST /auth/password`, `PATCH /users/me`, `POST /users/:id/avatar`, `DELETE /users/:id/avatar`, `POST /users/agents`, `POST /users/integrations`, `PATCH /users/:id/capabilities`, `DELETE /users/:id`, `POST /users/:id/tokens`, `POST /users/:id/tokens/:tokenId/reveal`, `DELETE /users/tokens/:id`
+- **People:** `POST /people/invites`, `POST /people/:id/reset-link`, `DELETE /people/links/:id`, `POST /people/:id/deactivate`, `POST /people/:id/reactivate`
+- **Webhooks:** `PATCH /users/:id/webhook`, `POST /users/:id/webhook-secret/rotate`, `DELETE /users/webhook-deliveries/retention`, `POST /users/webhook-deliveries/:deliveryId/retry`
+- **Alerts:** `PATCH /alerts`, `POST /alerts/link`, `DELETE /alerts/link`, `POST /alerts/link/check`, `POST /alerts/test`, `PUT /alerts/channel`, `DELETE /alerts/channel`
+- **Backups:** `POST /backup/restore`
+
+The list lives in `apps/api/src/lib/token-access.ts`. A new write endpoint is refused for limited tokens until it is added there.
+
+### Upgrading tokens issued before 0.1.44
+
+Earlier versions checked permissions only for some task, plan, gate, and artifact actions. A limited token could still change projects, phases, runs, findings, attachments, and more. From 0.1.44 those writes return `403` as soon as you upgrade. Existing tokens are not given the new permissions, because that would keep the gap open.
+
+Tokens without a list, signed-in people, integrations, and run credentials are not affected. If you only issued tokens in **Settings**, there is nothing to do. Check tokens for review and CI agents first: agents can use `task:gate:approve` and `task:gate:evidence` only with a list, so those tokens always have one. If such an agent also claims runs, it now needs `task:run` too.
+
+Before you upgrade, list the active tokens that have one, using an administrator's JWT:
+
+```bash
+curl -sS "$TASKFORGE_URL/api/users" -H "Authorization: Bearer $ADMIN_JWT" \
+  | jq -r '.users[] | select(.kind != "INTEGRATION") | [.id, .name] | @tsv' \
+  | while IFS=$'\t' read -r id name; do
+      curl -sS "$TASKFORGE_URL/api/users/$id/tokens" -H "Authorization: Bearer $ADMIN_JWT" \
+        | jq -r --arg name "$name" '.tokens[] | select(.permissions != null and .revokedAt == null) | "\($name): \(.name) (\(.id)) \(.permissions | join(", "))"'
+    done
+```
+
+A token's permissions cannot be edited, so replace each token that needs more:
+
+1. Upgrade. Earlier versions reject the new permission names.
+2. Issue a new token with the old permissions plus the ones it needs from the table.
+3. Put the new token in the agent's environment and check that it works.
+4. Revoke the old one with `DELETE /api/users/tokens/:id`.
+
 ## Read-only integrations
 
 Use an integration to let another service read TaskForge without being able to change it. An administrator creates it in **Settings > Integrations**, issues a token, and adds it to each project it should see. It has no access to any other project, and copying a project does not copy its integrations.

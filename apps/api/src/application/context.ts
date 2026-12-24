@@ -5,15 +5,7 @@ import type { TokenScope, UserKind, UserRole } from "@taskforge/contracts";
  * null = unrestricted (human JWT or token with no scope list).
  * string[] = the token may only perform operations covered by these scopes.
  *
- * Defined scopes:
- *   task:read          — list and get tasks (always granted)
- *   task:create        — create new tasks
- *   task:delete        — delete tasks
- *   task:claim         — claim the next unassigned task
- *   task:update:status — change task status
- *   task:update:notes  — post progress notes / updates
- *   task:update:branch — update branch and pull-request fields
- *   task:update:meta   — update title, description, priority, type, assignee, phase, etc.
+ * Which scope each write endpoint needs is defined in lib/token-access.ts and documented in docs/API.md.
  */
 export type { TokenScope };
 

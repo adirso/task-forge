@@ -5,6 +5,7 @@ import type { UserKind } from "@taskforge/contracts";
 import { config } from "../config.js";
 import { db } from "../db/database.js";
 import { INTEGRATION_FORBIDDEN_MESSAGE, integrationMayAccess, integrationResponse } from "./integration-access.js";
+import { parseTokenScopes, tokenWriteRefusal } from "./token-access.js";
 
 type AuthRow = {
   id: string;
@@ -126,11 +127,7 @@ export function installAuth(app: FastifyInstance) {
           AND (t.expires_at IS NULL OR t.expires_at > ?)
       `).get(hashToken(token), new Date().toISOString()) as (AuthRow & { token_id: string; token_permissions: string | null }) | undefined;
       if (row) {
-        let tokenScopes: string[] | null = null;
-        if (row.token_permissions) {
-          try { tokenScopes = JSON.parse(row.token_permissions); } catch { tokenScopes = null; }
-        }
-        user = { id: row.id, name: row.name, email: row.email, kind: row.kind, role: row.role, tokenScopes, runCredential: null };
+        user = { id: row.id, name: row.name, email: row.email, kind: row.kind, role: row.role, tokenScopes: parseTokenScopes(row.token_permissions), runCredential: null };
         await db.prepare("UPDATE api_tokens SET last_used_at = ? WHERE id = ?").run(new Date().toISOString(), row.token_id);
       }
     } else {
@@ -149,6 +146,11 @@ export function installAuth(app: FastifyInstance) {
     }
     if (user.kind === "INTEGRATION" && !integrationMayAccess(request)) {
       return reply.code(403).send({ error: INTEGRATION_FORBIDDEN_MESSAGE });
+    }
+    // Run credentials have their own, narrower allow-list above.
+    if (user.tokenScopes && !user.runCredential) {
+      const refusal = tokenWriteRefusal(request, user.tokenScopes);
+      if (refusal) return reply.code(403).send({ error: refusal });
     }
     request.authUser = user;
   });
