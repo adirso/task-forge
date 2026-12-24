@@ -65,6 +65,9 @@ authentication failure, rate limit, timeout, or outage. Open and draft PRs stay
 in the approval status. A merged PR transitions to `DONE`; a closed but
 unmerged PR transitions to `CANCELLED`.
 
+Authorizing a merge in TaskForge does not merge the PR or mark it `MERGED`. The
+PR keeps its current state until the monitor sees the merge on GitHub.
+
 If a lease is active, allow it to expire before starting another worker. If a
 worker stopped after a commit, inspect the checkpoint and TaskForge run evidence
 then restart the worker; the same branch, run, and PR metadata are reused.

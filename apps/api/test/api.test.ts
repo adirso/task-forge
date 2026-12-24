@@ -2147,6 +2147,31 @@ test("inbox lists approved work until its merge is decided", async () => {
   assert.deepEqual(await f.inbox(f.ownerToken), []);
 });
 
+test("authorizing a merge keeps the pull request state until Delivery Monitor confirms the merge", async () => {
+  const f = await inboxFixture("GATEM");
+  const pullRequestUrl = "https://github.com/example/repo/pull/142";
+  const task = await f.createTask("Authorize then merge", { status: "APPROVED", pullRequestUrl, pullRequestState: "OPEN" });
+  const headSha = "a".repeat(40);
+  await f.call(f.ownerToken, "PUT", `/tasks/${task.id}/gate`, { headSha, requiredChecks: ["ci"], checks: [{ name: "ci", status: "PASS", headSha }] });
+  const approver = (await f.call(f.adminToken, "POST", `/users/${f.inboxAgentId}/tokens`, { name: "Gate approver", permissions: ["task:gate:approve"] })).token;
+  await f.call(approver, "POST", `/tasks/${task.id}/gate/approve`, { headSha });
+
+  await f.call(f.ownerToken, "POST", `/tasks/${task.id}/gate/merge`, { headSha });
+  const authorized = (await f.call(f.ownerToken, "GET", `/tasks/${task.id}`)).task;
+  assert.equal(authorized.pullRequestState, "OPEN");
+  assert.equal(authorized.status, "APPROVED");
+  const activity = await db.prepare("SELECT metadata FROM activity WHERE task_id = ? AND action = 'task.merge_authorized'").all(task.id);
+  assert.equal(activity.length, 1);
+
+  await syncTask({ id: task.id, status: "APPROVED", approvalStatus: "APPROVED", pullRequestUrl, availableStatuses: ["APPROVED", "DONE", "CANCELLED"] }, {
+    fetchPullRequest: async () => ({ state: "MERGED", headSha, etag: null }),
+    updateTask: async (patch) => { await f.call(f.ownerToken, "PATCH", `/tasks/${task.id}`, patch); },
+  });
+  const confirmed = (await f.call(f.ownerToken, "GET", `/tasks/${task.id}`)).task;
+  assert.equal(confirmed.pullRequestState, "MERGED");
+  assert.equal(confirmed.status, "DONE");
+});
+
 test("inbox lists pending decisions until the task moves on", async () => {
   const f = await inboxFixture("INBD");
   const task = await f.createTask("Choose a vendor", { status: "PENDING_DECISION" });
