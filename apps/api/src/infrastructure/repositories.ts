@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { DEFAULT_DEPENDENCY_RESOLUTION_STATUSES, DEFAULT_PROJECT_REVIEW_POLICY, DEFAULT_PROJECT_STATUSES, TASK_STATUSES, agentBudgetLimitsSchema, agentCapabilityProfileSchema, agentWorkflowSchema, dependencyResolutionStatusesSchema, projectEscalationPolicySchema, projectReviewPolicySchema, type AgentArtifactMetadata, type AgentArtifactType, type AgentUsageBreakdown, type AgentUsageReport, type AgentUsageTotals, type TaskStatus } from "@taskforge/contracts";
-import type { ActivityEntity, InboxEntryEntity, AgentArtifactEntity, AgentArtifactSummary, AgentBudgetEntity, AgentContextPackEntity, AgentHandoffEntity, AgentLastActiveEntity, AgentLogEntity, AgentPlanEntity, AgentRunCredentialEntity, AgentRunEntity, AgentUsageEventEntity, ApiTokenEntity, AttachmentEntity, AutomationEntity, DeliveryMonitorHealthEntity, NotificationEntity, PageRequest, PhaseEntity, ProjectEntity, ProjectTrackedTimeEntity, ReportingTaskEntity, TaskDependencyEntity, TaskEntity, TaskFindingEntity, TaskGateEntity, TaskStatusCountEntity, TaskTagEntity, TaskUpdateEntity, UserEntity, WebhookDeliveryEntity } from "../application/models.js";
-import type { AgentArtifactRepository, AgentBudgetRepository, AgentContextPackRepository, AgentHandoffRepository, AgentLogRepository, AgentPlanRepository, AgentRunRepository, AgentPerformanceRepository, AgentUsageRepository, ApiTokenRepository, AttachmentRepository, ActivityRepository, AutomationRepository, DeliveryMonitorRepository, MembershipRepository, InboxRepository, NotificationRepository, PhaseRepository, ProjectRepository, ReportingRepository, RepositorySet, SearchRepository, TaskDependencyRepository, TaskFindingRepository, TaskGateRepository, TaskRepository, TaskTagRepository, TaskUpdateRepository, UserRepository, WebhookDeliveryRepository } from "../application/repositories.js";
+import type { ActivityEntity, AlertSubscriptionEntity, InboxEntryEntity, AgentArtifactEntity, AgentArtifactSummary, AgentBudgetEntity, AgentContextPackEntity, AgentHandoffEntity, AgentLastActiveEntity, AgentLogEntity, AgentPlanEntity, AgentRunCredentialEntity, AgentRunEntity, AgentUsageEventEntity, ApiTokenEntity, AttachmentEntity, AutomationEntity, DeliveryMonitorHealthEntity, NotificationEntity, PageRequest, PhaseEntity, ProjectEntity, ProjectTrackedTimeEntity, ReportingTaskEntity, TaskDependencyEntity, TaskEntity, TaskFindingEntity, TaskGateEntity, TaskStatusCountEntity, TaskTagEntity, TaskUpdateEntity, UserEntity, WebhookDeliveryEntity } from "../application/models.js";
+import type { AlertRepository, AgentArtifactRepository, AgentBudgetRepository, AgentContextPackRepository, AgentHandoffRepository, AgentLogRepository, AgentPlanRepository, AgentRunRepository, AgentPerformanceRepository, AgentUsageRepository, ApiTokenRepository, AttachmentRepository, ActivityRepository, AutomationRepository, DeliveryMonitorRepository, MembershipRepository, InboxRepository, NotificationRepository, PhaseRepository, ProjectRepository, ReportingRepository, RepositorySet, SearchRepository, TaskDependencyRepository, TaskFindingRepository, TaskGateRepository, TaskRepository, TaskTagRepository, TaskUpdateRepository, UserRepository, WebhookDeliveryRepository } from "../application/repositories.js";
 import type { TaskFilters } from "../application/services.js";
 import { decodeCursor, toPage } from "./pagination.js";
 
@@ -494,6 +494,70 @@ function createInboxRepository(db: DatabasePort): InboxRepository {
   };
 }
 
+function createAlertRepository(db: DatabasePort): AlertRepository {
+  const openKey = (userId: string, channel: string, itemId: string) => `${userId}:${channel}:${itemId}`;
+  const toSubscription = (row: Row): AlertSubscriptionEntity => ({
+    userId: text(row.user_id), channel: row.channel as AlertSubscriptionEntity["channel"], enabled: Boolean(Number(row.enabled)), destination: nullableText(row.destination),
+    destinationLabel: nullableText(row.destination_label), linkCodeHash: nullableText(row.link_code_hash), linkExpiresAt: nullableText(row.link_expires_at), updatedAt: date(row.updated_at),
+  });
+  const close = "UPDATE alert_deliveries SET open_key = NULL, status = CASE WHEN status IN ('PENDING', 'RETRYING') THEN 'CANCELLED' ELSE status END, updated_at = ? WHERE";
+  return {
+    async findChannel(channel) {
+      const row = await db.prepare("SELECT * FROM alert_channels WHERE channel = ?").get(channel);
+      return row ? { channel, credentialCiphertext: text(row.credential_ciphertext), accountId: text(row.account_id), accountName: text(row.account_name), publicUrl: text(row.public_url), updatedAt: date(row.updated_at) } : null;
+    },
+    async saveChannel(input) {
+      await db.prepare("DELETE FROM alert_channels WHERE channel = ?").run(input.channel);
+      await db.prepare("INSERT INTO alert_channels (channel, credential_ciphertext, account_id, account_name, public_url, updated_at) VALUES (?, ?, ?, ?, ?, ?)").run(input.channel, input.credentialCiphertext, input.accountId, input.accountName, input.publicUrl, input.updatedAt);
+    },
+    async deleteChannel(channel) {
+      await db.prepare(`${close} channel = ? AND open_key IS NOT NULL`).run(new Date().toISOString(), channel);
+      await db.prepare("DELETE FROM alert_subscriptions WHERE channel = ?").run(channel);
+      await db.prepare("DELETE FROM alert_channels WHERE channel = ?").run(channel);
+    },
+    async findSubscription(userId, channel) { const row = await db.prepare("SELECT * FROM alert_subscriptions WHERE user_id = ? AND channel = ?").get(userId, channel); return row ? toSubscription(row) : null; },
+    async findSubscriptionByLinkCode(channel, codeHash, now) { const row = await db.prepare("SELECT * FROM alert_subscriptions WHERE channel = ? AND link_code_hash = ? AND link_expires_at > ?").get(channel, codeHash, now); return row ? toSubscription(row) : null; },
+    async saveSubscription(input) {
+      await db.prepare("DELETE FROM alert_subscriptions WHERE user_id = ? AND channel = ?").run(input.userId, input.channel);
+      await db.prepare("INSERT INTO alert_subscriptions (user_id, channel, enabled, destination, destination_label, link_code_hash, link_expires_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)").run(input.userId, input.channel, input.enabled ? 1 : 0, input.destination, input.destinationLabel, input.linkCodeHash, input.linkExpiresAt, input.updatedAt);
+    },
+    async listActiveSubscriptions(channel) {
+      const rows = await db.prepare("SELECT s.*, u.name AS user_name, u.role AS user_role FROM alert_subscriptions s JOIN users u ON u.id = s.user_id WHERE s.channel = ? AND s.enabled = 1 AND s.destination IS NOT NULL AND u.kind = 'HUMAN' ORDER BY s.user_id").all(channel);
+      return rows.map((row) => ({ ...toSubscription(row), userName: text(row.user_name), userRole: row.user_role as UserEntity["role"] }));
+    },
+    async listOpenItems(userId, channel) { return (await db.prepare("SELECT item_id FROM alert_deliveries WHERE user_id = ? AND channel = ? AND open_key IS NOT NULL").all(userId, channel)).map((row) => text(row.item_id)); },
+    async openItem(input) {
+      await db.prepare("INSERT OR IGNORE INTO alert_deliveries (id, user_id, channel, item_id, item_type, task_id, open_key, status, attempt_count, next_attempt_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)")
+        .run(input.id, input.userId, input.channel, input.itemId, input.itemType, input.taskId, openKey(input.userId, input.channel, input.itemId), input.alert ? "PENDING" : "SKIPPED", input.now, input.now, input.now);
+    },
+    async closeItems(userId, channel, now, itemIds) {
+      if (!itemIds) { await db.prepare(`${close} user_id = ? AND channel = ? AND open_key IS NOT NULL`).run(now, userId, channel); return; }
+      for (const itemId of itemIds) await db.prepare(`${close} open_key = ?`).run(now, openKey(userId, channel, itemId));
+    },
+    async listDue(userId, channel, now) {
+      return (await db.prepare("SELECT id, item_id FROM alert_deliveries WHERE user_id = ? AND channel = ? AND open_key IS NOT NULL AND status IN ('PENDING', 'RETRYING') AND next_attempt_at <= ? AND (locked_until IS NULL OR locked_until <= ?) ORDER BY created_at, id LIMIT 20").all(userId, channel, now, now)).map((row) => ({ id: text(row.id), itemId: text(row.item_id) }));
+    },
+    async claim(id, now, lockedUntil) {
+      const claimed = await db.prepare("UPDATE alert_deliveries SET attempt_count = attempt_count + 1, locked_until = ?, updated_at = ? WHERE id = ? AND open_key IS NOT NULL AND status IN ('PENDING', 'RETRYING') AND next_attempt_at <= ? AND (locked_until IS NULL OR locked_until <= ?)").run(lockedUntil, now, id, now, now);
+      if (!claimed.changes) return null;
+      return Number((await db.prepare("SELECT attempt_count FROM alert_deliveries WHERE id = ?").get(id))?.attempt_count);
+    },
+    async markDelivered(id, now) { await db.prepare("UPDATE alert_deliveries SET status = 'DELIVERED', delivered_at = ?, last_error = NULL, locked_until = NULL, updated_at = ? WHERE id = ?").run(now, now, id); },
+    async markFailedAttempt(id, input) {
+      // An alert cancelled while it was being sent stays cancelled.
+      await db.prepare("UPDATE alert_deliveries SET status = ?, next_attempt_at = COALESCE(?, next_attempt_at), last_error = ?, locked_until = NULL, updated_at = ? WHERE id = ? AND status IN ('PENDING', 'RETRYING')").run(input.nextAttemptAt ? "RETRYING" : "FAILED", input.nextAttemptAt, input.error, input.now, id);
+    },
+    async findLastError(userId, channel) { return nullableText((await db.prepare("SELECT last_error FROM alert_deliveries WHERE user_id = ? AND channel = ? AND status IN ('RETRYING', 'DELIVERED', 'FAILED') ORDER BY updated_at DESC, id DESC LIMIT 1").get(userId, channel))?.last_error); },
+    async listDeliveries(limit) {
+      const rows = await db.prepare(`SELECT d.*, u.name AS user_name, t.number AS task_number, p.\`key\` AS project_key FROM alert_deliveries d JOIN users u ON u.id = d.user_id JOIN tasks t ON t.id = d.task_id JOIN projects p ON p.id = t.project_id WHERE d.status <> 'SKIPPED' ORDER BY d.created_at DESC, d.id DESC LIMIT ${queryLimit(limit)}`).all();
+      return rows.map((row) => ({
+        id: text(row.id), channel: row.channel as AlertSubscriptionEntity["channel"], userId: text(row.user_id), userName: text(row.user_name), itemType: row.item_type as InboxEntryEntity["type"], projectKey: text(row.project_key), taskNumber: Number(row.task_number),
+        status: row.status as "PENDING", attemptCount: Number(row.attempt_count), nextAttemptAt: date(row.next_attempt_at), lastError: nullableText(row.last_error), deliveredAt: nullableText(row.delivered_at), createdAt: date(row.created_at), updatedAt: date(row.updated_at),
+      }));
+    },
+  };
+}
+
 function createTokenRepository(db: DatabasePort): ApiTokenRepository {
   return {
     async create(input) { await db.prepare("INSERT INTO api_tokens (id, user_id, name, token_prefix, token_hash, token_ciphertext, permissions, expires_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)").run(input.id, input.userId, input.name, input.prefix, input.hash, input.ciphertext, input.permissions ? JSON.stringify(input.permissions) : null, input.expiresAt, input.createdAt); },
@@ -884,5 +948,5 @@ function createSearchRepository(db: DatabasePort): SearchRepository {
 }
 
 export function createRepositories(db: DatabasePort): RepositorySet {
-  return { users: createUserRepository(db), projects: createProjectRepository(db), memberships: createMembershipRepository(db), phases: createPhaseRepository(db), tasks: createTaskRepository(db), tags: createTagRepository(db), dependencies: createDependencyRepository(db), updates: createUpdateRepository(db), agentLogs: createAgentLogRepository(db), attachments: createAttachmentRepository(db), automations: createAutomationRepository(db), notifications: createNotificationRepository(db), inbox: createInboxRepository(db), activity: createActivityRepository(db), webhookDeliveries: createWebhookDeliveryRepository(db), reporting: createReportingRepository(db), tokens: createTokenRepository(db), search: createSearchRepository(db), runs: createAgentRunRepository(db), contextPacks: createAgentContextPackRepository(db), handoffs: createAgentHandoffRepository(db), plans: createAgentPlanRepository(db), gates: createTaskGateRepository(db), findings: createTaskFindingRepository(db), deliveryMonitor: createDeliveryMonitorRepository(db), agentUsage: createAgentUsageRepository(db), agentPerformance: createAgentPerformanceRepository(db), agentBudgets: createAgentBudgetRepository(db), artifacts: createAgentArtifactRepository(db) };
+  return { users: createUserRepository(db), projects: createProjectRepository(db), memberships: createMembershipRepository(db), phases: createPhaseRepository(db), tasks: createTaskRepository(db), tags: createTagRepository(db), dependencies: createDependencyRepository(db), updates: createUpdateRepository(db), agentLogs: createAgentLogRepository(db), attachments: createAttachmentRepository(db), automations: createAutomationRepository(db), notifications: createNotificationRepository(db), inbox: createInboxRepository(db), alerts: createAlertRepository(db), activity: createActivityRepository(db), webhookDeliveries: createWebhookDeliveryRepository(db), reporting: createReportingRepository(db), tokens: createTokenRepository(db), search: createSearchRepository(db), runs: createAgentRunRepository(db), contextPacks: createAgentContextPackRepository(db), handoffs: createAgentHandoffRepository(db), plans: createAgentPlanRepository(db), gates: createTaskGateRepository(db), findings: createTaskFindingRepository(db), deliveryMonitor: createDeliveryMonitorRepository(db), agentUsage: createAgentUsageRepository(db), agentPerformance: createAgentPerformanceRepository(db), agentBudgets: createAgentBudgetRepository(db), artifacts: createAgentArtifactRepository(db) };
 }

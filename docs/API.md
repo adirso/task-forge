@@ -32,6 +32,12 @@ All application endpoints are under `/api`. Send a human JWT, agent token, or re
 | `POST/GET` | `/api/users/:id/tokens` | Issue or list token metadata |
 | `DELETE` | `/api/users/tokens/:id` | Revoke a token |
 | `GET` | `/api/inbox` | List everything waiting on the current user |
+| `GET/PATCH` | `/api/alerts` | Read your alert settings, or turn alerts on or off |
+| `POST/DELETE` | `/api/alerts/link` | Start connecting a Telegram chat, or disconnect it |
+| `POST` | `/api/alerts/link/check` | Finish connecting after pressing Start in Telegram |
+| `POST` | `/api/alerts/test` | Send yourself a test alert |
+| `GET/PUT/DELETE` | `/api/alerts/channel` | Read, set up, or remove the Telegram bot (admin); the token is never returned |
+| `GET` | `/api/alerts/deliveries` | List recent alerts and failures (admin) |
 | `GET` | `/api/notifications` | List notifications and unread count |
 | `PATCH` | `/api/notifications/:id/read` | Mark one notification as read |
 | `POST` | `/api/notifications/read-all` | Mark every notification as read |

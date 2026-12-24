@@ -830,6 +830,60 @@ export interface Notification {
   taskNumber?: number | null;
 }
 
+/** Ways to alert a person outside the browser. Add an entry here and an `AlertChannel` in the API for each new one. */
+export const ALERT_CHANNELS = ["TELEGRAM"] as const;
+export type AlertChannelId = (typeof ALERT_CHANNELS)[number];
+export type AlertDeliveryStatus = "PENDING" | "RETRYING" | "DELIVERED" | "FAILED" | "CANCELLED";
+
+export const alertChannelSchema = z.object({
+  /** Leave out to keep the saved token. */
+  token: z.string().trim().regex(/^\d+:[A-Za-z0-9_-]{30,}$/, "Paste the whole token from @BotFather").optional(),
+  /** Address people open TaskForge at, used for the links in alerts. */
+  publicUrl: z.string().trim().max(500).url().refine((value) => {
+    const url = new URL(value);
+    return ["http:", "https:"].includes(url.protocol) && !url.username && !url.password && !url.search && !url.hash;
+  }, "Use a plain http or https address").transform((value) => value.replace(/\/+$/, "")),
+});
+export const alertPreferenceSchema = z.object({ enabled: z.boolean() });
+export type AlertChannelInput = z.input<typeof alertChannelSchema>;
+
+/** The bot an administrator set up. The token is never returned. */
+export interface AlertChannelInfo {
+  channel: AlertChannelId;
+  accountName: string;
+  publicUrl: string;
+}
+
+/** One person's own alert settings. */
+export interface AlertPreferences {
+  channel: AlertChannelId;
+  /** False until an administrator sets up the channel. */
+  available: boolean;
+  accountName: string | null;
+  connected: boolean;
+  destinationLabel: string | null;
+  enabled: boolean;
+  /** Why the latest alert has not arrived, if it has not. */
+  lastError: string | null;
+}
+
+export interface AlertDelivery {
+  id: string;
+  channel: AlertChannelId;
+  userId: string;
+  userName: string;
+  itemType: InboxItemType;
+  projectKey: string;
+  taskNumber: number;
+  status: AlertDeliveryStatus;
+  attemptCount: number;
+  nextAttemptAt: string;
+  lastError: string | null;
+  deliveredAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export type InboxItemType = "AGENT_QUESTION" | "PLAN_APPROVAL" | "MERGE_DECISION" | "PENDING_DECISION" | "FAILED_RUN";
 
 export interface InboxItem {

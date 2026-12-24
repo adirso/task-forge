@@ -47,6 +47,8 @@ async function seed() {
     .run(ids.update, ids.task, ids.user, "A note that must survive restore", now, now);
   await db.prepare("INSERT INTO api_tokens (id, user_id, name, token_prefix, token_hash, token_ciphertext, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)")
     .run(ids.token, ids.user, "restore-token", "tf_test", "hash-that-is-not-a-secret", "encrypted-token", now);
+  await db.prepare("INSERT INTO alert_channels (channel, credential_ciphertext, account_id, account_name, public_url, updated_at) VALUES ('TELEGRAM', 'encrypted-bot-token', '1', 'bot', 'http://localhost', ?)").run(now);
+  await db.prepare("INSERT INTO alert_subscriptions (user_id, channel, enabled, destination, updated_at) VALUES (?, 'TELEGRAM', 1, '501', ?)").run(ids.user, now);
   await fs.mkdir(sourceAttachments, { recursive: true });
   await fs.writeFile(path.join(sourceAttachments, ids.attachment), "attachment survives restore");
   await db.prepare("INSERT INTO task_attachments (id, task_id, file_name, mime_type, file_size, storage_key, uploaded_by_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
@@ -73,7 +75,7 @@ test("SQLite backup round-trips data, attachments, redaction, and secure mode", 
   const archivePath = path.join(root, "workspace.tar.gz");
   const manifest = await backup.createBackup({ outputPath: archivePath, databasePath: sourceDatabase, attachmentsPath: sourceAttachments, databaseDriver: "sqlite" });
   assert.equal(manifest.formatVersion, 1);
-  assert.deepEqual(manifest.redacted, ["users.password_hash", "users.webhook_url", "users.webhook_secret_ciphertext", "users.webhook_secret_version", "api_tokens"]);
+  assert.deepEqual(manifest.redacted, ["users.password_hash", "users.webhook_url", "users.webhook_secret_ciphertext", "users.webhook_secret_version", "api_tokens", "alert_channels", "alert_subscriptions"]);
   assert.ok(manifest.files["database.sqlite"]);
   assert.ok(manifest.files[`attachments/${ids.attachment}`]);
 
@@ -83,7 +85,7 @@ test("SQLite backup round-trips data, attachments, redaction, and secure mode", 
   const restored = new Sqlite(restoredDatabase, { readonly: true });
   assert.equal(restored.prepare("SELECT name FROM projects WHERE id = ?").get(ids.project)?.name, "Restore Project");
   assert.equal(restored.prepare("SELECT body FROM task_updates WHERE id = ?").get(ids.update)?.body, "A note that must survive restore");
-  assert.equal(restored.prepare("SELECT COUNT(*) AS count FROM api_tokens").get()?.count, 0);
+  for (const table of ["api_tokens", "alert_channels", "alert_subscriptions"]) assert.equal(restored.prepare(`SELECT COUNT(*) AS count FROM ${table}`).get()?.count, 0, table);
   assert.equal(restored.prepare("SELECT password_hash, webhook_url, webhook_secret_ciphertext FROM users WHERE id = ?").get(ids.user)?.password_hash, null);
   restored.close();
   assert.equal(await fs.readFile(path.join(restoredAttachments, ids.attachment), "utf8"), "attachment survives restore");

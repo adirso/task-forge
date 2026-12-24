@@ -149,6 +149,25 @@ If NGINX sits behind a load balancer, configure its real-IP module to trust only
 
 SQLite is recommended for day-to-day development. To exercise MySQL-specific behavior, start a disposable MySQL 8 instance and set `DATABASE_DRIVER=mysql` and `DATABASE_URL` in a shell or env file. Do not point tests or local migrations at production; the test suite creates and modifies its database.
 
+## Telegram alerts
+
+TaskForge can message people when something new appears in their **Needs you** list, even with no tab open.
+
+1. In Telegram, message **@BotFather**, send `/newbot`, and copy the token. Use a bot made only for TaskForge: another app reading the same bot's messages breaks connecting.
+2. As an administrator, open **Settings > Alerts**, paste the token, and set the address people use to open TaskForge. Links in alerts use it, so choose one that works on a phone, not `localhost`.
+3. Each person opens **Settings > Alerts**, chooses **Connect Telegram**, and presses **Start** in the bot.
+
+How it behaves:
+
+- The API checks every 10 seconds and needs outgoing HTTPS access to `api.telegram.org`. No incoming connection is needed.
+- People are alerted only about items in their own **Needs you** list, and access is checked again before each retry. Administrators see every project there, so they are alerted about every project.
+- Each item is sent once. It is sent again only if it leaves the list and comes back. If the API stops, or the connection drops, in the moment between Telegram accepting a message and TaskForge recording it, that message can arrive twice.
+- A failed send is tried up to 5 times over about 8 minutes, or later if Telegram asks. Errors that cannot fix themselves, such as a blocked bot, are not retried. Administrators see recent alerts and failures in **Settings > Alerts**.
+- Messages pass through Telegram's servers. They contain the reason, task key, task title, and a link. The question, plan, or error is left out because it could contain a secret.
+- The bot token is encrypted with `TOKEN_ENCRYPTION_KEY`. Backups without secrets leave out the bot and everyone's connections.
+
+To add another channel, add its name to `ALERT_CHANNELS` in the contracts package and implement `AlertChannel` from `apps/api/src/application/alert-service.ts`. The delivery code and tables are shared, but the routes and settings page handle one channel today.
+
 ## Production notes
 
 - Set a long random `JWT_SECRET`; startup refuses the development secret when `NODE_ENV=production`.

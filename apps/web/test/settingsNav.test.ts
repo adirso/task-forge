@@ -8,6 +8,7 @@ test("parseSettingsTab restores known tabs and rejects admin-only tabs for membe
   assert.equal(parseSettingsTab("backup", false), "account");
   assert.equal(parseSettingsTab("integrations", true), "integrations");
   assert.equal(parseSettingsTab("integrations", false), "account");
+  assert.equal(parseSettingsTab("alerts", false), "alerts");
   assert.equal(parseSettingsTab("nope", true), "account");
   assert.equal(parseSettingsTab("", true), "account");
 });

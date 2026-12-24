@@ -1,6 +1,6 @@
 import type { AgentPerformanceData } from "./agent-performance.js";
-import type { AgentArtifactType, AgentBudgetLimits, AgentBudgetScope, AgentUsageReport, AgentUsageTotals, AgentCapabilityProfile } from "@taskforge/contracts";
-import type { ActivityEntity, InboxEntryEntity, AgentArtifactEntity, AgentArtifactSummary, AgentBudgetEntity, AgentContextPackEntity, AgentCycleGrantEntity, AgentCycleStateEntity, AgentHandoffEntity, AgentLastActiveEntity, AgentLogEntity, AgentPlanEntity, AgentRunCredentialEntity, AgentRunEntity, AgentRunInterventionEntity, AgentUsageEventEntity, AgentWebhookConfiguration, ApiTokenEntity, AttachmentEntity, AutomationEntity, DeliveryMonitorHealthEntity, NotificationEntity, Page, PageRequest, PhaseEntity, ProjectEntity, ProjectPhaseMetricEntity, ProjectTrackedTimeEntity, ReportingTaskEntity, TaskDependencyEntity, TaskEntity, TaskFindingEntity, TaskGateEntity, TaskStatusCountEntity, TaskTagEntity, TaskUpdateEntity, UserEntity, WebhookDeliveryEntity } from "./models.js";
+import type { AlertChannelId, AlertDelivery, InboxItemType, UserRole, AgentArtifactType, AgentBudgetLimits, AgentBudgetScope, AgentUsageReport, AgentUsageTotals, AgentCapabilityProfile } from "@taskforge/contracts";
+import type { ActivityEntity, AlertChannelEntity, AlertSubscriptionEntity, InboxEntryEntity, AgentArtifactEntity, AgentArtifactSummary, AgentBudgetEntity, AgentContextPackEntity, AgentCycleGrantEntity, AgentCycleStateEntity, AgentHandoffEntity, AgentLastActiveEntity, AgentLogEntity, AgentPlanEntity, AgentRunCredentialEntity, AgentRunEntity, AgentRunInterventionEntity, AgentUsageEventEntity, AgentWebhookConfiguration, ApiTokenEntity, AttachmentEntity, AutomationEntity, DeliveryMonitorHealthEntity, NotificationEntity, Page, PageRequest, PhaseEntity, ProjectEntity, ProjectPhaseMetricEntity, ProjectTrackedTimeEntity, ReportingTaskEntity, TaskDependencyEntity, TaskEntity, TaskFindingEntity, TaskGateEntity, TaskStatusCountEntity, TaskTagEntity, TaskUpdateEntity, UserEntity, WebhookDeliveryEntity } from "./models.js";
 import type { TaskFilters } from "./services.js";
 
 export interface UserRepository {
@@ -219,6 +219,31 @@ export interface InboxRepository {
   listWaiting(projectIds: string[]): Promise<InboxEntryEntity[]>;
 }
 
+export interface AlertRepository {
+  findChannel(channel: AlertChannelId): Promise<AlertChannelEntity | null>;
+  saveChannel(input: AlertChannelEntity): Promise<void>;
+  /** Also disconnects everyone from it. */
+  deleteChannel(channel: AlertChannelId): Promise<void>;
+  findSubscription(userId: string, channel: AlertChannelId): Promise<AlertSubscriptionEntity | null>;
+  findSubscriptionByLinkCode(channel: AlertChannelId, codeHash: string, now: string): Promise<AlertSubscriptionEntity | null>;
+  saveSubscription(input: AlertSubscriptionEntity): Promise<void>;
+  /** People who are connected and have alerts on. */
+  listActiveSubscriptions(channel: AlertChannelId): Promise<Array<AlertSubscriptionEntity & { userName: string; userRole: UserRole }>>;
+  /** Items that already have an alert, or were already waiting when alerts were turned on. */
+  listOpenItems(userId: string, channel: AlertChannelId): Promise<string[]>;
+  /** Record an item once; another server recording the same item is ignored. `alert: false` only marks it as known. */
+  openItem(input: { id: string; userId: string; channel: AlertChannelId; itemId: string; itemType: InboxItemType; taskId: string; alert: boolean; now: string }): Promise<void>;
+  /** Forget waiting items and cancel their unsent alerts. All of the person's items unless `itemIds` is given. */
+  closeItems(userId: string, channel: AlertChannelId, now: string, itemIds?: string[]): Promise<void>;
+  listDue(userId: string, channel: AlertChannelId, now: string): Promise<Array<{ id: string; itemId: string }>>;
+  /** Take a due alert so no other server sends it. Returns the attempt number, or null if it was taken. */
+  claim(id: string, now: string, lockedUntil: string): Promise<number | null>;
+  markDelivered(id: string, now: string): Promise<void>;
+  markFailedAttempt(id: string, input: { error: string; nextAttemptAt: string | null; now: string }): Promise<void>;
+  findLastError(userId: string, channel: AlertChannelId): Promise<string | null>;
+  listDeliveries(limit: number): Promise<AlertDelivery[]>;
+}
+
 export interface ReportingRepository {
   countTasksByProject(projectIds: string[]): Promise<TaskStatusCountEntity[]>;
   countNonDonePhasesByProject(projectIds: string[]): Promise<ProjectPhaseMetricEntity[]>;
@@ -243,6 +268,7 @@ export interface RepositorySet {
   automations: AutomationRepository;
   notifications: NotificationRepository;
   inbox: InboxRepository;
+  alerts: AlertRepository;
   activity: ActivityRepository;
   webhookDeliveries: WebhookDeliveryRepository;
   reporting: ReportingRepository;

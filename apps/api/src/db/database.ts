@@ -846,6 +846,23 @@ export const migrations: readonly Migration[] = [
       }
     },
   },
+  {
+    version: "0037_alerts",
+    async up(executor, dialect) {
+      const mysql = dialect === "mysql";
+      const table = mysql ? ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci" : ")";
+      const id = mysql ? "CHAR(36)" : "TEXT";
+      const at = mysql ? "VARCHAR(30)" : "TEXT";
+      const string = (length: number) => mysql ? `VARCHAR(${length})` : "TEXT";
+      await executor.run(`CREATE TABLE IF NOT EXISTS alert_channels (channel ${string(24)} PRIMARY KEY, credential_ciphertext TEXT NOT NULL, account_id ${string(64)} NOT NULL, account_name ${string(120)} NOT NULL, public_url ${string(500)} NOT NULL, updated_at ${at} NOT NULL${table}`, []);
+      await executor.run(`CREATE TABLE IF NOT EXISTS alert_subscriptions (user_id ${id} NOT NULL, channel ${string(24)} NOT NULL, enabled INTEGER NOT NULL DEFAULT 0, destination ${string(120)} NULL, destination_label ${string(120)} NULL, link_code_hash ${string(64)} NULL, link_expires_at ${at} NULL, updated_at ${at} NOT NULL, PRIMARY KEY (user_id, channel), FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE${table}`, []);
+      // open_key names the person, channel and inbox item while the item is waiting, so the unique
+      // index allows one alert per item. It is cleared when the item leaves that person's inbox.
+      await executor.run(`CREATE TABLE IF NOT EXISTS alert_deliveries (id ${id} PRIMARY KEY, user_id ${id} NOT NULL, channel ${string(24)} NOT NULL, item_id ${string(180)} NOT NULL, item_type ${string(24)} NOT NULL, task_id ${id} NOT NULL, open_key ${string(250)} NULL UNIQUE, status ${string(16)} NOT NULL, attempt_count INTEGER NOT NULL DEFAULT 0, next_attempt_at ${at} NOT NULL, locked_until ${at} NULL, last_error ${string(250)} NULL, delivered_at ${at} NULL, created_at ${at} NOT NULL, updated_at ${at} NOT NULL, FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE, FOREIGN KEY (task_id) REFERENCES tasks(id) ON DELETE CASCADE${table}`, []);
+      if (!(await hasIndex(executor, dialect, "alert_deliveries", "idx_alert_deliveries_user"))) await executor.run("CREATE INDEX idx_alert_deliveries_user ON alert_deliveries (user_id, channel, created_at)", []);
+      if (!(await hasIndex(executor, dialect, "alert_deliveries", "idx_alert_deliveries_created"))) await executor.run("CREATE INDEX idx_alert_deliveries_created ON alert_deliveries (created_at, id)", []);
+    },
+  },
 ];
 
 async function validateMigrationLedger(adapter: Adapter, registry: readonly Migration[]) {
