@@ -8,8 +8,8 @@ import type { RepositorySet, UnitOfWork } from "./repositories.js";
 export class AutomationApplicationService {
   constructor(private readonly unitOfWork: UnitOfWork, private readonly now = () => new Date().toISOString()) {}
   async list(context: ProjectContext) { return this.unitOfWork.run(async (r) => { await this.authorize(r, context, context.projectId); return r.automations.listForProject(context.projectId); }); }
-  async create(context: ProjectContext, input: AutomationCreate) { return this.unitOfWork.run(async (r) => { const project = await this.authorize(r, context, context.projectId); this.validate(input, project.availableStatuses); const now = this.now(); return r.automations.create({ ...input, id: randomUUID(), projectId: context.projectId, enabled: input.enabled ?? true, trigger: input.trigger ?? "TASK_UPDATED", actorType: input.actorType ?? "ANY", actorId: input.actorId ?? null, service: input.service ?? null, conditions: input.conditions ?? [], createdAt: now, updatedAt: now } as AutomationEntity); }); }
-  async update(context: RequestContext, id: string, input: AutomationUpdate) { return this.unitOfWork.run(async (r) => { const current = await r.automations.findById(id); if (!current) throw new NotFoundError("Automation"); const project = await this.authorize(r, context, current.projectId); this.validate({ ...current, ...input }, project.availableStatuses); return r.automations.update(id, input); }); }
+  async create(context: ProjectContext, input: AutomationCreate) { return this.unitOfWork.run(async (r) => { const project = await this.authorize(r, context, context.projectId); this.validate(input, project.availableStatuses); await this.rejectIntegrationAssignee(r, input.actions); const now = this.now(); return r.automations.create({ ...input, id: randomUUID(), projectId: context.projectId, enabled: input.enabled ?? true, trigger: input.trigger ?? "TASK_UPDATED", actorType: input.actorType ?? "ANY", actorId: input.actorId ?? null, service: input.service ?? null, conditions: input.conditions ?? [], createdAt: now, updatedAt: now } as AutomationEntity); }); }
+  async update(context: RequestContext, id: string, input: AutomationUpdate) { return this.unitOfWork.run(async (r) => { const current = await r.automations.findById(id); if (!current) throw new NotFoundError("Automation"); const project = await this.authorize(r, context, current.projectId); this.validate({ ...current, ...input }, project.availableStatuses); await this.rejectIntegrationAssignee(r, input.actions); return r.automations.update(id, input); }); }
   async delete(context: RequestContext, id: string) { return this.unitOfWork.run(async (r) => { const current = await r.automations.findById(id); if (!current) throw new NotFoundError("Automation"); await this.authorize(r, context, current.projectId); await r.automations.delete(id); }); }
   async copy(context: ProjectContext, input: AutomationCopy): Promise<AutomationCopyResult> {
     return this.unitOfWork.run(async (r) => {
@@ -65,6 +65,11 @@ export class AutomationApplicationService {
       if (reference.field === "assigneeId" && !(await r.memberships.isMember(projectId, reference.value))) {
         throw new ValidationError("A referenced user is not a member of the destination project. Add the user or change the reference before copying.");
       }
+    }
+  }
+  private async rejectIntegrationAssignee(r: RepositorySet, actions: AutomationCreate["actions"] = []) {
+    for (const action of actions) {
+      if (action.field === "assigneeId" && action.valueType === "static" && action.value && (await r.users.findById(action.value))?.kind === "INTEGRATION") throw new ValidationError("Automations cannot assign tasks to a read-only integration");
     }
   }
   private async authorize(r: RepositorySet, context: RequestContext, projectId: string) { const project = await r.projects.findById(projectId); if (!project) throw new NotFoundError("Project"); if (context.actor.role !== "ADMIN" && context.actor.userId !== project.ownerId) throw new ForbiddenError("Only project owners can manage automations"); return project; }

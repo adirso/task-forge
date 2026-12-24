@@ -16,7 +16,7 @@ if (!password || password.length < 12) {
 
 try {
   const existing = await db.prepare("SELECT id, kind FROM users WHERE email = ?").get(email) as { id: string; kind: string } | undefined;
-  if (existing?.kind === "AGENT") throw new Error("ADMIN_EMAIL already belongs to an agent identity");
+  if (existing && existing.kind !== "HUMAN") throw new Error("ADMIN_EMAIL already belongs to an agent or integration identity");
 
   const passwordHash = await bcrypt.hash(password, 12);
   const now = new Date().toISOString();

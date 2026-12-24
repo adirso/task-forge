@@ -4,6 +4,7 @@ import { priorityMeta, statusMeta, taskTypeMeta } from "../../../../lib/ui";
 import { TaskTagEditor } from "../../../TaskTags";
 import { TaskDependencyEditor } from "../../../TaskDependencies";
 import { AttachmentGallery } from "../Attachments";
+import { assignableUsers } from "../../../../lib/userKind";
 import type { DetailsPanelProps } from "./types";
 import styles from "./DetailsPanel.module.css";
 
@@ -111,7 +112,7 @@ export function DetailsPanel({
         <label>Type<select value={form.type} onChange={(e) => set("type", e.target.value as TaskType)}>{Object.entries(taskTypeMeta).map(([value, meta]) => <option key={value} value={value}>{meta.label}</option>)}</select></label>
         <label>Phase<select value={form.phaseId ?? ""} onChange={(e) => set("phaseId", e.target.value || null)}><option value="">No phase</option>{phases.map((phase) => <option key={phase.id} value={phase.id}>Phase {phase.number}{phase.isActive ? " · Active" : ""}</option>)}</select></label>
         <label>Status<select aria-label="Task status" value={form.status ?? initialStatus} onChange={(e) => set("status", e.target.value as TaskStatus)}>{project.availableStatuses.map((status) => <option key={status} value={status}>{statusMeta[status].label}</option>)}</select></label>
-        <label>Assignee<select value={form.assigneeId ?? ""} onChange={(e) => set("assigneeId", e.target.value || null)}><option value="">Unassigned</option>{members.map((user) => <option key={user.id} value={user.id}>{user.name}{user.kind === "AGENT" ? " (Agent)" : ""}</option>)}</select></label>
+        <label>Assignee<select value={form.assigneeId ?? ""} onChange={(e) => set("assigneeId", e.target.value || null)}><option value="">Unassigned</option>{assignableUsers(members).map((user) => <option key={user.id} value={user.id}>{user.name}{user.kind === "AGENT" ? " (Agent)" : ""}</option>)}</select></label>
         {task && currentUser.kind === "HUMAN" && (currentUser.role === "ADMIN" || currentUser.id === project.ownerId) && (
           <div className={styles.routingControl}>
             <label>Required agent skills<input value={routingSkills} onChange={(event) => setRoutingSkills(event.target.value)} placeholder="typescript, security" /></label>

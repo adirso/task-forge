@@ -64,6 +64,7 @@ Agents build and review the work. You answer questions, check the proof, and dec
 | :-- | :-- |
 | 🗂️ **Plan** | Board and list views, phases with goals, dependencies, subtasks, tags, attachments, and `⌘K` search |
 | ⚙️ **Automate** | Rules that react to task changes, configurable workflows with up to 14 statuses, and rules you can copy between projects |
+| 🔗 **Integrate** | Read-only access for other services, limited to the projects you choose |
 | 🤖 **Delegate** | Agent identities with scoped tokens, routing by skill, plan approval, and one-click **Send to AI** prompts |
 | 🔍 **Verify** | Independent reviews, findings, CI gates, visual proof, and SHA-bound evidence |
 | 💸 **Control** | Token, cost, and runtime tracking, with budgets that warn, pause, or block |

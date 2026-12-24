@@ -316,6 +316,31 @@ for (const driver of ["sqlite", "mysql"] as const) {
     });
   });
 
+  test(`integration identities can be stored without losing existing users on ${driver}`, { skip: driver === "mysql" && !mysqlTestUrl }, async () => {
+    await withFixture(driver, async (adapter) => {
+      const now = "2026-12-24T00:00:00.000Z";
+      const index = migrations.findIndex((migration) => migration.version === "0035_integration_identities");
+      assert.ok(index > 0);
+      const insertUser = "INSERT INTO users (id, email, name, kind, role, capability_profile, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)";
+      await runMigrations(adapter, driver, migrations.slice(0, index));
+      await adapter.run(insertUser, ["owner-kind", "kind@example.test", "Owner", "HUMAN", "ADMIN", null, now]);
+      await adapter.run(insertUser, ["agent-kind", "agent-kind@example.test", "Agent", "AGENT", "MEMBER", '{"skills":["api"]}', now]);
+      await adapter.run("INSERT INTO projects (id, `key`, name, description, owner_id, created_at, updated_at) VALUES (?, ?, ?, '', ?, ?, ?)", ["project-kind", "KND", "Kind project", "owner-kind", now, now]);
+      await adapter.run("INSERT INTO project_members (project_id, user_id, role, created_at) VALUES (?, ?, 'MEMBER', ?)", ["project-kind", "agent-kind", now]);
+      await assert.rejects(adapter.run(insertUser, ["early", "early@example.test", "Early", "INTEGRATION", "MEMBER", null, now]));
+
+      await runMigrations(adapter, driver);
+      await adapter.run(insertUser, ["integration-kind", "integration@example.test", "Reports", "INTEGRATION", "MEMBER", null, now]);
+      await assert.rejects(adapter.run(insertUser, ["bad", "bad@example.test", "Bad", "ROBOT", "MEMBER", null, now]));
+      const agent = await adapter.get<{ capability_profile: unknown }>("SELECT capability_profile FROM users WHERE id = ?", ["agent-kind"]);
+      assert.match(JSON.stringify(agent?.capability_profile), /skills/);
+      assert.ok(await adapter.get("SELECT 1 FROM project_members WHERE user_id = ?", ["agent-kind"]), "memberships survive the change");
+      await assert.rejects(adapter.run("INSERT INTO project_members (project_id, user_id, role, created_at) VALUES (?, 'missing', 'MEMBER', ?)", ["project-kind", now]), "foreign keys to users are still enforced");
+      await adapter.run("DELETE FROM users WHERE id = ?", ["agent-kind"]);
+      assert.equal(await adapter.get("SELECT 1 FROM project_members WHERE user_id = ?", ["agent-kind"]), undefined);
+    });
+  });
+
   test(`unsafe and inconsistent migration states fail safely on ${driver}`, { skip: driver === "mysql" && !mysqlTestUrl }, async (t) => {
     await t.test("a migration failure never writes its ledger entry", async () => {
       await withFixture(driver, async (adapter) => {

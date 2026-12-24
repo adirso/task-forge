@@ -11,7 +11,7 @@ type TaskParams = { id: string };
 type TaskQuery = { status?: string; assigneeId?: string; priority?: string; type?: string; phaseId?: string; tag?: string; minPoints?: string; maxPoints?: string; q?: string; cursor?: string; limit?: string };
 type PageQuery = { cursor?: string; limit?: string };
 const service = new TaskApplicationService(createUnitOfWork(db));
-const context = (request: { authUser: { id: string; kind: "HUMAN" | "AGENT"; role: "ADMIN" | "MEMBER"; name: string; tokenScopes: string[] | null } }) => ({ actor: { userId: request.authUser.id, kind: request.authUser.kind, role: request.authUser.role, name: request.authUser.name, tokenScopes: (request.authUser.tokenScopes ?? null) as import("../application/context.js").TokenScope[] | null } });
+const context = (request: { authUser: { id: string; kind: import("@taskforge/contracts").UserKind; role: "ADMIN" | "MEMBER"; name: string; tokenScopes: string[] | null } }) => ({ actor: { userId: request.authUser.id, kind: request.authUser.kind, role: request.authUser.role, name: request.authUser.name, tokenScopes: (request.authUser.tokenScopes ?? null) as import("../application/context.js").TokenScope[] | null } });
 const projectContext = (request: Parameters<typeof context>[0], projectId: string) => ({ ...context(request), projectId });
 const numberParam = (value: string | undefined) => value === undefined ? undefined : Number(value);
 

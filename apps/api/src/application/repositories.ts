@@ -12,6 +12,7 @@ export interface UserRepository {
   getWebhookConfiguration(id: string): Promise<AgentWebhookConfiguration | null>;
   updateWebhookConfiguration(id: string, input: { webhookUrl?: string | null; secretCiphertext?: string; secretVersion?: number }): Promise<UserEntity>;
   createAgent(input: { id: string; name: string; email: string; createdAt: string }): Promise<UserEntity>;
+  createIntegration(input: { id: string; name: string; email: string; createdAt: string }): Promise<UserEntity>;
   deleteAgent(id: string): Promise<void>;
   hasAgentHistory(id: string): Promise<boolean>;
 }

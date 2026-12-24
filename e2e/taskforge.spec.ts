@@ -33,7 +33,7 @@ test.describe("workspace browser smoke", () => {
     await signIn(page);
     const createdProjectName = await createProject(page);
     await page.getByRole("button", { name: "View project members" }).click();
-    await page.getByLabel("Add a person or agent").selectOption({ label: "Maya Chen · Human" });
+    await page.getByLabel("Add a person, agent, or integration").selectOption({ label: "Maya Chen · Human" });
     await page.getByRole("button", { name: "Add member" }).click();
     await expect(page.getByRole("dialog", { name: "Members & agents" }).getByText("Maya Chen", { exact: true })).toBeVisible();
     await page.getByRole("dialog", { name: "Members & agents" }).getByText("Close", { exact: true }).click();
@@ -120,7 +120,7 @@ test.describe("workspace browser smoke", () => {
     await signIn(page);
     const createdProjectName = await createProject(page);
     await page.getByRole("button", { name: "View project members" }).click();
-    await page.getByLabel("Add a person or agent").selectOption({ label: "Maya Chen · Human" });
+    await page.getByLabel("Add a person, agent, or integration").selectOption({ label: "Maya Chen · Human" });
     await page.getByRole("button", { name: "Add member" }).click();
     await expect(page.getByRole("dialog", { name: "Members & agents" }).getByText("Maya Chen", { exact: true })).toBeVisible();
     await page.getByRole("dialog", { name: "Members & agents" }).getByText("Close", { exact: true }).click();
@@ -480,7 +480,7 @@ test("workspace browser smoke: create a project from a source", async ({ page },
   await signIn(page);
   const sourceName = await createProject(page, "Source for project copy", "BRSRC");
   await page.getByRole("button", { name: "View project members" }).click();
-  await page.getByLabel("Add a person or agent").selectOption({ label: "Maya Chen · Human" });
+  await page.getByLabel("Add a person, agent, or integration").selectOption({ label: "Maya Chen · Human" });
   await page.getByRole("button", { name: "Add member" }).click();
   await expect(page.getByRole("dialog", { name: "Members & agents" }).getByText("Maya Chen", { exact: true })).toBeVisible();
   await page.getByRole("dialog", { name: "Members & agents" }).getByText("Close", { exact: true }).click();

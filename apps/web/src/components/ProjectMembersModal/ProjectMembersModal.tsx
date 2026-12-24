@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState, type FormEvent } from "react";
 import type { Project, ProjectMember, User } from "@taskforge/contracts";
 import { ShieldCheck, Trash2, UserPlus, UsersRound, X } from "lucide-react";
 import { api } from "../../lib/api";
+import { userKindLabel } from "../../lib/userKind";
 import { Avatar } from "../Avatar";
 
 import type { ProjectMembersModalProps } from "./types";
@@ -109,12 +110,12 @@ export function ProjectMembersModal({
               {canManage ? (
                 <form className="add-member-form" onSubmit={addMember}>
                   <label>
-                    Add a person or agent
+                    Add a person, agent, or integration
                     <select value={selectedMemberId} onChange={(event) => setSelectedMemberId(event.target.value)} disabled={!availableUsers.length || busy}>
                       {availableUsers.length
                         ? availableUsers.map((candidate) => (
                           <option key={candidate.id} value={candidate.id}>
-                            {candidate.name} · {candidate.kind === "AGENT" ? "Agent" : "Human"}
+                            {candidate.name} · {userKindLabel(candidate.kind)}
                           </option>
                         ))
                         : <option value="">{users.length ? "Everyone is already a member" : "No people or agents available to add"}</option>}
@@ -142,7 +143,7 @@ export function ProjectMembersModal({
                     <Avatar user={member} size="md" />
                     <span>
                       <strong>{member.name}</strong>
-                      <small>{member.email} · {member.kind === "AGENT" ? "Agent" : "Human"}</small>
+                      <small>{member.kind === "INTEGRATION" ? "Integration · Read-only" : `${member.email} · ${userKindLabel(member.kind)}`}</small>
                     </span>
                     <em className={member.projectRole === "OWNER" ? "owner" : ""}>{member.projectRole === "OWNER" ? "Owner" : "Member"}</em>
                     {canManage && member.id !== roster.ownerId

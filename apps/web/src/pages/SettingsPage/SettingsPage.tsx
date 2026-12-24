@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import type { ApiTokenMetadata } from "@taskforge/contracts";
-import { Activity, Bot, Check, HardDrive, Monitor, ShieldCheck, UserRound } from "lucide-react";
+import { Activity, Bot, Check, HardDrive, Monitor, Plug, ShieldCheck, UserRound } from "lucide-react";
 import { api } from "../../lib/api";
 import { copyText } from "../../lib/clipboard";
 import { type AgentDetailTab, type SettingsTab, parseSettingsTab, readSettingsLocation, writeSettingsLocation } from "../../lib/settingsNav";
@@ -11,6 +11,7 @@ import { AccountSection } from "./parts/AccountSection";
 import { AppearanceSection } from "./parts/AppearanceSection";
 import { AgentsSection } from "./parts/AgentsSection";
 import { BackupSection } from "./parts/BackupSection";
+import { IntegrationsSection } from "./parts/IntegrationsSection";
 import type { SettingsPageProps } from "./types";
 import styles from "./SettingsPage.module.css";
 
@@ -22,6 +23,7 @@ export function SettingsPage({ user, users, defaultView, textSize, onUserUpdated
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
   const agents = useMemo(() => users.filter((candidate) => candidate.kind === "AGENT"), [users]);
+  const integrations = useMemo(() => users.filter((candidate) => candidate.kind === "INTEGRATION"), [users]);
   const [selectedAgentId, setSelectedAgentId] = useState(initialSettings.agentId);
   const [agentDetailTab, setAgentDetailTab] = useState<AgentDetailTab>(initialSettings.agentTab);
   const [tokens, setTokens] = useState<ApiTokenMetadata[]>([]);
@@ -324,6 +326,7 @@ export function SettingsPage({ user, users, defaultView, textSize, onUserUpdated
           <button type="button" className={navClass(tab === "account")} aria-current={tab === "account" ? "page" : undefined} onClick={() => setTab("account")}><UserRound /> Account</button>
           <button type="button" className={navClass(tab === "appearance")} aria-current={tab === "appearance" ? "page" : undefined} onClick={() => setTab("appearance")}><Monitor /> Appearance</button>
           <button type="button" className={navClass(tab === "agents")} aria-current={tab === "agents" ? "page" : undefined} onClick={() => setTab("agents")}><Bot /> Agents <span>{agents.length}</span></button>
+          {user.role === "ADMIN" && <button type="button" className={navClass(tab === "integrations")} aria-current={tab === "integrations" ? "page" : undefined} onClick={() => setTab("integrations")}><Plug /> Integrations <span>{integrations.length}</span></button>}
           {user.role === "ADMIN" && <button type="button" className={navClass(tab === "backup")} aria-current={tab === "backup" ? "page" : undefined} onClick={() => setTab("backup")}><HardDrive /> Backup</button>}
           {user.role === "ADMIN" && <button type="button" className={navClass(tab === "agentops")} aria-current={tab === "agentops" ? "page" : undefined} onClick={() => setTab("agentops")}><Activity /> Agent ops</button>}
         </nav>
@@ -395,6 +398,10 @@ export function SettingsPage({ user, users, defaultView, textSize, onUserUpdated
               onRemoveAgentAvatar={removeAgentAvatar}
               onDeleteAgent={deleteAgent}
             />
+          )}
+
+          {tab === "integrations" && user.role === "ADMIN" && (
+            <IntegrationsSection integrations={integrations} onCreated={onAgentCreated} onDeleted={onAgentDeleted} onSuccess={success} onError={setError} />
           )}
 
           {tab === "backup" && user.role === "ADMIN" && (

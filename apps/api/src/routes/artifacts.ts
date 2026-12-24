@@ -8,7 +8,7 @@ import type { AgentArtifactSummary } from "../application/models.js";
 import type { TokenScope } from "../application/context.js";
 
 const service = new AgentArtifactApplicationService(createUnitOfWork(db));
-const context = (request: { authUser: { id: string; kind: "HUMAN" | "AGENT"; role: "ADMIN" | "MEMBER"; name: string; tokenScopes: string[] | null } }) => ({ actor: { userId: request.authUser.id, kind: request.authUser.kind, role: request.authUser.role, name: request.authUser.name, tokenScopes: (request.authUser.tokenScopes ?? null) as TokenScope[] | null } });
+const context = (request: { authUser: { id: string; kind: import("@taskforge/contracts").UserKind; role: "ADMIN" | "MEMBER"; name: string; tokenScopes: string[] | null } }) => ({ actor: { userId: request.authUser.id, kind: request.authUser.kind, role: request.authUser.role, name: request.authUser.name, tokenScopes: (request.authUser.tokenScopes ?? null) as TokenScope[] | null } });
 // Fastify stops at 1 MB by default; a 5 MB artifact is about 7 MB as base64 JSON.
 const MAX_UPLOAD_BODY_BYTES = 8 * 1024 * 1024;
 const query = z.object({ headSha: z.string().regex(/^[0-9a-f]{7,64}$/i).optional() });

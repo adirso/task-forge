@@ -295,6 +295,33 @@ async function migrateMysqlWebhookEventCheck(executor: Executor) {
   await executor.run("ALTER TABLE webhook_deliveries ADD CONSTRAINT chk_webhook_event_type CHECK (event_type IN ('task.assigned', 'task.update_added', 'task.status_changed'))", []);
 }
 
+async function allowIntegrationUsers(executor: Executor, dialect: DatabaseDriver) {
+  const kinds = "'HUMAN', 'AGENT', 'INTEGRATION'";
+  if (dialect === "mysql") {
+    // MySQL auto-commits each ALTER, so a retry must tolerate a constraint that was already replaced.
+    const checks = await executor.all<{ constraint_name: string; check_clause: string }>(`SELECT tc.CONSTRAINT_NAME AS constraint_name, cc.CHECK_CLAUSE AS check_clause FROM information_schema.TABLE_CONSTRAINTS tc JOIN information_schema.CHECK_CONSTRAINTS cc ON cc.CONSTRAINT_SCHEMA = tc.CONSTRAINT_SCHEMA AND cc.CONSTRAINT_NAME = tc.CONSTRAINT_NAME WHERE tc.CONSTRAINT_SCHEMA = DATABASE() AND tc.TABLE_NAME = 'users' AND tc.CONSTRAINT_TYPE = 'CHECK'`, []);
+    const kindChecks = checks.filter((check) => /\bkind\b/i.test(check.check_clause));
+    if (kindChecks.some((check) => check.check_clause.includes("INTEGRATION"))) return;
+    for (const check of kindChecks) {
+      if (!/^[A-Za-z0-9_$]+$/.test(check.constraint_name)) throw new Error("Unsafe MySQL user kind constraint name");
+      await executor.run(`ALTER TABLE users DROP CHECK \`${check.constraint_name}\``, []);
+    }
+    await executor.run(`ALTER TABLE users ADD CONSTRAINT chk_users_kind CHECK (kind IN (${kinds}))`, []);
+    return;
+  }
+  // SQLite cannot alter a CHECK, so rebuild the table from its own definition to keep every column.
+  const table = await executor.get<{ sql: string }>("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'users'", []);
+  const oldCheck = "CHECK (kind IN ('HUMAN', 'AGENT'))";
+  if (!table?.sql.includes(oldCheck)) return;
+  const definition = table.sql.replace(oldCheck, `CHECK (kind IN (${kinds}))`).replace(/^CREATE TABLE\s+["`]?users["`]?/i, "CREATE TABLE users_kind_migration");
+  await executor.run(definition, []);
+  await executor.run("INSERT INTO users_kind_migration SELECT * FROM users", []);
+  await executor.run("DROP TABLE users", []);
+  await executor.run("ALTER TABLE users_kind_migration RENAME TO users", []);
+  const violation = await executor.get<{ table: string; rowid: number; parent: string }>("PRAGMA foreign_key_check", []);
+  if (violation) throw new Error(`User kind migration left a foreign key violation: table=${violation.table}, rowid=${violation.rowid}, parent=${violation.parent}`);
+}
+
 async function tableExists(executor: Executor, dialect: DatabaseDriver, table: string) {
   if (dialect === "sqlite") return Boolean(await executor.get("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", [table]));
   return Number((await executor.get<{ count: number }>("SELECT COUNT(*) AS count FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = ?", [table]))?.count) > 0;
@@ -794,6 +821,18 @@ export const migrations: readonly Migration[] = [
         if (await hasColumn(executor, dialect, table, column)) continue;
         await executor.run(`ALTER TABLE ${table} ADD COLUMN ${column} ${dialect === "mysql" ? mysqlType : "TEXT"} NULL`, []);
       }
+    },
+  },
+  {
+    version: "0035_integration_identities",
+    before: async (adapter, dialect) => {
+      if (dialect === "sqlite") await adapter.run("PRAGMA foreign_keys = OFF", []);
+    },
+    async up(executor, dialect) {
+      await allowIntegrationUsers(executor, dialect);
+    },
+    after: async (adapter, dialect) => {
+      if (dialect === "sqlite") await adapter.run("PRAGMA foreign_keys = ON", []);
     },
   },
 ];
