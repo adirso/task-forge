@@ -1266,7 +1266,7 @@ test("FIX_NEEDED invalidates same-head approvals and requires a fresh eligible q
   const configured = await app.inject({ method: "PATCH", url: `/api/projects/${invalidationProjectId}`, headers: { authorization: `Bearer ${jwtToken}` }, payload: { reviewPolicy: { requireIndependentReview: true, requiredReviewerCount: 2, allowedReviewerAgentIds: [reviewerOneId, reviewerTwoId] } } });
   assert.equal(configured.statusCode, 200, configured.body);
   const issueToken = async (userId: string, name: string) => {
-    const issued = await app.inject({ method: "POST", url: `/api/users/${userId}/tokens`, headers: { authorization: `Bearer ${jwtToken}` }, payload: { name, permissions: ["task:gate:approve"] } });
+    const issued = await app.inject({ method: "POST", url: `/api/users/${userId}/tokens`, headers: { authorization: `Bearer ${jwtToken}` }, payload: { name, permissions: ["task:gate:approve", "task:run"] } });
     assert.equal(issued.statusCode, 201, issued.body);
     return issued.json().token as string;
   };

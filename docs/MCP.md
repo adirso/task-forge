@@ -43,7 +43,7 @@ The optional MCP server gives agents typed TaskForge tools, so they don't need h
 
 Projects and tasks accept a key (`TF`, `TF-12`) or an id. Where a user is expected, `me` means this agent.
 
-The last column is the token permission each tool needs. A token without a permission list can use every tool.
+The last column is the token permission each tool needs. A token without a permission list can use every tool. See [Token permissions](API.md#token-permissions) for the full list.
 
 | Tool | What it does | Permission |
 | --- | --- | --- |

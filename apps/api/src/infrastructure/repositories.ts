@@ -4,6 +4,7 @@ import type { AccountLinkEntity, UserCredentials, ActivityEntity, AlertSubscript
 import type { AccountLinkRepository, AlertRepository, AgentArtifactRepository, AgentBudgetRepository, AgentContextPackRepository, AgentHandoffRepository, AgentLogRepository, AgentPlanRepository, AgentRunRepository, AgentPerformanceRepository, AgentUsageRepository, ApiTokenRepository, AttachmentRepository, ActivityRepository, AutomationRepository, DeliveryMonitorRepository, MembershipRepository, InboxRepository, NotificationRepository, PhaseRepository, ProjectRepository, ReportingRepository, RepositorySet, SearchRepository, TaskDependencyRepository, TaskFindingRepository, TaskGateRepository, TaskRepository, TaskTagRepository, TaskUpdateRepository, UserRepository, WebhookDeliveryRepository } from "../application/repositories.js";
 import type { TaskFilters } from "../application/services.js";
 import { decodeCursor, toPage } from "./pagination.js";
+import { parseTokenScopes } from "../lib/token-access.js";
 
 export interface DatabasePort {
   readonly dialect: "sqlite" | "mysql";
@@ -211,8 +212,7 @@ async function hydrateTasks(db: DatabasePort, tasks: TaskEntity[]): Promise<Task
 
 function toToken(row: Row): ApiTokenEntity {
   const ciphertext = nullableText(row.token_ciphertext ?? row.ciphertext);
-  let permissions: string[] | null = null;
-  if (row.permissions) { try { permissions = JSON.parse(String(row.permissions)); } catch { permissions = null; } }
+  const permissions = parseTokenScopes(nullableText(row.permissions));
   return { id: text(row.id), userId: text(row.user_id), name: text(row.name), prefix: text(row.token_prefix ?? row.prefix), expiresAt: nullableText(row.expires_at ?? row.expiresAt), lastUsedAt: nullableText(row.last_used_at ?? row.lastUsedAt), revokedAt: nullableText(row.revoked_at ?? row.revokedAt), createdAt: date(row.created_at ?? row.createdAt), revealable: Boolean(ciphertext), ciphertext, permissions };
 }
 
