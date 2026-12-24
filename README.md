@@ -107,6 +107,23 @@ Open **http://127.0.0.1:5173** and sign in to the demo project:
 | `demo@taskforge.local` | `demo1234` |
 
 <details>
+<summary><b>🐳 Run it with Docker instead</b></summary>
+<br>
+
+You need only Git and Docker. This starts an empty workspace, not the demo:
+
+```bash
+git clone https://github.com/adirso/task-forge.git
+cd task-forge
+docker compose up -d --build --wait
+docker compose exec taskforge cat /data/initial-admin-password
+```
+
+Open **http://127.0.0.1:8080** and sign in as `admin@taskforge.local` with the password shown. The [deployment guide](docs/DEPLOYMENT.md#self-host-with-docker) covers MySQL, upgrades, and backups.
+
+</details>
+
+<details>
 <summary><b>📱 Open TaskForge from other devices</b></summary>
 <br>
 
@@ -175,7 +192,7 @@ Leave a task's branch empty unless that branch already exists; the agent creates
 - 🔌 **Provider-agnostic.** Bring any agent that can run a command or call an API.
 - 🔒 **Your data stays yours.** Tasks and evidence live in your own SQLite or MySQL database.
 - 🛡️ **Safe by design.** Hashed, revocable tokens, sandboxed runs, and redacted logs.
-- 🧪 **Before production.** Read the [deployment guide](docs/DEPLOYMENT.md) to set secrets, TLS, and MySQL.
+- 🧪 **Before production.** Read the [deployment guide](docs/DEPLOYMENT.md) to self-host with Docker or set secrets, TLS, and MySQL.
 
 ## 🤝 Contributing
 

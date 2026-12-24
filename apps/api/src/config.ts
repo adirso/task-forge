@@ -1,11 +1,20 @@
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import dotenv from "dotenv";
+import { readSecretFile } from "./lib/secret-file.js";
 import { parseWebhookAllowedOrigins } from "./lib/webhook.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(here, "../../..");
 dotenv.config({ path: path.join(repoRoot, ".env") });
+
+/** NAME_FILE points at a file holding the secret, as Docker secrets do, and wins over NAME. */
+function secret(name: string) {
+  const filePath = process.env[`${name}_FILE`];
+  return filePath ? readSecretFile(filePath) : process.env[name];
+}
+
+const jwtSecret = secret("JWT_SECRET") ?? "development-only-change-me-taskforge-secret";
 
 export const config = {
   port: Number(process.env.PORT ?? 4000),
@@ -14,8 +23,10 @@ export const config = {
   attachmentsPath: path.resolve(repoRoot, process.env.ATTACHMENTS_PATH ?? "data/attachments"),
   databaseDriver: (process.env.DATABASE_DRIVER ?? (process.env.DATABASE_URL ? "mysql" : "sqlite")) as "sqlite" | "mysql",
   databaseUrl: process.env.DATABASE_URL,
-  jwtSecret: process.env.JWT_SECRET ?? "development-only-change-me-taskforge-secret",
-  tokenEncryptionKey: process.env.TOKEN_ENCRYPTION_KEY ?? process.env.JWT_SECRET ?? "development-only-change-me-taskforge-secret",
+  jwtSecret,
+  tokenEncryptionKey: secret("TOKEN_ENCRYPTION_KEY") ?? jwtSecret,
+  /** Built web app to serve from the API. Unset when Vite or another web server does it. */
+  webRoot: process.env.WEB_ROOT ? path.resolve(repoRoot, process.env.WEB_ROOT) : undefined,
   corsOrigins: (process.env.CORS_ORIGIN ?? "http://localhost:5173,http://127.0.0.1:5173")
     .split(",")
     .map((origin) => origin.trim())

@@ -29,6 +29,7 @@ npm run db:seed    # Idempotent demo seed
 npm run admin:bootstrap # Create or rotate the production administrator
 npm run test:e2e     # Browser regression suite (install Chromium once first)
 npm run test:e2e:install
+npm run test:docker  # Build and check the Docker image; add "-- mysql" for MySQL
 ```
 
 Workspace-specific commands use npm's workspace flag, for example `npm test -w @taskforge/api`, `npm run typecheck -w @taskforge/web`, or `npm run configure -w @taskforge/smithy -- --file apps/smithy/.env.smithy`.
@@ -55,7 +56,7 @@ Keep SQL and driver-specific behavior in repositories, authorization and orchest
 
 ## Continuous integration
 
-Every pull request and push to `main` runs the required **Quality and SQLite**, **API on MySQL 8**, and **Browser E2E** checks. Browser E2E can be run locally with `npm run test:e2e` after `npm run test:e2e:install`.
+Every pull request and push to `main` runs the required **Quality and SQLite**, **API on MySQL 8**, and **Browser E2E** checks. **Docker image** builds the image and checks startup, sign-in, container replacement, and backup and restore with SQLite and MySQL. Browser E2E can be run locally with `npm run test:e2e` after `npm run test:e2e:install`.
 
 The root `package.json` is the single source of truth for the release version;
 keep `package-lock.json` synchronized when changing it (for example, with

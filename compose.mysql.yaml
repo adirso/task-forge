@@ -1,0 +1,35 @@
+# Adds MySQL 8.4 to compose.yaml. In .env, set:
+#   COMPOSE_FILE=compose.yaml:compose.mysql.yaml
+#   TASKFORGE_MYSQL_PASSWORD=<output of: openssl rand -hex 24>
+services:
+  taskforge:
+    environment:
+      DATABASE_DRIVER: mysql
+      # The password becomes part of a URL, so use only letters and digits.
+      DATABASE_URL: mysql://taskforge:${TASKFORGE_MYSQL_PASSWORD:?Set TASKFORGE_MYSQL_PASSWORD in .env}@mysql:3306/taskforge
+    depends_on:
+      mysql:
+        condition: service_healthy
+
+  mysql:
+    image: mysql:8.4
+    restart: unless-stopped
+    environment:
+      MYSQL_DATABASE: taskforge
+      MYSQL_USER: taskforge
+      MYSQL_PASSWORD: ${TASKFORGE_MYSQL_PASSWORD:?Set TASKFORGE_MYSQL_PASSWORD in .env}
+      # Nothing uses root, so it gets a random password and can connect only from inside the container.
+      MYSQL_RANDOM_ROOT_PASSWORD: "yes"
+      MYSQL_ROOT_HOST: localhost
+    volumes:
+      - mysql:/var/lib/mysql
+    healthcheck:
+      # TCP, because the temporary server used during first setup listens only on the socket.
+      test: ["CMD-SHELL", "MYSQL_PWD=\"$$MYSQL_PASSWORD\" mysql -h 127.0.0.1 -u taskforge -e 'SELECT 1' taskforge"]
+      interval: 5s
+      timeout: 5s
+      retries: 24
+      start_period: 30s
+
+volumes:
+  mysql:
