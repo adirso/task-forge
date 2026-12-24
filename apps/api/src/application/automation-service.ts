@@ -95,7 +95,11 @@ export class AutomationEngine {
     for (const rule of rules) {
       if (!rule.enabled || rule.trigger !== trigger || !this.actorMatches(rule, context) || !rule.conditions.every((c) => this.condition(c, before ? value(before, c.field) : undefined, value(current, c.field)))) continue;
       const patch: Record<string, unknown> = {};
-      for (const action of rule.actions) patch[action.field] = action.valueType === "actor" ? context.actor.userId : action.valueType === "null" ? null : action.valueType === "static" ? action.value : action.value;
+      for (const action of rule.actions) {
+        // The rule stays as it is and works again if the person is reactivated.
+        if (action.field === "assigneeId" && action.valueType === "static" && action.value && (await r.users?.findById(action.value))?.deactivatedAt) continue;
+        patch[action.field] = action.valueType === "actor" ? context.actor.userId : action.valueType === "null" ? null : action.valueType === "static" ? action.value : action.value;
+      }
       if (Object.keys(patch).length) {
         try {
           current = await r.tasks.update(current.id, patch);

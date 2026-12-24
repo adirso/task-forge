@@ -16,8 +16,8 @@ test("SettingsPage unit exposes the required co-located files", () => {
   }
 });
 
-test("SettingsPage includes Account, Alerts, Appearance, and Integrations parts", () => {
-  for (const part of ["AccountSection", "AlertsSection", "AppearanceSection", "IntegrationsSection"]) {
+test("SettingsPage includes Account, Alerts, Appearance, Integrations, and People parts", () => {
+  for (const part of ["AccountSection", "AlertsSection", "AppearanceSection", "IntegrationsSection", "PeopleSection"]) {
     const base = resolve(`src/pages/SettingsPage/parts/${part}`);
     for (const file of [`${part}.tsx`, `${part}.module.css`, "types.ts", "index.ts"]) {
       assert.equal(readFileSync(resolve(base, file), "utf8").length > 0, true, `${part}/${file}`);

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import type { ApiTokenMetadata } from "@taskforge/contracts";
-import { Activity, BellRing, Bot, Check, HardDrive, Monitor, Plug, ShieldCheck, UserRound } from "lucide-react";
+import { Activity, BellRing, Bot, Check, HardDrive, Monitor, Plug, ShieldCheck, UserRound, UsersRound } from "lucide-react";
 import { api } from "../../lib/api";
 import { copyText } from "../../lib/clipboard";
 import { type AgentDetailTab, type SettingsTab, parseSettingsTab, readSettingsLocation, writeSettingsLocation } from "../../lib/settingsNav";
@@ -13,10 +13,11 @@ import { AppearanceSection } from "./parts/AppearanceSection";
 import { AgentsSection } from "./parts/AgentsSection";
 import { BackupSection } from "./parts/BackupSection";
 import { IntegrationsSection } from "./parts/IntegrationsSection";
+import { PeopleSection } from "./parts/PeopleSection";
 import type { SettingsPageProps } from "./types";
 import styles from "./SettingsPage.module.css";
 
-export function SettingsPage({ user, users, defaultView, textSize, onUserUpdated, onAgentCreated, onAgentUpdated, onAgentDeleted, onDefaultViewChange, onTextSizeChange }: SettingsPageProps) {
+export function SettingsPage({ user, users, defaultView, textSize, onUserUpdated, onAgentCreated, onAgentUpdated, onAgentDeleted, onUsersChanged, onDefaultViewChange, onTextSizeChange }: SettingsPageProps) {
   const initialSettings = useMemo(() => readSettingsLocation(window.location.search, user.role === "ADMIN"), [user.role]);
   const [tab, setTab] = useState<SettingsTab>(initialSettings.tab);
   const [name, setName] = useState(user.name);
@@ -24,6 +25,7 @@ export function SettingsPage({ user, users, defaultView, textSize, onUserUpdated
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
   const agents = useMemo(() => users.filter((candidate) => candidate.kind === "AGENT"), [users]);
+  const people = useMemo(() => users.filter((candidate) => candidate.kind === "HUMAN"), [users]);
   const integrations = useMemo(() => users.filter((candidate) => candidate.kind === "INTEGRATION"), [users]);
   const [selectedAgentId, setSelectedAgentId] = useState(initialSettings.agentId);
   const [agentDetailTab, setAgentDetailTab] = useState<AgentDetailTab>(initialSettings.agentTab);
@@ -327,6 +329,7 @@ export function SettingsPage({ user, users, defaultView, textSize, onUserUpdated
           <button type="button" className={navClass(tab === "account")} aria-current={tab === "account" ? "page" : undefined} onClick={() => setTab("account")}><UserRound /> Account</button>
           <button type="button" className={navClass(tab === "appearance")} aria-current={tab === "appearance" ? "page" : undefined} onClick={() => setTab("appearance")}><Monitor /> Appearance</button>
           <button type="button" className={navClass(tab === "alerts")} aria-current={tab === "alerts" ? "page" : undefined} onClick={() => setTab("alerts")}><BellRing /> Alerts</button>
+          {user.role === "ADMIN" && <button type="button" className={navClass(tab === "people")} aria-current={tab === "people" ? "page" : undefined} onClick={() => setTab("people")}><UsersRound /> People <span>{people.length}</span></button>}
           <button type="button" className={navClass(tab === "agents")} aria-current={tab === "agents" ? "page" : undefined} onClick={() => setTab("agents")}><Bot /> Agents <span>{agents.length}</span></button>
           {user.role === "ADMIN" && <button type="button" className={navClass(tab === "integrations")} aria-current={tab === "integrations" ? "page" : undefined} onClick={() => setTab("integrations")}><Plug /> Integrations <span>{integrations.length}</span></button>}
           {user.role === "ADMIN" && <button type="button" className={navClass(tab === "backup")} aria-current={tab === "backup" ? "page" : undefined} onClick={() => setTab("backup")}><HardDrive /> Backup</button>}
@@ -341,6 +344,8 @@ export function SettingsPage({ user, users, defaultView, textSize, onUserUpdated
               onNameChange={setName}
               onEmailChange={setEmail}
               onSubmit={saveProfile}
+              onSuccess={success}
+              onError={setError}
             />
           )}
 
@@ -354,6 +359,8 @@ export function SettingsPage({ user, users, defaultView, textSize, onUserUpdated
           )}
 
           {tab === "alerts" && <AlertsSection isAdmin={user.role === "ADMIN"} onSuccess={success} onError={setError} />}
+
+          {tab === "people" && user.role === "ADMIN" && <PeopleSection currentUserId={user.id} people={people} onChanged={onUsersChanged} onSuccess={success} onError={setError} />}
 
           {tab === "agents" && (
             <AgentsSection

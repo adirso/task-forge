@@ -15,7 +15,7 @@ const FORMAT_VERSION = 1;
 // from the selected database so newer migrations cannot silently fall out of a backup.
 const SAFE_TABLE_NAME = /^[A-Za-z0-9_]+$/;
 const BUFFER_MARKER = "__taskforge_backup_buffer_base64__";
-const REDACTED_FIELDS = ["users.password_hash", "users.webhook_url", "users.webhook_secret_ciphertext", "users.webhook_secret_version", "api_tokens", "alert_channels", "alert_subscriptions"];
+const REDACTED_FIELDS = ["users.password_hash", "users.webhook_url", "users.webhook_secret_ciphertext", "users.webhook_secret_version", "api_tokens", "alert_channels", "alert_subscriptions", "account_links"];
 const MAX_ARCHIVE_ENTRIES = 10_000;
 const MAX_ARCHIVE_BYTES = 512 * 1024 * 1024;
 
@@ -102,7 +102,7 @@ function redactTables(tables: BackupTables, includeSecrets: boolean): BackupTabl
     row.webhook_secret_ciphertext = null;
     row.webhook_secret_version = 0;
   }
-  for (const table of ["api_tokens", "alert_channels", "alert_subscriptions"]) if (result[table]) result[table] = [];
+  for (const table of ["api_tokens", "alert_channels", "alert_subscriptions", "account_links"]) if (result[table]) result[table] = [];
   return result;
 }
 function migrationVersions(tables: BackupTables) { return (tables.schema_migrations ?? []).map((row) => String(row.version)); }
@@ -124,7 +124,7 @@ async function sqliteSnapshot(databasePath: string, stagingPath: string, include
     const snapshot = new Sqlite(targetPath);
     snapshot.transaction(() => {
       snapshot.prepare("UPDATE users SET password_hash = NULL, webhook_url = NULL, webhook_secret_ciphertext = NULL, webhook_secret_version = 0").run();
-      for (const table of ["api_tokens", "alert_channels", "alert_subscriptions"]) snapshot.prepare(`DELETE FROM ${table}`).run();
+      for (const table of ["api_tokens", "alert_channels", "alert_subscriptions", "account_links"]) snapshot.prepare(`DELETE FROM ${table}`).run();
     })();
     snapshot.close();
   }

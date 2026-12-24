@@ -1,11 +1,20 @@
 import type { AgentPerformanceData } from "./agent-performance.js";
-import type { AlertChannelId, AlertDelivery, InboxItemType, UserRole, AgentArtifactType, AgentBudgetLimits, AgentBudgetScope, AgentUsageReport, AgentUsageTotals, AgentCapabilityProfile } from "@taskforge/contracts";
-import type { ActivityEntity, AlertChannelEntity, AlertSubscriptionEntity, InboxEntryEntity, AgentArtifactEntity, AgentArtifactSummary, AgentBudgetEntity, AgentContextPackEntity, AgentCycleGrantEntity, AgentCycleStateEntity, AgentHandoffEntity, AgentLastActiveEntity, AgentLogEntity, AgentPlanEntity, AgentRunCredentialEntity, AgentRunEntity, AgentRunInterventionEntity, AgentUsageEventEntity, AgentWebhookConfiguration, ApiTokenEntity, AttachmentEntity, AutomationEntity, DeliveryMonitorHealthEntity, NotificationEntity, Page, PageRequest, PhaseEntity, ProjectEntity, ProjectPhaseMetricEntity, ProjectTrackedTimeEntity, ReportingTaskEntity, TaskDependencyEntity, TaskEntity, TaskFindingEntity, TaskGateEntity, TaskStatusCountEntity, TaskTagEntity, TaskUpdateEntity, UserEntity, WebhookDeliveryEntity } from "./models.js";
+import type { AccountLink, AlertChannelId, AlertDelivery, InboxItemType, UserRole, AgentArtifactType, AgentBudgetLimits, AgentBudgetScope, AgentUsageReport, AgentUsageTotals, AgentCapabilityProfile } from "@taskforge/contracts";
+import type { AccountLinkEntity, UserCredentials, ActivityEntity, AlertChannelEntity, AlertSubscriptionEntity, InboxEntryEntity, AgentArtifactEntity, AgentArtifactSummary, AgentBudgetEntity, AgentContextPackEntity, AgentCycleGrantEntity, AgentCycleStateEntity, AgentHandoffEntity, AgentLastActiveEntity, AgentLogEntity, AgentPlanEntity, AgentRunCredentialEntity, AgentRunEntity, AgentRunInterventionEntity, AgentUsageEventEntity, AgentWebhookConfiguration, ApiTokenEntity, AttachmentEntity, AutomationEntity, DeliveryMonitorHealthEntity, NotificationEntity, Page, PageRequest, PhaseEntity, ProjectEntity, ProjectPhaseMetricEntity, ProjectTrackedTimeEntity, ReportingTaskEntity, TaskDependencyEntity, TaskEntity, TaskFindingEntity, TaskGateEntity, TaskStatusCountEntity, TaskTagEntity, TaskUpdateEntity, UserEntity, WebhookDeliveryEntity } from "./models.js";
 import type { TaskFilters } from "./services.js";
 
 export interface UserRepository {
   findById(id: string): Promise<UserEntity | null>;
-  findByEmail(email: string): Promise<(UserEntity & { passwordHash: string | null }) | null>;
+  findByEmail(email: string): Promise<{ user: UserEntity; credentials: UserCredentials } | null>;
+  emailInUse(email: string): Promise<boolean>;
+  findCredentials(id: string): Promise<UserCredentials | null>;
+  createPerson(input: { id: string; name: string; email: string; role: UserRole; passwordHash: string; createdAt: string }): Promise<UserEntity>;
+  /** Save the password and end every session that was signed in before it. */
+  setPassword(id: string, passwordHash: string): Promise<void>;
+  /** Deactivating also ends every session; reactivating does not bring them back. */
+  setDeactivated(id: string, deactivatedAt: string | null): Promise<UserEntity>;
+  /** Administrators who can sign in, locked until the transaction ends. */
+  lockActiveAdministrators(): Promise<string[]>;
   list(): Promise<UserEntity[]>;
   saveProfile(id: string, input: { name: string; email: string }): Promise<UserEntity>;
   updateAvatar(id: string, avatarUrl: string | null): Promise<UserEntity>;
@@ -16,6 +25,18 @@ export interface UserRepository {
   createIntegration(input: { id: string; name: string; email: string; createdAt: string }): Promise<UserEntity>;
   deleteAgent(id: string): Promise<void>;
   hasAgentHistory(id: string): Promise<boolean>;
+}
+
+export interface AccountLinkRepository {
+  create(input: AccountLinkEntity & { tokenHash: string }): Promise<void>;
+  listPending(now: string): Promise<AccountLink[]>;
+  findUsable(tokenHash: string, now: string): Promise<AccountLinkEntity | null>;
+  /** Use the link up. Only one caller can succeed. */
+  claim(id: string, now: string): Promise<boolean>;
+  revoke(id: string, now: string): Promise<AccountLinkEntity | null>;
+  revokeInvites(email: string, now: string): Promise<void>;
+  revokeForUser(userId: string, now: string): Promise<void>;
+  revokeCreatedBy(userId: string, now: string): Promise<void>;
 }
 
 export interface ProjectRepository {
@@ -114,6 +135,7 @@ export interface ApiTokenRepository {
   listForUser(userId: string): Promise<ApiTokenEntity[]>;
   findById(id: string): Promise<(ApiTokenEntity & { userId: string; ciphertext: string | null }) | null>;
   revoke(id: string): Promise<void>;
+  revokeAllForUser(userId: string, now: string): Promise<void>;
   findRunCredential(runId: string): Promise<AgentRunCredentialEntity | null>;
   saveRunCredential(input: AgentRunCredentialEntity): Promise<AgentRunCredentialEntity>;
   revokeRunCredential(runId: string, revokedAt: string): Promise<void>;
@@ -269,6 +291,7 @@ export interface RepositorySet {
   notifications: NotificationRepository;
   inbox: InboxRepository;
   alerts: AlertRepository;
+  accountLinks: AccountLinkRepository;
   activity: ActivityRepository;
   webhookDeliveries: WebhookDeliveryRepository;
   reporting: ReportingRepository;

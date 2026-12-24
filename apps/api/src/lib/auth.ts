@@ -16,8 +16,8 @@ type AuthRow = {
   runCredential: { runId: string; taskId: string; projectId: string } | null;
 };
 
-export function createJwt(user: { id: string; kind: UserKind; role: "ADMIN" | "MEMBER" }) {
-  return jwt.sign({ sub: user.id, kind: user.kind, role: user.role }, config.jwtSecret, { expiresIn: "8h" });
+export function createJwt(user: { id: string; kind: UserKind; role: "ADMIN" | "MEMBER" }, sessionVersion = 0) {
+  return jwt.sign({ sub: user.id, kind: user.kind, role: user.role, sv: sessionVersion }, config.jwtSecret, { expiresIn: "8h" });
 }
 
 export function hashToken(token: string) {
@@ -108,7 +108,7 @@ export function installAuth(app: FastifyInstance) {
         FROM agent_run_credentials c
         JOIN users u ON u.id = c.user_id
         JOIN agent_runs r ON r.id = c.run_id
-        WHERE c.token_hash = ? AND c.revoked_at IS NULL AND c.expires_at > ?
+        WHERE u.deactivated_at IS NULL AND c.token_hash = ? AND c.revoked_at IS NULL AND c.expires_at > ?
           AND r.status = 'RUNNING' AND r.control_state = 'ACTIVE' AND r.lease_owner = c.user_id
           AND r.attempt_count = c.run_attempt AND r.lease_expires_at > ?
       `).get(hashToken(token), now, now) as (Omit<AuthRow, "tokenScopes" | "runCredential"> & { run_id: string; task_id: string; project_id: string; token_permissions: string }) | undefined;
@@ -122,7 +122,7 @@ export function installAuth(app: FastifyInstance) {
       const row = await db.prepare(`
         SELECT u.id, u.name, u.email, u.kind, u.role, t.id AS token_id, t.permissions AS token_permissions
         FROM api_tokens t JOIN users u ON u.id = t.user_id
-        WHERE t.token_hash = ? AND t.revoked_at IS NULL
+        WHERE u.deactivated_at IS NULL AND t.token_hash = ? AND t.revoked_at IS NULL
           AND (t.expires_at IS NULL OR t.expires_at > ?)
       `).get(hashToken(token), new Date().toISOString()) as (AuthRow & { token_id: string; token_permissions: string | null }) | undefined;
       if (row) {
@@ -136,7 +136,7 @@ export function installAuth(app: FastifyInstance) {
     } else {
       try {
         const payload = jwt.verify(token, config.jwtSecret) as jwt.JwtPayload;
-        const row = await db.prepare("SELECT id, name, email, kind, role FROM users WHERE id = ?").get(payload.sub) as Omit<AuthRow, "tokenScopes"> | undefined;
+        const row = await db.prepare("SELECT id, name, email, kind, role FROM users WHERE id = ? AND session_version = ? AND deactivated_at IS NULL").get(payload.sub, Number(payload.sv ?? 0)) as Omit<AuthRow, "tokenScopes"> | undefined;
         if (row) user = { ...row, tokenScopes: null, runCredential: null };
       } catch {
         user = undefined;

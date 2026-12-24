@@ -8,4 +8,6 @@ export type AccountSectionProps = {
   onNameChange: (value: string) => void;
   onEmailChange: (value: string) => void;
   onSubmit: (event: FormEvent) => void | Promise<void>;
+  onSuccess: (message: string) => void;
+  onError: (message: string) => void;
 };

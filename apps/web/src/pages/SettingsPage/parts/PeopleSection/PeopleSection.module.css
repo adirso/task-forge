@@ -1,0 +1,37 @@
+.stack { display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; }
+.card { background: white; border: 1px solid #dfe1e6; border-radius: 10px; box-shadow: 0 2px 5px rgba(9, 30, 66, 0.04); overflow: hidden; }
+.heading { padding: 22px 24px 18px; border-bottom: 1px solid #ebecf0; }
+.heading h2 { margin: 0 0 5px; font-size: 19px; }
+.heading p { margin: 0; color: #6b778c; font-size: 12px; line-height: 1.5; }
+
+.form { display: flex; flex-wrap: wrap; align-items: end; gap: 10px; padding: 18px 24px; }
+.form label { flex: 1 1 220px; display: grid; gap: 7px; color: #42526e; font-size: 12px; font-weight: 650; }
+.form .role { flex: 0 1 150px; }
+.form input, .form select { width: 100%; min-width: 0; height: 40px; border: 1px solid #dfe1e6; border-radius: 6px; background: white; color: #172b4d; outline: 0; padding: 0 11px; font-size: 13px; }
+.form input:focus, .form select:focus { border-color: #8777d9; box-shadow: 0 0 0 3px rgba(101, 84, 192, 0.1); }
+
+.created { display: grid; gap: 8px; margin: 0 24px 20px; background: #e3fcef; border: 1px solid #abf5d1; border-radius: 8px; padding: 13px; }
+.created strong { color: #006644; font-size: 12px; overflow-wrap: anywhere; }
+.created > div { display: flex; border: 1px solid #79f2c0; border-radius: 6px; background: white; overflow: hidden; }
+.created code { flex: 1; min-width: 0; padding: 9px; font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.created button { display: flex; align-items: center; gap: 5px; border: 0; border-left: 1px solid #79f2c0; background: #f1fff8; color: #006644; padding: 0 10px; font-size: 11px; font-weight: 700; }
+.created button svg { width: 12px; }
+.created small { color: #42526e; font-size: 12px; line-height: 1.45; }
+.created .warning { color: #7a4b00; }
+
+.list { margin: 0; padding: 0; list-style: none; }
+.list li { display: flex; align-items: center; gap: 12px; padding: 13px 24px; border-top: 1px solid #f0f1f3; }
+.list li:first-child { border-top: 0; }
+.list li > span:not([class]) { flex: 1; min-width: 0; display: grid; gap: 3px; }
+.list strong { color: #172b4d; font-size: 13px; overflow-wrap: anywhere; }
+.list small { color: #6b778c; font-size: 12px; overflow-wrap: anywhere; }
+.list li > button { flex: 0 0 auto; }
+.inactive > :not(.actions) { opacity: 0.6; }
+.actions { display: flex; flex-wrap: wrap; gap: 8px; }
+
+@media (max-width: 860px) {
+  .heading, .form, .list li { padding-left: 18px; padding-right: 18px; }
+  .created { margin-left: 18px; margin-right: 18px; }
+  .list li { flex-wrap: wrap; }
+  .actions { width: 100%; }
+}

@@ -17,6 +17,7 @@ import { installAuth } from "./lib/auth.js";
 import { authRoutes } from "./routes/auth.js";
 import { projectRoutes } from "./routes/projects.js";
 import { taskRoutes } from "./routes/tasks.js";
+import { peopleRoutes } from "./routes/people.js";
 import { userRoutes } from "./routes/users.js";
 import { notificationRoutes } from "./routes/notifications.js";
 import { alertRoutes } from "./routes/alerts.js";
@@ -102,6 +103,7 @@ export async function buildApp(options: { startWebhookDispatcher?: boolean; forc
   await app.register(projectRoutes, { prefix: "/api/projects" });
   await app.register(taskRoutes, { prefix: "/api" });
   await app.register(userRoutes, { prefix: "/api/users" });
+  await app.register(peopleRoutes, { prefix: "/api/people" });
   await app.register(notificationRoutes, { prefix: "/api/notifications" });
   await app.register(inboxRoutes, { prefix: "/api/inbox" });
   await app.register(alertRoutes, { prefix: "/api/alerts", channel: alertChannel });

@@ -510,6 +510,48 @@ export const taskClaimSchema = z.object({
   runId: z.string().uuid().nullable().optional(),
 });
 
+/** bcrypt ignores everything after 72 bytes, so a longer password would not be what the person typed. */
+export const newPasswordSchema = z.string().min(12, "Use at least 12 characters")
+  .refine((value) => new TextEncoder().encode(value).length <= 72, "This password is too long");
+
+export const passwordChangeSchema = z.object({ currentPassword: z.string().min(1).max(128), newPassword: newPasswordSchema });
+
+export const inviteCreateSchema = z.object({
+  email: z.string().trim().toLowerCase().email().max(320),
+  role: z.enum(["ADMIN", "MEMBER"]).default("MEMBER"),
+});
+
+export const accountLinkSchema = z.object({ token: z.string().min(1).max(200) });
+export const accountLinkAcceptSchema = accountLinkSchema.extend({ password: newPasswordSchema, name: z.string().trim().min(2).max(120).optional() });
+
+export const ACCOUNT_LINK_KINDS = ["INVITE", "RESET"] as const;
+export type AccountLinkKind = (typeof ACCOUNT_LINK_KINDS)[number];
+
+/** An unused invite or password reset link. The secret itself is returned only once, when it is created. */
+export interface AccountLink {
+  id: string;
+  kind: AccountLinkKind;
+  email: string;
+  userId: string | null;
+  role: UserRole | null;
+  createdByName: string;
+  expiresAt: string;
+  createdAt: string;
+}
+
+export interface CreatedAccountLink {
+  link: AccountLink;
+  token: string;
+  /** Add this to the address people use to open TaskForge. */
+  path: string;
+}
+
+export interface AccountLinkDetails {
+  kind: AccountLinkKind;
+  email: string;
+  name: string | null;
+}
+
 export const profileUpdateSchema = z.object({
   name: z.string().trim().min(2).max(120),
   email: z.string().email(),
@@ -636,6 +678,7 @@ export interface User {
   webhookSecretConfigured?: boolean;
   capabilityProfile?: AgentCapabilityProfile | null;
   capabilityProfileError?: string | null;
+  deactivatedAt?: string | null;
   createdAt: string;
 }
 

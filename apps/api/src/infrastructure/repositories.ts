@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { DEFAULT_DEPENDENCY_RESOLUTION_STATUSES, DEFAULT_PROJECT_REVIEW_POLICY, DEFAULT_PROJECT_STATUSES, TASK_STATUSES, agentBudgetLimitsSchema, agentCapabilityProfileSchema, agentWorkflowSchema, dependencyResolutionStatusesSchema, projectEscalationPolicySchema, projectReviewPolicySchema, type AgentArtifactMetadata, type AgentArtifactType, type AgentUsageBreakdown, type AgentUsageReport, type AgentUsageTotals, type TaskStatus } from "@taskforge/contracts";
-import type { ActivityEntity, AlertSubscriptionEntity, InboxEntryEntity, AgentArtifactEntity, AgentArtifactSummary, AgentBudgetEntity, AgentContextPackEntity, AgentHandoffEntity, AgentLastActiveEntity, AgentLogEntity, AgentPlanEntity, AgentRunCredentialEntity, AgentRunEntity, AgentUsageEventEntity, ApiTokenEntity, AttachmentEntity, AutomationEntity, DeliveryMonitorHealthEntity, NotificationEntity, PageRequest, PhaseEntity, ProjectEntity, ProjectTrackedTimeEntity, ReportingTaskEntity, TaskDependencyEntity, TaskEntity, TaskFindingEntity, TaskGateEntity, TaskStatusCountEntity, TaskTagEntity, TaskUpdateEntity, UserEntity, WebhookDeliveryEntity } from "../application/models.js";
-import type { AlertRepository, AgentArtifactRepository, AgentBudgetRepository, AgentContextPackRepository, AgentHandoffRepository, AgentLogRepository, AgentPlanRepository, AgentRunRepository, AgentPerformanceRepository, AgentUsageRepository, ApiTokenRepository, AttachmentRepository, ActivityRepository, AutomationRepository, DeliveryMonitorRepository, MembershipRepository, InboxRepository, NotificationRepository, PhaseRepository, ProjectRepository, ReportingRepository, RepositorySet, SearchRepository, TaskDependencyRepository, TaskFindingRepository, TaskGateRepository, TaskRepository, TaskTagRepository, TaskUpdateRepository, UserRepository, WebhookDeliveryRepository } from "../application/repositories.js";
+import type { AccountLinkEntity, UserCredentials, ActivityEntity, AlertSubscriptionEntity, InboxEntryEntity, AgentArtifactEntity, AgentArtifactSummary, AgentBudgetEntity, AgentContextPackEntity, AgentHandoffEntity, AgentLastActiveEntity, AgentLogEntity, AgentPlanEntity, AgentRunCredentialEntity, AgentRunEntity, AgentUsageEventEntity, ApiTokenEntity, AttachmentEntity, AutomationEntity, DeliveryMonitorHealthEntity, NotificationEntity, PageRequest, PhaseEntity, ProjectEntity, ProjectTrackedTimeEntity, ReportingTaskEntity, TaskDependencyEntity, TaskEntity, TaskFindingEntity, TaskGateEntity, TaskStatusCountEntity, TaskTagEntity, TaskUpdateEntity, UserEntity, WebhookDeliveryEntity } from "../application/models.js";
+import type { AccountLinkRepository, AlertRepository, AgentArtifactRepository, AgentBudgetRepository, AgentContextPackRepository, AgentHandoffRepository, AgentLogRepository, AgentPlanRepository, AgentRunRepository, AgentPerformanceRepository, AgentUsageRepository, ApiTokenRepository, AttachmentRepository, ActivityRepository, AutomationRepository, DeliveryMonitorRepository, MembershipRepository, InboxRepository, NotificationRepository, PhaseRepository, ProjectRepository, ReportingRepository, RepositorySet, SearchRepository, TaskDependencyRepository, TaskFindingRepository, TaskGateRepository, TaskRepository, TaskTagRepository, TaskUpdateRepository, UserRepository, WebhookDeliveryRepository } from "../application/repositories.js";
 import type { TaskFilters } from "../application/services.js";
 import { decodeCursor, toPage } from "./pagination.js";
 
@@ -29,7 +29,7 @@ function toUser(row: Row): UserEntity {
     if (parsed.success) capabilityProfile = parsed.data;
     else if (row.capability_profile != null) capabilityProfileError = "Stored capability profile is invalid; an administrator must save it again.";
   } catch { capabilityProfileError = "Stored capability profile is invalid; an administrator must save it again."; }
-  return { id: text(row.id), email: nullableText(row.email), name: text(row.name), kind: row.kind as UserEntity["kind"], role: row.role as UserEntity["role"], avatarUrl: nullableText(row.avatar_url), webhookUrl: nullableText(row.webhook_url), webhookSecretConfigured: Boolean(row.webhook_secret_ciphertext), capabilityProfile, capabilityProfileError, createdAt: date(row.created_at) };
+  return { id: text(row.id), email: nullableText(row.email), name: text(row.name), kind: row.kind as UserEntity["kind"], role: row.role as UserEntity["role"], avatarUrl: nullableText(row.avatar_url), webhookUrl: nullableText(row.webhook_url), webhookSecretConfigured: Boolean(row.webhook_secret_ciphertext), capabilityProfile, capabilityProfileError, deactivatedAt: nullableText(row.deactivated_at), createdAt: date(row.created_at) };
 }
 
 function toWebhookDelivery(row: Row): WebhookDeliveryEntity {
@@ -228,10 +228,36 @@ function toRunCredential(row: Row): AgentRunCredentialEntity {
   };
 }
 
+function toCredentials(row: Row): UserCredentials { return { passwordHash: nullableText(row.password_hash), sessionVersion: Number(row.session_version) }; }
+
+function toAccountLink(row: Row): AccountLinkEntity {
+  return { id: text(row.id), kind: row.kind as AccountLinkEntity["kind"], email: text(row.email), userId: nullableText(row.user_id), role: row.role as AccountLinkEntity["role"], createdById: text(row.created_by_id), expiresAt: date(row.expires_at), createdAt: date(row.created_at) };
+}
+
+function createAccountLinkRepository(db: DatabasePort): AccountLinkRepository {
+  const unused = "used_at IS NULL AND revoked_at IS NULL";
+  return {
+    async create(input) { await db.prepare("INSERT INTO account_links (id, kind, token_hash, email, user_id, role, created_by_id, expires_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)").run(input.id, input.kind, input.tokenHash, input.email, input.userId, input.role, input.createdById, input.expiresAt, input.createdAt); },
+    async listPending(now) { return (await db.prepare(`SELECT l.*, u.name AS created_by_name FROM account_links l JOIN users u ON u.id = l.created_by_id WHERE ${unused} AND l.expires_at > ? ORDER BY l.created_at DESC, l.id`).all(now)).map((row) => { const { createdById: _createdById, ...link } = toAccountLink(row); return { ...link, createdByName: text(row.created_by_name) }; }); },
+    async findUsable(tokenHash, now) { const row = await db.prepare(`SELECT * FROM account_links WHERE token_hash = ? AND ${unused} AND expires_at > ?`).get(tokenHash, now); return row ? toAccountLink(row) : null; },
+    async claim(id, now) { return Boolean((await db.prepare(`UPDATE account_links SET used_at = ? WHERE id = ? AND ${unused} AND expires_at > ?`).run(now, id, now)).changes); },
+    async revoke(id, now) { const { changes } = await db.prepare(`UPDATE account_links SET revoked_at = ? WHERE id = ? AND ${unused}`).run(now, id); return changes ? toAccountLink((await db.prepare("SELECT * FROM account_links WHERE id = ?").get(id))!) : null; },
+    async revokeInvites(email, now) { await db.prepare(`UPDATE account_links SET revoked_at = ? WHERE kind = 'INVITE' AND email = ? AND ${unused}`).run(now, email); },
+    async revokeForUser(userId, now) { await db.prepare(`UPDATE account_links SET revoked_at = ? WHERE user_id = ? AND ${unused}`).run(now, userId); },
+    async revokeCreatedBy(userId, now) { await db.prepare(`UPDATE account_links SET revoked_at = ? WHERE created_by_id = ? AND ${unused}`).run(now, userId); },
+  };
+}
+
 function createUserRepository(db: DatabasePort): UserRepository {
   return {
     async findById(id) { const row = await db.prepare("SELECT * FROM users WHERE id = ?").get(id); return row ? toUser(row) : null; },
-    async findByEmail(email) { const row = await db.prepare("SELECT * FROM users WHERE email = ? AND kind = 'HUMAN'").get(email.toLowerCase()); return row ? { ...toUser(row), passwordHash: nullableText(row.password_hash) } : null; },
+    async findByEmail(email) { const row = await db.prepare("SELECT * FROM users WHERE email = ? AND kind = 'HUMAN'").get(email.toLowerCase()); return row ? { user: toUser(row), credentials: toCredentials(row) } : null; },
+    async emailInUse(email) { return Boolean(await db.prepare("SELECT 1 FROM users WHERE email = ?").get(email)); },
+    async findCredentials(id) { const row = await db.prepare("SELECT password_hash, session_version FROM users WHERE id = ?").get(id); return row ? toCredentials(row) : null; },
+    async createPerson(input) { await db.prepare("INSERT INTO users (id, email, name, password_hash, kind, role, created_at) VALUES (?, ?, ?, ?, 'HUMAN', ?, ?)").run(input.id, input.email, input.name, input.passwordHash, input.role, input.createdAt); return toUser((await db.prepare("SELECT * FROM users WHERE id = ?").get(input.id))!); },
+    async setPassword(id, passwordHash) { await db.prepare("UPDATE users SET password_hash = ?, session_version = session_version + 1 WHERE id = ?").run(passwordHash, id); },
+    async setDeactivated(id, deactivatedAt) { await db.prepare("UPDATE users SET deactivated_at = ?, session_version = session_version + ? WHERE id = ?").run(deactivatedAt, deactivatedAt ? 1 : 0, id); return toUser((await db.prepare("SELECT * FROM users WHERE id = ?").get(id))!); },
+    async lockActiveAdministrators() { return (await db.prepare(`SELECT id FROM users WHERE kind = 'HUMAN' AND role = 'ADMIN' AND deactivated_at IS NULL AND password_hash IS NOT NULL${db.dialect === "mysql" ? " FOR UPDATE" : ""}`).all()).map((row) => text(row.id)); },
     async list() { return (await db.prepare("SELECT * FROM users ORDER BY kind, name").all()).map(toUser); },
     async saveProfile(id, input) { await db.prepare("UPDATE users SET name = ?, email = ? WHERE id = ?").run(input.name, input.email.toLowerCase(), id); const row = await db.prepare("SELECT * FROM users WHERE id = ?").get(id); if (!row) throw new Error("User not found after update"); return toUser(row); },
     async updateAvatar(id, avatarUrl) { await db.prepare("UPDATE users SET avatar_url = ? WHERE id = ?").run(avatarUrl, id); const row = await db.prepare("SELECT * FROM users WHERE id = ?").get(id); if (!row) throw new Error("User not found after avatar update"); return toUser(row); },
@@ -522,7 +548,7 @@ function createAlertRepository(db: DatabasePort): AlertRepository {
       await db.prepare("INSERT INTO alert_subscriptions (user_id, channel, enabled, destination, destination_label, link_code_hash, link_expires_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)").run(input.userId, input.channel, input.enabled ? 1 : 0, input.destination, input.destinationLabel, input.linkCodeHash, input.linkExpiresAt, input.updatedAt);
     },
     async listActiveSubscriptions(channel) {
-      const rows = await db.prepare("SELECT s.*, u.name AS user_name, u.role AS user_role FROM alert_subscriptions s JOIN users u ON u.id = s.user_id WHERE s.channel = ? AND s.enabled = 1 AND s.destination IS NOT NULL AND u.kind = 'HUMAN' ORDER BY s.user_id").all(channel);
+      const rows = await db.prepare("SELECT s.*, u.name AS user_name, u.role AS user_role FROM alert_subscriptions s JOIN users u ON u.id = s.user_id WHERE s.channel = ? AND s.enabled = 1 AND s.destination IS NOT NULL AND u.kind = 'HUMAN' AND u.deactivated_at IS NULL ORDER BY s.user_id").all(channel);
       return rows.map((row) => ({ ...toSubscription(row), userName: text(row.user_name), userRole: row.user_role as UserEntity["role"] }));
     },
     async listOpenItems(userId, channel) { return (await db.prepare("SELECT item_id FROM alert_deliveries WHERE user_id = ? AND channel = ? AND open_key IS NOT NULL").all(userId, channel)).map((row) => text(row.item_id)); },
@@ -563,6 +589,7 @@ function createTokenRepository(db: DatabasePort): ApiTokenRepository {
     async create(input) { await db.prepare("INSERT INTO api_tokens (id, user_id, name, token_prefix, token_hash, token_ciphertext, permissions, expires_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)").run(input.id, input.userId, input.name, input.prefix, input.hash, input.ciphertext, input.permissions ? JSON.stringify(input.permissions) : null, input.expiresAt, input.createdAt); },
     async listForUser(userId) { return (await db.prepare("SELECT * FROM api_tokens WHERE user_id = ? ORDER BY created_at DESC").all(userId)).map((row) => { const token = toToken(row); const { ciphertext: _ciphertext, ...metadata } = token; return metadata; }); },
     async findById(id) { const row = await db.prepare("SELECT * FROM api_tokens WHERE id = ?").get(id); return row ? { ...toToken(row), userId: String(row.user_id), ciphertext: nullableText(row.token_ciphertext) } : null; },
+    async revokeAllForUser(userId, now) { await db.prepare("UPDATE api_tokens SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL").run(now, userId); },
     async revoke(id) { await db.prepare("UPDATE api_tokens SET revoked_at = ? WHERE id = ?").run(new Date().toISOString(), id); },
     async findRunCredential(runId) { const row = await db.prepare("SELECT * FROM agent_run_credentials WHERE run_id = ?").get(runId); return row ? toRunCredential(row) : null; },
     async saveRunCredential(input) {
@@ -948,5 +975,5 @@ function createSearchRepository(db: DatabasePort): SearchRepository {
 }
 
 export function createRepositories(db: DatabasePort): RepositorySet {
-  return { users: createUserRepository(db), projects: createProjectRepository(db), memberships: createMembershipRepository(db), phases: createPhaseRepository(db), tasks: createTaskRepository(db), tags: createTagRepository(db), dependencies: createDependencyRepository(db), updates: createUpdateRepository(db), agentLogs: createAgentLogRepository(db), attachments: createAttachmentRepository(db), automations: createAutomationRepository(db), notifications: createNotificationRepository(db), inbox: createInboxRepository(db), alerts: createAlertRepository(db), activity: createActivityRepository(db), webhookDeliveries: createWebhookDeliveryRepository(db), reporting: createReportingRepository(db), tokens: createTokenRepository(db), search: createSearchRepository(db), runs: createAgentRunRepository(db), contextPacks: createAgentContextPackRepository(db), handoffs: createAgentHandoffRepository(db), plans: createAgentPlanRepository(db), gates: createTaskGateRepository(db), findings: createTaskFindingRepository(db), deliveryMonitor: createDeliveryMonitorRepository(db), agentUsage: createAgentUsageRepository(db), agentPerformance: createAgentPerformanceRepository(db), agentBudgets: createAgentBudgetRepository(db), artifacts: createAgentArtifactRepository(db) };
+  return { users: createUserRepository(db), projects: createProjectRepository(db), memberships: createMembershipRepository(db), phases: createPhaseRepository(db), tasks: createTaskRepository(db), tags: createTagRepository(db), dependencies: createDependencyRepository(db), updates: createUpdateRepository(db), agentLogs: createAgentLogRepository(db), attachments: createAttachmentRepository(db), automations: createAutomationRepository(db), notifications: createNotificationRepository(db), inbox: createInboxRepository(db), alerts: createAlertRepository(db), accountLinks: createAccountLinkRepository(db), activity: createActivityRepository(db), webhookDeliveries: createWebhookDeliveryRepository(db), reporting: createReportingRepository(db), tokens: createTokenRepository(db), search: createSearchRepository(db), runs: createAgentRunRepository(db), contextPacks: createAgentContextPackRepository(db), handoffs: createAgentHandoffRepository(db), plans: createAgentPlanRepository(db), gates: createTaskGateRepository(db), findings: createTaskFindingRepository(db), deliveryMonitor: createDeliveryMonitorRepository(db), agentUsage: createAgentUsageRepository(db), agentPerformance: createAgentPerformanceRepository(db), agentBudgets: createAgentBudgetRepository(db), artifacts: createAgentArtifactRepository(db) };
 }

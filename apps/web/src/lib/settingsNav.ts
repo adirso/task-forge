@@ -1,4 +1,4 @@
-export const SETTINGS_TABS = ["account", "appearance", "alerts", "agents", "integrations", "backup", "agentops"] as const;
+export const SETTINGS_TABS = ["account", "appearance", "alerts", "people", "agents", "integrations", "backup", "agentops"] as const;
 export type SettingsTab = (typeof SETTINGS_TABS)[number];
 
 export const AGENT_DETAIL_TABS = ["identity", "access", "deliveries", "routing", "danger"] as const;
