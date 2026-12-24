@@ -20,16 +20,21 @@ The first start creates an administrator with a random password. Read it with:
 docker compose exec taskforge cat /data/initial-admin-password
 ```
 
-Open **http://127.0.0.1:8080** and sign in as `admin@taskforge.local`. Then choose your own password (at least 12 characters) and delete the file:
+Open **http://127.0.0.1:8080** and sign in as `admin@taskforge.local`. Change the password in **Settings > Account**, then delete the file:
+
+```bash
+docker compose exec taskforge rm /data/initial-admin-password
+```
+
+If you forget the password and no other administrator can send you a reset link, set a new one from the command line:
 
 ```bash
 read -rs ADMIN_PASSWORD && export ADMIN_PASSWORD
 docker compose exec -e ADMIN_PASSWORD taskforge node apps/api/dist/db/bootstrap-admin.js
-docker compose exec taskforge rm /data/initial-admin-password
 unset ADMIN_PASSWORD
 ```
 
-The first command waits for you to type the password and press Enter. The same commands reset a forgotten password; the file no longer exists then, so skip `rm`.
+The first command waits for you to type the password (at least 12 characters) and press Enter.
 
 ### Settings
 
@@ -148,6 +153,20 @@ If NGINX sits behind a load balancer, configure its real-IP module to trust only
 ### MySQL development
 
 SQLite is recommended for day-to-day development. To exercise MySQL-specific behavior, start a disposable MySQL 8 instance and set `DATABASE_DRIVER=mysql` and `DATABASE_URL` in a shell or env file. Do not point tests or local migrations at production; the test suite creates and modifies its database.
+
+## People and passwords
+
+Administrators manage people in **Settings > People**. No email server is needed.
+
+1. Open TaskForge at the address your team uses, not `localhost`: links use the address you are on.
+2. Enter the person's email and role, choose **Create invite link**, and send them the link privately. Anyone who has it can use it.
+3. They choose a name and password and are signed in. Then add them to projects from each project's members.
+
+- **Links** work once. Invites last 7 days and reset links 24 hours. Only a hash is stored, so a link is shown once; create a new one if it is lost, which cancels the old one. Unused links can be revoked.
+- **Passwords** need at least 12 characters. People change their own in **Settings > Account**, which signs them out everywhere else. A reset link also revokes that person's API tokens.
+- **Deactivating** a person signs them out, revokes their API tokens, and cancels unused links made by or for them. Their tasks, comments, and history stay, and work already assigned to them stays assigned. They cannot be given new work until reactivated. API tokens stay revoked after reactivation.
+- **The last active administrator** cannot be deactivated. If every administrator forgets their password, use the [command above](#start), which also reactivates the account.
+- Account actions are rate limited and recorded in the `security_audit_events` table.
 
 ## Telegram alerts
 

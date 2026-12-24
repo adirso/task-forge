@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { phaseBranchName, type InboxItem, type Notification, type Phase, type Project, type Tag, type Task, type TaskCreate, type TaskPriority, type TaskSearchResult, type TaskStatus, type User } from "@taskforge/contracts";
+import { phaseBranchName, type AuthResponse, type InboxItem, type Notification, type Phase, type Project, type Tag, type Task, type TaskCreate, type TaskPriority, type TaskSearchResult, type TaskStatus, type User } from "@taskforge/contracts";
 import { Archive, BarChart3, Bell, Filter, Flag, Inbox, Kanban, LayoutList, Link2, Menu, Search, Settings, Tag as TagIcon, X, Zap } from "lucide-react";
-import { api, ApiError } from "./lib/api";
+import { api, ApiError, SIGNED_OUT_EVENT } from "./lib/api";
 import { copyText } from "./lib/clipboard";
+import { AccountLinkPage } from "./pages/AccountLinkPage";
 import { Login } from "./pages/Login";
 import { Sidebar } from "./components/Sidebar";
 import { BoardPage } from "./pages/BoardPage";
@@ -12,7 +13,8 @@ import { ProjectModal } from "./components/ProjectModal";
 import { NotificationPanel } from "./components/NotificationPanel";
 import { SearchPalette } from "./components/SearchPalette";
 import { SettingsPage } from "./pages/SettingsPage";
-import { assignableUsers } from "./lib/userKind";
+import { readAccountLink } from "./lib/accountLink";
+import { assignableUsers, userLabel } from "./lib/userKind";
 import { PhasesPage } from "./pages/PhasesPage";
 import { ProjectDeleteModal } from "./components/ProjectDeleteModal";
 import { ProjectArchiveModal } from "./components/ProjectArchiveModal";
@@ -36,6 +38,7 @@ type View = DefaultView | "dashboard" | "phases" | "automations";
 
 export default function App() {
   const [user, setUser] = useState<User | null>(null);
+  const [accountLink, setAccountLink] = useState(() => readAccountLink(window.location.hash));
   const [projects, setProjects] = useState<Project[]>([]);
   const [archivedProjects, setArchivedProjects] = useState<Project[]>([]);
   const [showArchived, setShowArchived] = useState(() => new URLSearchParams(window.location.search).get("projects") === "archived");
@@ -125,6 +128,14 @@ export default function App() {
     loadWorkspace().catch((error) => { if (error instanceof ApiError && error.status === 401) localStorage.removeItem("taskforge_token"); }).finally(() => setLoading(false));
   }, [loadWorkspace]);
 
+  useEffect(() => {
+    // Pasting a link into a tab that already shows TaskForge changes only the hash, without a reload.
+    const openLink = () => setAccountLink(readAccountLink(window.location.hash));
+    window.addEventListener("hashchange", openLink);
+    window.addEventListener(SIGNED_OUT_EVENT, logout);
+    return () => { window.removeEventListener("hashchange", openLink); window.removeEventListener(SIGNED_OUT_EVENT, logout); };
+  }, []);
+
   const userId = user?.id;
   useEffect(() => {
     if (!userId) return;
@@ -202,6 +213,15 @@ export default function App() {
     const result = await api.login(email, password);
     localStorage.setItem("taskforge_token", result.token); setUser(result.user); setLoading(true);
     await loadWorkspace(); setLoading(false);
+  }
+  function closeAccountLink() { window.history.replaceState({}, "", window.location.pathname + window.location.search); setAccountLink(null); }
+  /** Someone else may have been signed in here, so start clean instead of clearing their data piece by piece. */
+  function finishAccountLink(result: AuthResponse) { localStorage.setItem("taskforge_token", result.token); window.location.replace(window.location.pathname); }
+  const refreshUsers = useCallback(async () => setAllUsers((await api.users()).users), []);
+  function openMembers() {
+    setShowMembersModal(true);
+    // Someone may have accepted an invite since the workspace loaded.
+    if (user?.role === "ADMIN") void refreshUsers().catch(() => undefined);
   }
   function logout() { localStorage.removeItem("taskforge_token"); setUser(null); setProjects([]); setArchivedProjects([]); setCurrentProject(null); setInboxItems(null); setShowInbox(false); setShowLogoutConfirm(false); }
   function leaveWorkspacePages() { setShowSettings(false); setShowInbox(false); }
@@ -364,6 +384,7 @@ export default function App() {
     try { await api.reorderProjects(projectIds); } catch { setProjects(previous); flash("Could not save project order"); }
   }
 
+  if (accountLink) return <AccountLinkPage key={accountLink} token={accountLink} onDone={closeAccountLink} onSignedIn={finishAccountLink} />;
   if (loading) return <div className={`loading-screen ${styles.root}`}><span className="loading-mark" />Loading your workspace…</div>;
   if (!user) return <Login onLogin={login} />;
 
@@ -383,7 +404,7 @@ export default function App() {
             <button type="button" className="mobile-topbar-icon" aria-label="Notifications" onClick={() => setShowNotifications(true)}><Bell />{notifications.some((item) => !item.readAt) && <i>{notifications.filter((item) => !item.readAt).length}</i>}</button>
           </div>
         </header>
-        {showSettings ? <SettingsPage user={user} users={allUsers} defaultView={localStorage.getItem("taskforge_default_view") === "list" ? "list" : "board"} textSize={textSize} onUserUpdated={(updated) => { setUser(updated); setAllUsers((items) => items.map((item) => item.id === updated.id ? updated : item)); }} onAgentCreated={(created) => setAllUsers((items) => [...items, created])} onAgentUpdated={(updated) => { setAllUsers((items) => items.map((item) => item.id === updated.id ? updated : item)); setTasks((items) => items.map((task) => task.assigneeId === updated.id ? { ...task, assignee: updated } : task)); }} onAgentDeleted={(id) => setAllUsers((items) => items.filter((item) => item.id !== id))} onDefaultViewChange={changeDefaultView} onTextSizeChange={changeTextSize} /> : showInbox ? <InboxPage items={inboxItems} loadFailed={inboxFailed} onRefresh={() => { void refreshInbox(); }} onResolved={(id) => { setInboxItems((items) => items?.filter((item) => item.id !== id) ?? null); void refreshInbox(); }} /> : currentProject ? <>
+        {showSettings ? <SettingsPage user={user} users={allUsers} defaultView={localStorage.getItem("taskforge_default_view") === "list" ? "list" : "board"} textSize={textSize} onUserUpdated={(updated) => { setUser(updated); setAllUsers((items) => items.map((item) => item.id === updated.id ? updated : item)); }} onAgentCreated={(created) => setAllUsers((items) => [...items, created])} onAgentUpdated={(updated) => { setAllUsers((items) => items.map((item) => item.id === updated.id ? updated : item)); setTasks((items) => items.map((task) => task.assigneeId === updated.id ? { ...task, assignee: updated } : task)); }} onUsersChanged={refreshUsers} onAgentDeleted={(id) => setAllUsers((items) => items.filter((item) => item.id !== id))} onDefaultViewChange={changeDefaultView} onTextSizeChange={changeTextSize} /> : showInbox ? <InboxPage items={inboxItems} loadFailed={inboxFailed} onRefresh={() => { void refreshInbox(); }} onResolved={(id) => { setInboxItems((items) => items?.filter((item) => item.id !== id) ?? null); void refreshInbox(); }} /> : currentProject ? <>
           <header className="project-header">
             <div className="breadcrumbs"><span>{currentProject.archivedAt ? "Archived projects" : "Projects"}</span><span>/</span><strong>{currentProject.name}</strong>{currentProject.archivedAt && <span className="project-archived-badge" title={`Archived ${new Date(currentProject.archivedAt).toLocaleDateString()}`}><Archive /> Archived</span>}</div>
             <div className="project-title-row">
@@ -395,7 +416,7 @@ export default function App() {
                 <ProjectHeaderActions
                   members={members}
                   canManageProject={user.role === "ADMIN" || currentProject.ownerId === user.id}
-                  onOpenMembers={() => setShowMembersModal(true)}
+                  onOpenMembers={openMembers}
                   onCopyLink={() => { copyProjectLink().catch(() => flash("Could not copy link")); }}
                   onEdit={() => setShowEditProject(true)}
                   onDelete={() => setShowDeleteProject(true)}
@@ -429,7 +450,7 @@ export default function App() {
                 label="Assignee"
                 allLabel="All assignees"
                 icon={<Filter />}
-                options={assignableUsers(members).map((member) => ({ value: member.id, label: member.name }))}
+                options={assignableUsers(members).map((member) => ({ value: member.id, label: userLabel(member) }))}
                 value={assigneeFilter}
                 onChange={setAssigneeFilter}
               />
@@ -462,7 +483,7 @@ export default function App() {
             </div>
             <span className="task-total">{view === "board" ? boardTasks.length : visibleTasks.length} {view === "board" ? boardTasks.length === 1 ? "task" : "tasks" : visibleTasks.length === 1 ? "task" : "tasks"}</span>
           </section>}
-          {view === "automations" && <AutomationsPage key={currentProject?.id} project={currentProject} users={assignableUsers(allUsers)} phases={phases} />}
+          {view === "automations" && <AutomationsPage key={currentProject?.id} project={currentProject} users={assignableUsers(allUsers).map((item) => ({ ...item, name: userLabel(item) }))} phases={phases} />}
           {view === "dashboard" && <ProjectDashboardPage project={currentProject} canManage={user.role === "ADMIN" || currentProject.ownerId === user.id} />}
           <section className={`content-area${view === "automations" ? " automations-hidden" : ""}${view === "dashboard" ? " dashboard-hidden" : ""}`}>
             {view === "phases" ? <PhasesPage project={currentProject} phases={phases} onChange={({ phases: updated, deletedPhaseId, taskAction, targetPhaseId }) => {

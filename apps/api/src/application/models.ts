@@ -1,4 +1,4 @@
-import type { AgentArtifactMetadata, AgentArtifactType, AgentBudget, AgentCapabilityProfile, AgentContextPack, AgentPlanItem, AgentPlanStatus, AgentRunControlState, AgentRunEscalationStatus, AgentRunInterventionAction, AgentUsageEventInput, AgentWorkflow, DependencyResolutionStatus, ProjectEscalationPolicy, ProjectMergeTarget, ProjectReviewPolicy, PullRequestState, TaskPriority, TaskStatus, TaskType, UserKind, UserRole, WebhookDeliveryStatus, WebhookEventType, AlertChannelId, InboxItem } from "@taskforge/contracts";
+import type { AccountLinkKind, AgentArtifactMetadata, AgentArtifactType, AgentBudget, AgentCapabilityProfile, AgentContextPack, AgentPlanItem, AgentPlanStatus, AgentRunControlState, AgentRunEscalationStatus, AgentRunInterventionAction, AgentUsageEventInput, AgentWorkflow, DependencyResolutionStatus, ProjectEscalationPolicy, ProjectMergeTarget, ProjectReviewPolicy, PullRequestState, TaskPriority, TaskStatus, TaskType, UserKind, UserRole, WebhookDeliveryStatus, WebhookEventType, AlertChannelId, InboxItem } from "@taskforge/contracts";
 
 export interface UserEntity {
   id: string;
@@ -11,6 +11,24 @@ export interface UserEntity {
   webhookSecretConfigured?: boolean;
   capabilityProfile?: AgentCapabilityProfile | null;
   capabilityProfileError?: string | null;
+  deactivatedAt?: string | null;
+  createdAt: string;
+}
+
+/** Kept apart from UserEntity, which is returned to clients. */
+export interface UserCredentials {
+  passwordHash: string | null;
+  sessionVersion: number;
+}
+
+export interface AccountLinkEntity {
+  id: string;
+  kind: AccountLinkKind;
+  email: string;
+  userId: string | null;
+  role: UserRole | null;
+  createdById: string;
+  expiresAt: string;
   createdAt: string;
 }
 

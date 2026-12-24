@@ -1,4 +1,4 @@
-import { DEFAULT_AGENT_WORKFLOW, DEFAULT_DEPENDENCY_RESOLUTION_STATUSES, TASK_STATUSES, type ActivityEvent, type AlertChannelInfo, type AlertChannelInput, type AlertDelivery, type AlertPreferences, type AgentArtifact, type AgentBudget, type AgentBudgetScope, type AgentBudgetUpsert, type AgentCapabilityProfile, type AgentOpsEntry, type AgentPerformanceReport, type AgentPlan, type AgentPlanDecision, type AgentRoutingRequest, type AgentUsageReport, type AgentUsageTotals, type AgentRunIntervention, type ApiTokenMetadata, type Attachment, type AuthResponse, type Automation, type AutomationCopy, type AutomationCopyResult, type AutomationCreate, type AutomationUpdate, type DashboardSummary, type DeliveryMonitorHealth, type InboxItem, type Notification, type PageInfo, type Phase, type Project, type ProjectArchiveFilter, type Tag, type Task, type TaskCreate, type TaskNote, type TaskSearchResult, type TaskUpdate, type User, type WebhookDelivery, type WebhookDeliveryStatus } from "@taskforge/contracts";
+import { DEFAULT_AGENT_WORKFLOW, DEFAULT_DEPENDENCY_RESOLUTION_STATUSES, TASK_STATUSES, type ActivityEvent, type AlertChannelInfo, type AlertChannelInput, type AlertDelivery, type AlertPreferences, type AccountLink, type AccountLinkDetails, type CreatedAccountLink, type AgentArtifact, type AgentBudget, type AgentBudgetScope, type AgentBudgetUpsert, type AgentCapabilityProfile, type AgentOpsEntry, type AgentPerformanceReport, type AgentPlan, type AgentPlanDecision, type AgentRoutingRequest, type AgentUsageReport, type AgentUsageTotals, type AgentRunIntervention, type ApiTokenMetadata, type Attachment, type AuthResponse, type Automation, type AutomationCopy, type AutomationCopyResult, type AutomationCreate, type AutomationUpdate, type DashboardSummary, type DeliveryMonitorHealth, type InboxItem, type Notification, type PageInfo, type Phase, type Project, type ProjectArchiveFilter, type Tag, type Task, type TaskCreate, type TaskNote, type TaskSearchResult, type TaskUpdate, type User, type UserRole, type WebhookDelivery, type WebhookDeliveryStatus } from "@taskforge/contracts";
 
 export interface AgentRun {
   id: string; taskId: string; projectId: string; requestedById: string; executedById: string | null; kind: "IMPLEMENTATION" | "REVIEW" | "RE_REVIEW" | "FIX";
@@ -254,6 +254,7 @@ async function mockRequest<T>(path: string, options: Options = {}): Promise<T> {
   if (pathname === "/notifications/read-all" && method === "POST") return { updated: mockNotifications.length } as T;
   if (/^\/notifications\/[^/]+\/read$/.test(pathname) && method === "PATCH") return { notification: mockNotifications[0] } as T;
   if (pathname === "/inbox" && method === "GET") return { items: [] } as T;
+  if (pathname === "/people/links" && method === "GET") return { links: [] } as T;
   if (pathname === "/alerts" && method === "GET") return { alerts: { channel: "TELEGRAM", available: false, accountName: null, connected: false, destinationLabel: null, enabled: false, lastError: null } } as T;
   if (pathname === "/alerts/channel" && method === "GET") return { channel: null } as T;
   if (pathname === "/alerts/deliveries" && method === "GET") return { deliveries: [] } as T;
@@ -462,6 +463,8 @@ async function mockRequest<T>(path: string, options: Options = {}): Promise<T> {
   throw new ApiError(`Mock endpoint not implemented: ${method} ${pathname}`, 400);
 }
 
+export const SIGNED_OUT_EVENT = "taskforge:signed-out";
+
 async function request<T>(path: string, options: Options = {}): Promise<T> {
   if (USE_MOCK) return mockRequest<T>(path, options);
   const token = localStorage.getItem("taskforge_token");
@@ -475,6 +478,8 @@ async function request<T>(path: string, options: Options = {}): Promise<T> {
     },
     body: hasBody ? JSON.stringify(options.body) : undefined,
   });
+  // A password change or deactivation ends sessions; ignore a late answer to a token this browser already replaced.
+  if (response.status === 401 && token && token === localStorage.getItem("taskforge_token")) window.dispatchEvent(new Event(SIGNED_OUT_EVENT));
   if (response.status === 204) return undefined as T;
   const data = await response.json().catch(() => ({}));
   if (!response.ok) {
@@ -488,6 +493,14 @@ async function request<T>(path: string, options: Options = {}): Promise<T> {
 
 export const api = {
   login: (email: string, password: string) => request<AuthResponse>("/auth/login", { method: "POST", body: { email, password } }),
+  checkAccountLink: (token: string) => request<AccountLinkDetails>("/auth/links/check", { method: "POST", body: { token } }),
+  acceptAccountLink: (input: { token: string; password: string; name?: string }) => request<AuthResponse>("/auth/links/accept", { method: "POST", body: input }),
+  changePassword: (input: { currentPassword: string; newPassword: string }) => request<AuthResponse>("/auth/password", { method: "POST", body: input }),
+  accountLinks: () => request<{ links: AccountLink[] }>("/people/links"),
+  invitePerson: (input: { email: string; role: UserRole }) => request<CreatedAccountLink>("/people/invites", { method: "POST", body: input }),
+  createResetLink: (userId: string) => request<CreatedAccountLink>(`/people/${userId}/reset-link`, { method: "POST" }),
+  revokeAccountLink: (id: string) => request<void>(`/people/links/${id}`, { method: "DELETE" }),
+  setPersonActive: (userId: string, active: boolean) => request<{ user: User }>(`/people/${userId}/${active ? "reactivate" : "deactivate"}`, { method: "POST" }),
   me: () => request<{ user: User }>("/auth/me"),
   projects: (archived: ProjectArchiveFilter = "active") => request<{ projects: Project[] }>(archived === "active" ? "/projects" : `/projects?archived=${archived}`).then((response) => ({ projects: response.projects.map((project) => ({ ...project, localRepoPath: project.localRepoPath ?? null })) })),
   reorderProjects: (projectIds: string[]) => request<void>("/projects/order", { method: "PATCH", body: { projectIds } }),

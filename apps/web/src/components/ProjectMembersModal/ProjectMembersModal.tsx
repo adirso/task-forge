@@ -26,7 +26,7 @@ export function ProjectMembersModal({
   const canManage = currentUser.role === "ADMIN" || roster.ownerId === currentUser.id;
   const availableUsers = useMemo(() => {
     const memberIds = new Set(members.map((member) => member.id));
-    return users.filter((candidate) => !memberIds.has(candidate.id));
+    return users.filter((candidate) => !memberIds.has(candidate.id) && !candidate.deactivatedAt);
   }, [members, users]);
 
   useEffect(() => {
@@ -143,7 +143,7 @@ export function ProjectMembersModal({
                     <Avatar user={member} size="md" />
                     <span>
                       <strong>{member.name}</strong>
-                      <small>{member.kind === "INTEGRATION" ? "Integration · Read-only" : `${member.email} · ${userKindLabel(member.kind)}`}</small>
+                      <small>{member.kind === "INTEGRATION" ? "Integration · Read-only" : `${member.email} · ${userKindLabel(member.kind)}${member.deactivatedAt ? " · Deactivated" : ""}`}</small>
                     </span>
                     <em className={member.projectRole === "OWNER" ? "owner" : ""}>{member.projectRole === "OWNER" ? "Owner" : "Member"}</em>
                     {canManage && member.id !== roster.ownerId

@@ -55,6 +55,7 @@ export function Login({ onLogin }: LoginProps) {
           <button className={`button button-primary ${styles.submit}`} disabled={loading}>
             {loading ? "Signing in…" : <>Continue <ArrowRight size={17} /></>}
           </button>
+          <p className={styles.help}>Forgot your password? Ask an administrator for a reset link.</p>
           <div className={styles.demoHint}>
             <strong>Demo workspace</strong>
             <span>Credentials are pre-filled for you.</span>

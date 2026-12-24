@@ -119,7 +119,7 @@ docker compose up -d --build --wait
 docker compose exec taskforge cat /data/initial-admin-password
 ```
 
-Open **http://127.0.0.1:8080** and sign in as `admin@taskforge.local` with the password shown. The [deployment guide](docs/DEPLOYMENT.md#self-host-with-docker) covers MySQL, upgrades, and backups.
+Open **http://127.0.0.1:8080** and sign in as `admin@taskforge.local` with the password shown. The [deployment guide](docs/DEPLOYMENT.md#self-host-with-docker) covers [inviting people](docs/DEPLOYMENT.md#people-and-passwords), MySQL, upgrades, and backups.
 
 </details>
 

@@ -10,6 +10,15 @@ All application endpoints are under `/api`. Send a human JWT, agent token, or re
 | --- | --- | --- |
 | `POST` | `/api/auth/login` | Exchange human credentials for a JWT |
 | `GET` | `/api/auth/me` | Resolve the current identity |
+| `POST` | `/api/auth/password` | Change your own password; ends your other sessions and returns a new JWT |
+| `POST` | `/api/auth/links/check` | Read what an invite or reset link is for |
+| `POST` | `/api/auth/links/accept` | Set a password with an invite or reset link and sign in |
+| `POST` | `/api/people/invites` | Create a single-use invite link (admin) |
+| `POST` | `/api/people/:id/reset-link` | Create a single-use password reset link (admin) |
+| `GET` | `/api/people/links` | List unused links, without their secrets (admin) |
+| `DELETE` | `/api/people/links/:id` | Revoke an unused link (admin) |
+| `POST` | `/api/people/:id/deactivate` | End a person's access and keep their history (admin) |
+| `POST` | `/api/people/:id/reactivate` | Let a deactivated person sign in again (admin) |
 | `GET/POST` | `/api/projects` | List or create projects |
 | `GET/PATCH/DELETE` | `/api/projects/:id` | Read, update, or owner/admin-delete a project |
 | `POST` | `/api/projects/:id/members` | Add a person, agent, or integration (owner/admin only) |

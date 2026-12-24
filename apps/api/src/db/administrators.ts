@@ -3,14 +3,14 @@ import fs from "node:fs";
 import bcrypt from "bcryptjs";
 import { db } from "./database.js";
 
-/** Create a human administrator, or rotate the password of the one that already uses this email. */
+/** Create a human administrator, or recover the one that already uses this email: new password, active, old sessions ended. */
 export async function saveAdministrator({ email, password, name }: { email: string; password: string; name: string }) {
   const existing = await db.prepare("SELECT id, kind FROM users WHERE email = ?").get(email) as { id: string; kind: string } | undefined;
   if (existing && existing.kind !== "HUMAN") throw new Error("ADMIN_EMAIL already belongs to an agent or integration identity");
 
   const passwordHash = await bcrypt.hash(password, 12);
   if (existing) {
-    await db.prepare("UPDATE users SET name = ?, password_hash = ?, role = 'ADMIN' WHERE id = ?")
+    await db.prepare("UPDATE users SET name = ?, password_hash = ?, role = 'ADMIN', session_version = session_version + 1, deactivated_at = NULL WHERE id = ?")
       .run(name, passwordHash, existing.id);
   } else {
     await db.prepare(`INSERT INTO users (id, email, name, password_hash, kind, role, avatar_url, created_at)

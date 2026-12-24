@@ -863,6 +863,19 @@ export const migrations: readonly Migration[] = [
       if (!(await hasIndex(executor, dialect, "alert_deliveries", "idx_alert_deliveries_created"))) await executor.run("CREATE INDEX idx_alert_deliveries_created ON alert_deliveries (created_at, id)", []);
     },
   },
+  {
+    version: "0038_people_accounts",
+    async up(executor, dialect) {
+      const mysql = dialect === "mysql";
+      const id = mysql ? "CHAR(36)" : "TEXT";
+      const at = mysql ? "VARCHAR(30)" : "TEXT";
+      const string = (length: number) => mysql ? `VARCHAR(${length})` : "TEXT";
+      // Sign-in tokens carry this number, so raising it ends every earlier session.
+      if (!(await hasColumn(executor, dialect, "users", "session_version"))) await executor.run("ALTER TABLE users ADD COLUMN session_version INTEGER NOT NULL DEFAULT 0", []);
+      if (!(await hasColumn(executor, dialect, "users", "deactivated_at"))) await executor.run(`ALTER TABLE users ADD COLUMN deactivated_at ${at} NULL`, []);
+      await executor.run(`CREATE TABLE IF NOT EXISTS account_links (id ${id} PRIMARY KEY, kind ${string(16)} NOT NULL CHECK (kind IN ('INVITE', 'RESET')), token_hash ${string(64)} NOT NULL UNIQUE, email ${string(320)} NOT NULL, user_id ${id} NULL, role ${string(16)} NULL, created_by_id ${id} NOT NULL, expires_at ${at} NOT NULL, used_at ${at} NULL, revoked_at ${at} NULL, created_at ${at} NOT NULL, FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE, FOREIGN KEY (created_by_id) REFERENCES users(id) ON DELETE CASCADE${mysql ? ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci" : ")"}`, []);
+    },
+  },
 ];
 
 async function validateMigrationLedger(adapter: Adapter, registry: readonly Migration[]) {

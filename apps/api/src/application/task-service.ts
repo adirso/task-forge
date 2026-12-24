@@ -84,7 +84,7 @@ export class TaskApplicationService implements TaskService {
           }
         }
       }
-      await this.validateRelations(repositories, existing.projectId, taskId, input);
+      await this.validateRelations(repositories, existing.projectId, taskId, input, existing.assigneeId);
       const { tags, dependencyIds, runId, ...fields } = input;
       const now = this.now();
       const task = Object.keys(fields).length ? await repositories.tasks.update(taskId, fields) : existing;
@@ -246,9 +246,11 @@ export class TaskApplicationService implements TaskService {
 
   private async requireTask(repositories: RepositorySet, taskId: string) { const task = await repositories.tasks.findById(taskId); if (!task) throw new NotFoundError("Task"); return task; }
 
-  private async validateRelations(repositories: RepositorySet, projectId: string, taskId: string | null, input: Partial<TaskCreateInput & TaskUpdateInput>) {
+  private async validateRelations(repositories: RepositorySet, projectId: string, taskId: string | null, input: Partial<TaskCreateInput & TaskUpdateInput>, currentAssigneeId: string | null = null) {
     if (input.assigneeId && !(await repositories.memberships.isMember(projectId, input.assigneeId))) throw new ValidationError("Assignee is not a project member");
-    if (input.assigneeId && (await repositories.users.findById(input.assigneeId))?.kind === "INTEGRATION") throw new ValidationError("Tasks cannot be assigned to a read-only integration");
+    const assignee = input.assigneeId ? await repositories.users.findById(input.assigneeId) : null;
+    if (assignee?.kind === "INTEGRATION") throw new ValidationError("Tasks cannot be assigned to a read-only integration");
+    if (assignee?.deactivatedAt && assignee.id !== currentAssigneeId) throw new ValidationError("Tasks cannot be assigned to a deactivated person");
     if (input.parentId) { const parent = await repositories.tasks.findById(input.parentId); if (!parent || parent.projectId !== projectId) throw new ValidationError("Parent task is not in this project"); if (taskId && await this.parentCycle(repositories, taskId, input.parentId)) throw new ValidationError("Parent relationship would create a cycle"); }
     if (input.phaseId) { const phase = await repositories.phases.findById(input.phaseId); if (!phase || phase.projectId !== projectId) throw new ValidationError("Phase is not in this project"); }
     if (input.dependencyIds !== undefined) { for (const dependencyId of new Set(input.dependencyIds)) { const dependency = await repositories.tasks.findById(dependencyId); if (!dependency || dependency.projectId !== projectId) throw new ValidationError("Dependency is not in this project"); if (taskId && dependencyId === taskId) throw new ValidationError("A task cannot depend on itself"); if (taskId && await this.dependencyCycle(repositories, dependencyId, taskId, new Set())) throw new ValidationError("Dependency relationship would create a cycle"); } }

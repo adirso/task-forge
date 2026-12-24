@@ -120,9 +120,11 @@ test("integration responses leave out private details", async () => {
 test("every other API route rejects an integration", async () => {
   const readable = new Set(["/api/auth/me", "/api/projects/", "/api/projects", "/api/projects/{id}", "/api/projects/{projectId}/phases", "/api/projects/{projectId}/tasks", "/api/projects/{projectId}/tags", "/api/tasks/{id}", "/api/context/", "/api/context"]);
   const paths = (app as unknown as { swagger(): { paths: Record<string, Record<string, unknown>> } }).swagger().paths;
+  // Signing in and using an invite or reset link need no identity, so there is none to reject.
+  const open = new Set(["/api/auth/login", "/api/auth/links/check", "/api/auth/links/accept"]);
   let checked = 0;
   for (const [route, methods] of Object.entries(paths)) {
-    if (!route.startsWith("/api/") || route === "/api/auth/login") continue;
+    if (!route.startsWith("/api/") || open.has(route)) continue;
     for (const method of Object.keys(methods).map((name) => name.toUpperCase() as Method)) {
       if (method === "GET" && readable.has(route)) continue;
       const url = route.replace(/\{(projectId)\}/g, projectId).replace(/\{[^}]+\}/g, taskId);
