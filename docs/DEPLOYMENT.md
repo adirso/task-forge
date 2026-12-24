@@ -2,7 +2,118 @@
 
 Back to the [README](../README.md).
 
+## Self-host with Docker
+
+You need Git and Docker with Compose. Node.js is not required. One image runs the web app and the API, with SQLite by default.
+
+### Start
+
+```bash
+git clone https://github.com/adirso/task-forge.git
+cd task-forge
+docker compose up -d --build --wait
+```
+
+The first start creates an administrator with a random password. Read it with:
+
+```bash
+docker compose exec taskforge cat /data/initial-admin-password
+```
+
+Open **http://127.0.0.1:8080** and sign in as `admin@taskforge.local`. Then choose your own password (at least 12 characters) and delete the file:
+
+```bash
+read -rs ADMIN_PASSWORD && export ADMIN_PASSWORD
+docker compose exec -e ADMIN_PASSWORD taskforge node apps/api/dist/db/bootstrap-admin.js
+docker compose exec taskforge rm /data/initial-admin-password
+unset ADMIN_PASSWORD
+```
+
+The first command waits for you to type the password and press Enter. The same commands reset a forgotten password; the file no longer exists then, so skip `rm`.
+
+### Settings
+
+Put these in a `.env` file next to `compose.yaml`, then run `docker compose up -d --wait`:
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `TASKFORGE_PORT` | `8080` | Port on this computer |
+| `TASKFORGE_BIND` | `127.0.0.1` | Address that accepts connections. Keep the default behind a TLS proxy on the same computer |
+| `TASKFORGE_ADMIN_EMAIL` | `admin@taskforge.local` | Email of the first administrator. Set it before the first start; password resets use it too |
+| `TASKFORGE_TRUST_PROXY` | unset | Set to `uniquelocal` when a proxy on the same computer forwards requests, so login limits see real client addresses. Use it only with the default `TASKFORGE_BIND` |
+| `TASKFORGE_WEBHOOK_ALLOWED_ORIGINS` | unset | Local webhook receivers, such as Smithy (see below) |
+
+The other variables on this page, such as `JWT_SECRET` and `DATABASE_PATH`, are not read from `.env` by the Docker setup.
+
+Put TaskForge behind TLS before anyone reaches it over a network.
+
+### What is stored where
+
+Everything lives in the `taskforge_data` volume, mounted at `/data`: the SQLite database, attachments, and two random secrets created on the first start. `secrets/jwt-secret` signs sessions. `secrets/token-encryption-key` encrypts webhook secrets and agent tokens, and nothing can recover them without it. The image contains no secrets, and TaskForge runs as a non-root user.
+
+Restarting or replacing the container keeps the volume. `docker compose down -v` deletes it.
+
+### Use MySQL
+
+Choose the database before the first start; a backup cannot move data between SQLite and MySQL. Add to `.env`:
+
+```dotenv
+COMPOSE_FILE=compose.yaml:compose.mysql.yaml
+TASKFORGE_MYSQL_PASSWORD=
+```
+
+Fill in the password with the output of `openssl rand -hex 24`, then start as usual. Compose refuses to start without one. MySQL is reachable only from the TaskForge container, and its data is in the `taskforge_mysql` volume. Attachments and secrets stay in `taskforge_data`. MySQL reads the password only on its first start, so changing it in `.env` later locks TaskForge out.
+
+### Back up
+
+This works while TaskForge is running, for both databases:
+
+```bash
+docker compose exec taskforge node apps/api/dist/backup.js create --output /data/backups/workspace.tar.gz --include-secrets
+(umask 077; docker compose exec -T taskforge tar -C /data -cf - secrets backups/workspace.tar.gz > ../taskforge-backup.tar)
+docker compose exec taskforge rm /data/backups/workspace.tar.gz
+```
+
+`taskforge-backup.tar` holds the database, attachments and secrets. Protect it like a password, and keep a copy on another computer.
+
+### Restore
+
+This replaces the current workspace. It also works on a new computer, before the first start:
+
+```bash
+docker compose build
+docker compose stop taskforge
+docker compose run --rm -T taskforge tar -C /data -xf - < ../taskforge-backup.tar
+docker compose run --rm taskforge node apps/api/dist/backup.js restore --input /data/backups/workspace.tar.gz --force
+docker compose run --rm taskforge rm /data/backups/workspace.tar.gz
+docker compose up -d --wait
+```
+
+### Upgrade
+
+Back up first, then:
+
+```bash
+git pull
+docker compose up -d --build --wait
+```
+
+Database migrations run during startup, and the container reports healthy only after they finish. If it does not become healthy, read `docker compose logs taskforge`.
+
+Migrations cannot be undone. To go back, check out the previous version and restore the backup you made before upgrading. With MySQL, first remove the upgraded database with `docker compose down` and `docker volume rm taskforge_mysql`.
+
+### Connect Smithy
+
+Smithy is not in the image: it needs your agent tools, their sign-ins, and the sandbox of the computer it runs on. Run it from a clone with Node.js, as described in the [README](../README.md#-connect-your-agents), and use `http://127.0.0.1:8080` as the TaskForge address.
+
+Smithy listens only on `127.0.0.1`, which inside a container means the container itself:
+
+- **Docker Desktop:** the container reaches your computer through a fixed address, usually `192.168.65.254`. Check it with `docker compose exec taskforge getent ahostsv4 host.docker.internal`. Set `TASKFORGE_WEBHOOK_ALLOWED_ORIGINS=http://192.168.65.254:4500` and use `http://192.168.65.254:4500/agents/codex` as the agent's webhook URL.
+- **Docker Engine on Linux:** containers cannot reach `127.0.0.1` on the host, so webhooks cannot reach Smithy. Run TaskForge with Node.js if you need Smithy there.
+
 ## Configuration
+
+This section and the ones below are for running TaskForge with Node.js.
 
 The root `.env.example` is the source of truth for local API settings:
 
@@ -19,6 +130,8 @@ Important variables:
 | `DATABASE_PATH` | `./data/taskforge.db` | SQLite file path |
 | `DATABASE_URL` | — | MySQL connection URL |
 | `JWT_SECRET` | placeholder | Session signing secret; replace outside local demos |
+| `JWT_SECRET_FILE` / `TOKEN_ENCRYPTION_KEY_FILE` | unset | Read the secret from this file instead; the file wins over the plain variable |
+| `WEB_ROOT` | unset | Folder of the built web app (`apps/web/dist`) for the API to serve |
 | `CORS_ORIGIN` | localhost and loopback web origins | Allowed browser origins |
 | `WEB_HOST` | `127.0.0.1` | Address the development web app listens on; set a LAN address to share it |
 | `WEBHOOK_ALLOWED_ORIGINS` | `http://127.0.0.1:4500` in `.env.example`, otherwise unset | Exact local IP origins that agent webhooks may target, comma-separated. Other local and private addresses stay blocked |

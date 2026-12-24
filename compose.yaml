@@ -1,0 +1,25 @@
+# Self-hosted TaskForge with SQLite: docker compose up -d --build --wait
+# Setup, upgrades and backups: docs/DEPLOYMENT.md
+name: taskforge
+
+services:
+  taskforge:
+    build: .
+    image: taskforge
+    init: true
+    restart: unless-stopped
+    ports:
+      # Reachable from this computer only, unless TASKFORGE_BIND is changed.
+      - "${TASKFORGE_BIND:-127.0.0.1}:${TASKFORGE_PORT:-8080}:4000"
+    environment:
+      ADMIN_EMAIL: ${TASKFORGE_ADMIN_EMAIL:-admin@taskforge.local}
+      TRUST_PROXY: ${TASKFORGE_TRUST_PROXY:-}
+      WEBHOOK_ALLOWED_ORIGINS: ${TASKFORGE_WEBHOOK_ALLOWED_ORIGINS:-}
+    volumes:
+      # Database, attachments and generated secrets.
+      - data:/data
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
+volumes:
+  data:

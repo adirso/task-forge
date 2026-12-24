@@ -203,3 +203,39 @@ test("MySQL backup round-trips representative rows and attachments", { skip: !pr
     await admin.end();
   }
 });
+
+test("the backup command finishes on its own and replaces the database without stale write-ahead data", async () => {
+  const directory = await fs.mkdtemp(path.join(root, "cli-"));
+  const databasePath = path.join(directory, "taskforge.db");
+  const archive = path.join(directory, "backup.tar.gz");
+  const databaseEnv = await cliDatabase(databasePath);
+  const run = (...args: string[]) => execFile(process.execPath, ["--import", "tsx", path.resolve(import.meta.dirname, "../src/backup.ts"), ...args], {
+    env: { ...process.env, ...databaseEnv.env, ATTACHMENTS_PATH: path.join(directory, "attachments") }, timeout: 30_000,
+  });
+  try {
+    await run("create", "--output", archive, "--include-secrets");
+    if (databaseEnv.env.DATABASE_DRIVER === "sqlite") {
+      // A newer release migrated the database, then the operator went back to this version.
+      const newer = new Sqlite(databasePath);
+      newer.prepare("INSERT INTO schema_migrations (version, applied_at) VALUES ('9999_from_a_newer_release', '2026-01-01')").run();
+      newer.close();
+    }
+    await run("restore", "--input", archive, "--force");
+    assert.deepEqual((await fs.readdir(directory)).filter((name) => /\.db-(wal|shm)$/.test(name)), []);
+  } finally { await databaseEnv.drop(); }
+});
+
+/** A database for the command to open: SQLite by default, or a new schema on the MySQL test server. */
+async function cliDatabase(databasePath: string) {
+  const shared = process.env.TEST_DATABASE_URL;
+  if (!shared) return { env: { DATABASE_DRIVER: "sqlite", DATABASE_PATH: databasePath }, drop: async () => undefined };
+  const name = `taskforge_cli_${crypto.randomUUID().replaceAll("-", "")}`;
+  const query = async (sql: string) => {
+    const connection = await mysql.createConnection(shared);
+    try { await connection.query(sql); } finally { await connection.end(); }
+  };
+  await query(`CREATE DATABASE \`${name}\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci`);
+  const url = new URL(shared);
+  url.pathname = `/${name}`;
+  return { env: { DATABASE_DRIVER: "mysql", DATABASE_URL: url.toString() }, drop: () => query(`DROP DATABASE \`${name}\``) };
+}

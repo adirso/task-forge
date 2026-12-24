@@ -176,6 +176,26 @@ jobs:
       - name: Run deterministic Smithy integration matrix
         run: npm run test:integration -w @taskforge/smithy
 
+  docker:
+    name: Docker image (${{ matrix.database }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        database: [sqlite, mysql]
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v6
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: Build the image, start it, and check upgrades and backups
+        run: node scripts/docker-smoke.mjs ${{ matrix.database }}
+
   browser-e2e:
     name: Browser E2E
     runs-on: ubuntu-latest

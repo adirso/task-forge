@@ -1,6 +1,6 @@
 {
   "name": "taskforge",
-  "version": "0.1.40",
+  "version": "0.1.41",
   "private": true,
   "license": "MIT",
   "workspaces": [
@@ -21,6 +21,7 @@
     "delivery-monitor:sync": "npm run sync -w @taskforge/delivery-monitor",
     "test:version": "node --test scripts/check-version.test.mjs",
     "test:release-tag": "node --test scripts/release-tag.test.mjs",
+    "test:docker": "node scripts/docker-smoke.mjs",
     "test:e2e": "playwright test",
     "test:e2e:install": "playwright install chromium"
   },

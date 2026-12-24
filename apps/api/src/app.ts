@@ -1,4 +1,5 @@
 import cors from "@fastify/cors";
+import fastifyStatic from "@fastify/static";
 import swagger from "@fastify/swagger";
 import swaggerUi from "@fastify/swagger-ui";
 import Fastify from "fastify";
@@ -110,6 +111,15 @@ export async function buildApp(options: { startWebhookDispatcher?: boolean; forc
   await app.register(agentUsageRoutes, { prefix: "/api" });
   await app.register(artifactRoutes, { prefix: "/api" });
   await app.register(backupRoutes, { prefix: "/api/backup" });
+  if (config.webRoot) {
+    await app.register(fastifyStatic, {
+      root: config.webRoot,
+      decorateReply: false,
+      cacheControl: false,
+      // Vite puts a content hash in asset names, so only the page itself has to be revalidated.
+      setHeaders: (reply, filePath) => reply.header("cache-control", filePath.startsWith(`${config.webRoot}/assets/`) ? "public, max-age=31536000, immutable" : "no-cache"),
+    });
+  }
 
   return app;
 }

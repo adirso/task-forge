@@ -1,0 +1,24 @@
+# Allow-list: only what the image build needs is sent, so .env files, databases, attachments and
+# worktrees can never end up in a layer.
+*
+!package.json
+!package-lock.json
+!tsconfig.base.json
+!apps/api/package.json
+!apps/api/tsconfig.json
+!apps/api/src
+!apps/web/package.json
+!apps/web/index.html
+!apps/web/tsconfig*.json
+!apps/web/vite.config.ts
+!apps/web/src
+!apps/mcp/package.json
+!apps/smithy/package.json
+!apps/delivery-monitor/package.json
+!packages/contracts/package.json
+!packages/contracts/tsconfig.json
+!packages/contracts/src
+**/.env*
+**/*.db
+**/.DS_Store
+**/*.tsbuildinfo

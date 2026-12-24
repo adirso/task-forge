@@ -7,7 +7,7 @@ import { promisify } from "node:util";
 import Sqlite from "better-sqlite3";
 import mysql from "mysql2/promise";
 import { config } from "./config.js";
-import { LEGACY_MIGRATION_VERSIONS, createMysqlAdapter, migrations, runMigrations } from "./db/database.js";
+import { LEGACY_MIGRATION_VERSIONS, createMysqlAdapter, db, migrations, runMigrations } from "./db/database.js";
 
 const execFile = promisify(execFileCallback);
 const FORMAT_VERSION = 1;
@@ -419,6 +419,12 @@ function parseCli(args: string[]) {
 
 if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(new URL(import.meta.url).pathname)) {
   try {
+    // Loading the database module opened the configured database. Close it: an open MySQL pool keeps the
+    // command running, and an open SQLite file leaves a write-ahead log beside the restored database.
+    // A restore may replace a database this version cannot open, for example after a failed upgrade.
+    const closed = db.close();
+    if (process.argv[2] === "restore") await closed.catch(() => {});
+    else await closed;
     const parsed = parseCli(process.argv.slice(2));
     const result = parsed.command === "create"
       ? await createBackup({ outputPath: parsed.values.get("output")!, includeSecrets: parsed.includeSecrets })
