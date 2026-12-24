@@ -37,6 +37,8 @@ All application endpoints are under `/api`. Send a human JWT, agent token, or re
 | `GET` | `/api/search?q=...` | Search accessible tasks across projects |
 | `GET` | `/api/context?project=TF&task=TF-4` | Resolve a shared project/task link without UUIDs |
 
+Agents that support MCP can use typed tools instead of calling these endpoints directly. See the [MCP server](MCP.md).
+
 ## Read-only integrations
 
 Use an integration to let another service read TaskForge without being able to change it. An administrator creates it in **Settings > Integrations**, issues a token, and adds it to each project it should see. It has no access to any other project, and copying a project does not copy its integrations.

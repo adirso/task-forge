@@ -1,6 +1,6 @@
 {
   "name": "taskforge",
-  "version": "0.1.38",
+  "version": "0.1.39",
   "private": true,
   "license": "MIT",
   "workspaces": [
@@ -10,7 +10,7 @@
   "scripts": {
     "predev": "npm run build -w @taskforge/contracts",
     "dev": "concurrently -n api,web -c blue,magenta \"npm run dev -w @taskforge/api\" \"npm run dev -w @taskforge/web\"",
-    "build": "npm run build -w @taskforge/contracts && npm run build -w @taskforge/api && npm run build -w @taskforge/web",
+    "build": "npm run build -w @taskforge/contracts && npm run build -w @taskforge/api && npm run build -w @taskforge/web && npm run build -w @taskforge/mcp",
     "pretypecheck": "npm run build -w @taskforge/contracts",
     "typecheck": "npm run typecheck --workspaces --if-present",
     "test": "npm run test --workspaces --if-present",
