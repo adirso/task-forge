@@ -4,15 +4,10 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, before, test } from "node:test";
+import { useIsolatedDatabase } from "./support/isolated-database.js";
 
 const testDir = mkdtempSync(path.join(tmpdir(), "taskforge-integrations-"));
-if (process.env.TEST_DATABASE_URL) {
-  process.env.DATABASE_DRIVER = "mysql";
-  process.env.DATABASE_URL = process.env.TEST_DATABASE_URL;
-} else {
-  process.env.DATABASE_DRIVER = "sqlite";
-  process.env.DATABASE_PATH = path.join(testDir, "test.db");
-}
+const dropDatabase = await useIsolatedDatabase(testDir);
 process.env.ATTACHMENTS_PATH = path.join(testDir, "attachments");
 process.env.JWT_SECRET = "test-secret-at-least-long-enough";
 process.env.TEST = "1";
@@ -63,6 +58,7 @@ before(async () => {
 after(async () => {
   await app.close();
   await db.close();
+  await dropDatabase();
   rmSync(testDir, { recursive: true, force: true });
 });
 

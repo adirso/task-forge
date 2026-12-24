@@ -1,4 +1,3 @@
-import type { Project } from "@taskforge/contracts";
 import { BarChart3 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { api } from "../../lib/api";
@@ -15,6 +14,7 @@ import {
 import { ModularDashboard } from "../../components/ModularDashboard";
 import { WidgetError } from "../../components/WidgetShell";
 import { ProjectModuleContent } from "./parts/ProjectModuleContent";
+import { UsageBudgets } from "./parts/UsageBudgets";
 import type { ProjectDashboardPageProps } from "./types";
 import styles from "./ProjectDashboardPage.module.css";
 
@@ -22,7 +22,7 @@ const catalog = Object.fromEntries(
   Object.entries(PROJECT_MODULES).map(([type, module]) => [type, { ...module, ...PROJECT_MODULE_SIZE, icon: <BarChart3 /> }]),
 ) as Record<ProjectModule, typeof PROJECT_MODULES[ProjectModule] & typeof PROJECT_MODULE_SIZE & { icon: React.ReactNode }>;
 
-function ProjectDashboardData({ project }: { project: Project }) {
+function ProjectDashboardData({ project, canManage }: ProjectDashboardPageProps) {
   const query = useWidgetQuery(async () => {
     const [taskData, phaseData] = await Promise.all([api.tasks(project.id), api.phases(project.id)]);
     return { tasks: taskData.tasks, phases: phaseData.phases };
@@ -63,6 +63,7 @@ function ProjectDashboardData({ project }: { project: Project }) {
           ))}
         </div>
       )}
+      {query.data && <UsageBudgets project={project} phases={query.data.phases} tasks={query.data.tasks} canManage={canManage} />}
       <ModularDashboard
         catalog={catalog}
         load={() => loadProjectLayout(project.id)}
@@ -82,7 +83,7 @@ function ProjectDashboardData({ project }: { project: Project }) {
   );
 }
 
-export function ProjectDashboardPage({ project }: ProjectDashboardPageProps) {
+export function ProjectDashboardPage({ project, canManage }: ProjectDashboardPageProps) {
   // Remount queries and layout together so late responses cannot cross project boundaries.
-  return <ProjectDashboardData key={project.id} project={project} />;
+  return <ProjectDashboardData key={project.id} project={project} canManage={canManage} />;
 }

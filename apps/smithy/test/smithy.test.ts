@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { executeCommand, providerEnvironment, renderCommand } from "../src/command.js";
-import { SmithyRunner, parseProviderUsage } from "../src/runner.js";
+import { parseProviderUsage } from "../src/provider-output.js";
+import { SmithyRunner } from "../src/runner.js";
 import { sign, verifySignature, redact } from "../src/security.js";
 import { MemoryJobStore } from "../src/store.js";
 import { loadConfig } from "../src/config.js";

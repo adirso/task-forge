@@ -789,24 +789,24 @@ function createDeliveryMonitorRepository(db: DatabasePort): DeliveryMonitorRepos
   };
 }
 
-const emptyUsageTotals = (): AgentUsageTotals => ({ inputTokens: 0, outputTokens: 0, totalTokens: 0, costMicros: 0, toolCalls: 0, runtimeMs: 0, retries: 0, forcedCycles: 0, runCount: 0, eventCount: 0 });
+const emptyUsageTotals = (): AgentUsageTotals => ({ inputTokens: 0, outputTokens: 0, totalTokens: 0, costMicros: 0, toolCalls: 0, runtimeMs: 0, retries: 0, forcedCycles: 0, runCount: 0, eventCount: 0, tokenEvents: 0, costEvents: 0, toolCallEvents: 0 });
 function toUsageTotals(row?: Row): AgentUsageTotals {
   if (!row) return emptyUsageTotals();
   const inputTokens = Number(row.inputTokens ?? 0);
   const outputTokens = Number(row.outputTokens ?? 0);
-  return { inputTokens, outputTokens, totalTokens: inputTokens + outputTokens, costMicros: Number(row.costMicros ?? 0), toolCalls: Number(row.toolCalls ?? 0), runtimeMs: Number(row.runtimeMs ?? 0), retries: Number(row.retries ?? 0), forcedCycles: Number(row.forcedCycles ?? 0), runCount: Number(row.runCount ?? 0), eventCount: Number(row.eventCount ?? 0) };
+  return { inputTokens, outputTokens, totalTokens: inputTokens + outputTokens, costMicros: Number(row.costMicros ?? 0), toolCalls: Number(row.toolCalls ?? 0), runtimeMs: Number(row.runtimeMs ?? 0), retries: Number(row.retries ?? 0), forcedCycles: Number(row.forcedCycles ?? 0), runCount: Number(row.runCount ?? 0), eventCount: Number(row.eventCount ?? 0), tokenEvents: Number(row.tokenEvents ?? 0), costEvents: Number(row.costEvents ?? 0), toolCallEvents: Number(row.toolCallEvents ?? 0) };
 }
 function createAgentUsageRepository(db: DatabasePort): AgentUsageRepository {
   const query = async (filters: Parameters<AgentUsageRepository["report"]>[0], group?: string): Promise<Row[]> => {
     const where: string[] = []; const values: unknown[] = [];
     for (const [field, value] of [["project_id", filters.projectId], ["phase_id", filters.phaseId], ["task_id", filters.taskId], ["run_id", filters.runId], ["provider", filters.provider], ["model", filters.model]] as const) if (value) { where.push(`${field} = ?`); values.push(value); }
     const key = group ? `${group} AS usageKey,` : "";
-    return db.prepare(`SELECT ${key} COALESCE(SUM(input_tokens),0) AS inputTokens, COALESCE(SUM(output_tokens),0) AS outputTokens, COALESCE(SUM(cost_micros),0) AS costMicros, COALESCE(SUM(tool_calls),0) AS toolCalls, COALESCE(SUM(runtime_ms),0) AS runtimeMs, COALESCE(SUM(is_retry),0) AS retries, COALESCE(SUM(is_forced_cycle),0) AS forcedCycles, COUNT(DISTINCT run_id) AS runCount, COUNT(*) AS eventCount FROM agent_usage_events${where.length ? ` WHERE ${where.join(" AND ")}` : ""}${group ? ` GROUP BY ${group} ORDER BY ${group}` : ""}`).all(...values);
+    return db.prepare(`SELECT ${key} COALESCE(SUM(input_tokens),0) AS inputTokens, COALESCE(SUM(output_tokens),0) AS outputTokens, COALESCE(SUM(cost_micros),0) AS costMicros, COALESCE(SUM(tool_calls),0) AS toolCalls, COALESCE(SUM(runtime_ms),0) AS runtimeMs, COALESCE(SUM(is_retry),0) AS retries, COALESCE(SUM(is_forced_cycle),0) AS forcedCycles, COUNT(DISTINCT run_id) AS runCount, COUNT(*) AS eventCount, COALESCE(SUM(tokens_reported),0) AS tokenEvents, COALESCE(SUM(cost_reported),0) AS costEvents, COALESCE(SUM(tool_calls_reported),0) AS toolCallEvents FROM agent_usage_events${where.length ? ` WHERE ${where.join(" AND ")}` : ""}${group ? ` GROUP BY ${group} ORDER BY ${group}` : ""}`).all(...values);
   };
   const breakdown = async (filters: Parameters<AgentUsageRepository["report"]>[0], group: string): Promise<AgentUsageBreakdown[]> => (await query(filters, group)).map((row) => ({ key: String(row.usageKey ?? "unassigned"), ...toUsageTotals(row) }));
   return {
     async append(input) {
-      const inserted = await db.prepare("INSERT OR IGNORE INTO agent_usage_events (id,run_id,task_id,phase_id,project_id,event_id,provider,model,input_tokens,output_tokens,cost_micros,tool_calls,runtime_ms,is_retry,is_forced_cycle,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)").run(input.id, input.runId, input.taskId, input.phaseId, input.projectId, input.eventId, input.provider, input.model, input.inputTokens, input.outputTokens, input.costMicros, input.toolCalls, input.runtimeMs, input.retry ? 1 : 0, input.forcedCycle ? 1 : 0, input.createdAt);
+      const inserted = await db.prepare("INSERT OR IGNORE INTO agent_usage_events (id,run_id,task_id,phase_id,project_id,event_id,provider,model,input_tokens,output_tokens,cost_micros,tool_calls,runtime_ms,is_retry,is_forced_cycle,created_at,tokens_reported,cost_reported,tool_calls_reported) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)").run(input.id, input.runId, input.taskId, input.phaseId, input.projectId, input.eventId, input.provider, input.model, input.inputTokens ?? 0, input.outputTokens ?? 0, input.costMicros ?? 0, input.toolCalls ?? 0, input.runtimeMs, input.retry ? 1 : 0, input.forcedCycle ? 1 : 0, input.createdAt, input.inputTokens === undefined && input.outputTokens === undefined ? 0 : 1, input.costMicros === undefined ? 0 : 1, input.toolCalls === undefined ? 0 : 1);
       if (inserted.changes > 0) return { event: input, created: true };
       const existing = await db.prepare("SELECT * FROM agent_usage_events WHERE run_id = ? AND event_id = ?").get(input.runId, input.eventId);
       if (!existing) throw new Error("Usage event conflict could not be recovered");
@@ -819,7 +819,7 @@ function createAgentUsageRepository(db: DatabasePort): AgentUsageRepository {
     },
   };
 }
-function toUsageEvent(row: Row): AgentUsageEventEntity { return { id: text(row.id), runId: text(row.run_id), taskId: text(row.task_id), phaseId: nullableText(row.phase_id), projectId: text(row.project_id), eventId: text(row.event_id), provider: text(row.provider), model: text(row.model), inputTokens: Number(row.input_tokens), outputTokens: Number(row.output_tokens), costMicros: Number(row.cost_micros), toolCalls: Number(row.tool_calls), runtimeMs: Number(row.runtime_ms), retry: Boolean(row.is_retry), forcedCycle: Boolean(row.is_forced_cycle), createdAt: date(row.created_at) }; }
+function toUsageEvent(row: Row): AgentUsageEventEntity { return { id: text(row.id), runId: text(row.run_id), taskId: text(row.task_id), phaseId: nullableText(row.phase_id), projectId: text(row.project_id), eventId: text(row.event_id), provider: text(row.provider), model: text(row.model), ...(Number(row.tokens_reported) ? { inputTokens: Number(row.input_tokens), outputTokens: Number(row.output_tokens) } : {}), ...(Number(row.cost_reported) ? { costMicros: Number(row.cost_micros) } : {}), ...(Number(row.tool_calls_reported) ? { toolCalls: Number(row.tool_calls) } : {}), runtimeMs: Number(row.runtime_ms), retry: Boolean(row.is_retry), forcedCycle: Boolean(row.is_forced_cycle), createdAt: date(row.created_at) }; }
 function toBudget(row: Row): AgentBudgetEntity { return { id: text(row.id), projectId: text(row.project_id), scope: row.scope_type as AgentBudgetEntity["scope"], scopeId: text(row.scope_id), action: row.action as AgentBudgetEntity["action"], limits: agentBudgetLimitsSchema.parse(typeof row.limits_json === "string" ? JSON.parse(row.limits_json) : row.limits_json), createdAt: date(row.created_at), updatedAt: date(row.updated_at) }; }
 function createAgentBudgetRepository(db: DatabasePort): AgentBudgetRepository {
   return {

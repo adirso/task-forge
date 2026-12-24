@@ -463,7 +463,7 @@ export default function App() {
             <span className="task-total">{view === "board" ? boardTasks.length : visibleTasks.length} {view === "board" ? boardTasks.length === 1 ? "task" : "tasks" : visibleTasks.length === 1 ? "task" : "tasks"}</span>
           </section>}
           {view === "automations" && <AutomationsPage key={currentProject?.id} project={currentProject} users={assignableUsers(allUsers)} phases={phases} />}
-          {view === "dashboard" && <ProjectDashboardPage project={currentProject} />}
+          {view === "dashboard" && <ProjectDashboardPage project={currentProject} canManage={user.role === "ADMIN" || currentProject.ownerId === user.id} />}
           <section className={`content-area${view === "automations" ? " automations-hidden" : ""}${view === "dashboard" ? " dashboard-hidden" : ""}`}>
             {view === "phases" ? <PhasesPage project={currentProject} phases={phases} onChange={({ phases: updated, deletedPhaseId, taskAction, targetPhaseId }) => {
               setPhases(updated);

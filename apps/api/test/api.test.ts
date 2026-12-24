@@ -871,7 +871,7 @@ test("agent usage is idempotent, aggregated, visible, and enforces scoped budget
   assert.equal(duplicate.json().created, false);
   const runUsage = await app.inject({ method: "GET", url: `/api/runs/${runId}/usage`, headers: { authorization: `Bearer ${runToken}` } });
   assert.equal(runUsage.statusCode, 200, runUsage.body);
-  assert.deepEqual(runUsage.json().usage.total, { inputTokens: 8, outputTokens: 4, totalTokens: 12, costMicros: 2500, toolCalls: 3, runtimeMs: 900, retries: 0, forcedCycles: 0, runCount: 1, eventCount: 1 });
+  assert.deepEqual(runUsage.json().usage.total, { inputTokens: 8, outputTokens: 4, totalTokens: 12, costMicros: 2500, toolCalls: 3, runtimeMs: 900, retries: 0, forcedCycles: 0, runCount: 1, eventCount: 1, tokenEvents: 1, costEvents: 1, toolCallEvents: 1 });
   assert.equal(runUsage.json().usage.byProvider[0].key, "fake");
   const report = await app.inject({ method: "GET", url: `/api/projects/${projectId}/agent-usage?phaseId=${phaseId}&model=deterministic`, headers: { authorization: `Bearer ${jwtToken}` } });
   assert.equal(report.statusCode, 200, report.body);

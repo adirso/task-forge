@@ -835,6 +835,17 @@ export const migrations: readonly Migration[] = [
       if (dialect === "sqlite") await adapter.run("PRAGMA foreign_keys = ON", []);
     },
   },
+  {
+    version: "0036_agent_usage_reported",
+    async up(executor, dialect) {
+      // Earlier releases stored 0 when a provider reported nothing, so only a non-zero value proves a report.
+      const flags = [["tokens_reported", "input_tokens + output_tokens"], ["cost_reported", "cost_micros"], ["tool_calls_reported", "tool_calls"]] as const;
+      for (const [column, value] of flags) {
+        if (!(await hasColumn(executor, dialect, "agent_usage_events", column))) await executor.run(`ALTER TABLE agent_usage_events ADD COLUMN ${column} INTEGER NOT NULL DEFAULT 0`, []);
+        await executor.run(`UPDATE agent_usage_events SET ${column} = 1 WHERE ${value} > 0`, []);
+      }
+    },
+  },
 ];
 
 async function validateMigrationLedger(adapter: Adapter, registry: readonly Migration[]) {
