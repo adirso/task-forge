@@ -9,6 +9,7 @@ apps/
   api/        Fastify API, SQLite/MySQL schema, seed, integration tests
   web/        React/Vite client
   smithy/     Optional signed Beta runner for configured agent commands
+  mcp/        Optional MCP server that gives agents typed TaskForge tools
 packages/
   contracts/  Shared Zod validation and TypeScript domain types
 e2e/          Playwright browser regression tests
@@ -47,6 +48,7 @@ Workspace-specific commands use npm's workspace flag, for example `npm test -w @
 - `apps/api` is a Fastify transport layer over application services, repositories, and the SQLite/MySQL database adapters.
 - `packages/contracts` contains shared Zod schemas and TypeScript contracts used by API and web.
 - `apps/smithy` is an optional loopback runner. It receives signed webhooks and executes operator-configured commands; the API never launches provider processes.
+- `apps/mcp` is an optional stdio [MCP server](MCP.md). It calls the API with the agent's token and makes no authorization decisions of its own.
 - `apps/api/src/db/database.ts` applies ordered, ledgered migrations at startup.
 
 Keep SQL and driver-specific behavior in repositories, authorization and orchestration in application services, and request parsing/response presentation in routes.

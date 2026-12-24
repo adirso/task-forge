@@ -128,6 +128,8 @@ Open `http://192.168.1.140:5173`. Only the web app is shared: the API and Smithy
 | **How it works** | Copy a ready-made prompt from any task | Agents claim and update tasks with a token | Runs Claude, Codex, Cursor, or your own command when a task is ready |
 | **Setup** | None | Create an agent in **Settings > Agents** | See below |
 
+Agents that support MCP can use the optional [MCP server](docs/MCP.md) instead of calling the API by hand.
+
 <details>
 <summary><b>⚒️ Set up Smithy</b></summary>
 <br>
@@ -187,6 +189,6 @@ npm run typecheck && npm run build && npm test
 
 <div align="center">
 
-[Development](docs/DEVELOPMENT.md) · [Deployment](docs/DEPLOYMENT.md) · [Agent delivery](docs/AGENT_DELIVERY.md) · [API](docs/API.md) · [Delivery Monitor](docs/DELIVERY_MONITOR_RUNBOOK.md) · [Agent guide](AGENTS.md) · [MIT License](LICENSE)
+[Development](docs/DEVELOPMENT.md) · [Deployment](docs/DEPLOYMENT.md) · [Agent delivery](docs/AGENT_DELIVERY.md) · [API](docs/API.md) · [MCP server](docs/MCP.md) · [Delivery Monitor](docs/DELIVERY_MONITOR_RUNBOOK.md) · [Agent guide](AGENTS.md) · [MIT License](LICENSE)
 
 </div>
