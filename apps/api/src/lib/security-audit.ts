@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { db } from "../db/database.js";
+import { rateLimited, type RateLimitDecision } from "./rate-limit.js";
 
 /** Records only routing metadata; credentials and request bodies never enter the audit record. */
 export async function recordSecurityAudit(input: { action: string; outcome: "success" | "failure" | "throttled"; ip: string; account?: string | null; userId?: string | null }) {
@@ -15,4 +16,11 @@ export async function audited<T>(event: Audit, work: () => Promise<T>, details: 
   try { result = await work(); } catch (error) { await recordSecurityAudit({ ...event, outcome: "failure" }); throw error; }
   await recordSecurityAudit({ ...event, ...details(result), outcome: "success" });
   return result;
+}
+
+/** Refuse a throttled request. The record is saved before the response, so it exists once the caller sees the refusal. */
+export async function throttled(reply: Parameters<typeof rateLimited>[0], decision: RateLimitDecision, event: Audit) {
+  if (decision.allowed) return false;
+  await recordSecurityAudit({ ...event, outcome: "throttled" });
+  return rateLimited(reply, decision);
 }

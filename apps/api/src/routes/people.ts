@@ -7,8 +7,7 @@ import type { RequestContext, TokenScope } from "../application/context.js";
 import { db } from "../db/database.js";
 import { createUnitOfWork } from "../infrastructure/database.js";
 import { createJwt, hashToken } from "../lib/auth.js";
-import { rateLimited } from "../lib/rate-limit.js";
-import { audited, recordSecurityAudit } from "../lib/security-audit.js";
+import { audited, throttled } from "../lib/security-audit.js";
 
 type Params = { id: string };
 
@@ -28,7 +27,7 @@ export async function peopleRoutes(app: FastifyInstance) {
     async (request: FastifyRequest<P>, reply: import("fastify").FastifyReply) => {
       const event = { action: name, ip: request.ip, userId: request.authUser.id };
       const key = `people:${request.authUser.id}`;
-      if (rateLimited(reply, app.securityRateLimiter.check(key))) { await recordSecurityAudit({ ...event, outcome: "throttled" }); return reply; }
+      if (await throttled(reply, app.securityRateLimiter.check(key), event)) return reply;
       app.securityRateLimiter.failure(key);
       const result = await audited(event, () => work(request), (value) => ({ account: account(value) }));
       return reply.code(status).send(status === 204 ? undefined : result);

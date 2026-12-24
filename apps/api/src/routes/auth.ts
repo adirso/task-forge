@@ -8,7 +8,7 @@ import { accountService } from "./people.js";
 import { createJwt } from "../lib/auth.js";
 import { RateLimiter, rateLimited } from "../lib/rate-limit.js";
 import { config } from "../config.js";
-import { audited, recordSecurityAudit } from "../lib/security-audit.js";
+import { audited, recordSecurityAudit, throttled } from "../lib/security-audit.js";
 
 const service = new AuthApplicationService(createUnitOfWork(db), { compare: bcrypt.compare }, { issue: createJwt });
 const context = (request: { authUser: { id: string; kind: import("@taskforge/contracts").UserKind; role: "ADMIN" | "MEMBER"; name: string; tokenScopes: string[] | null } }) => ({ actor: { userId: request.authUser.id, kind: request.authUser.kind, role: request.authUser.role, name: request.authUser.name, tokenScopes: (request.authUser.tokenScopes ?? null) as import("../application/context.js").TokenScope[] | null } });
@@ -58,13 +58,13 @@ export async function authRoutes(app: FastifyInstance) {
   });
   app.post("/links/accept", { schema: { tags: ["Auth"], summary: "Set a password with an invite or reset link, and sign in" } }, async (request, reply) => {
     const input = accountLinkAcceptSchema.parse(request.body);
-    if (rateLimited(reply, linkLimiter.check(request.ip))) { await recordSecurityAudit({ action: "account_link_used", outcome: "throttled", ip: request.ip }); return reply; }
+    if (await throttled(reply, linkLimiter.check(request.ip), { action: "account_link_used", ip: request.ip })) return reply;
     return audited({ action: "account_link_used", ip: request.ip }, () => guarded(linkLimiter, request.ip, () => accountService.acceptLink(input)), ({ user }) => ({ account: user.email, userId: user.id }));
   });
   app.post("/password", { preHandler: app.authenticate, schema: { tags: ["Auth"], summary: "Change your own password and end your other sessions" } }, async (request, reply) => {
     const input = passwordChangeSchema.parse(request.body);
     const { id: userId, email: account } = request.authUser;
-    if (rateLimited(reply, passwordLimiter.check(userId))) { await recordSecurityAudit({ action: "password_changed", outcome: "throttled", ip: request.ip, account, userId }); return reply; }
+    if (await throttled(reply, passwordLimiter.check(userId), { action: "password_changed", ip: request.ip, account, userId })) return reply;
     return audited({ action: "password_changed", ip: request.ip, account, userId }, () => guarded(passwordLimiter, userId, () => accountService.changePassword(context(request), input)));
   });
   app.get("/me", { preHandler: app.authenticate, schema: { tags: ["Auth"], summary: "Get the authenticated user" } }, async (request) => ({ user: await service.currentUser(context(request)) }));
