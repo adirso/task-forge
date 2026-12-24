@@ -33,7 +33,8 @@ export const DEFAULT_SANDBOX_POLICY: Readonly<SandboxPolicy> = Object.freeze({
   memoryMb: 4_096,
   runtimeMs: 30 * 60_000,
   maxProcesses: 64,
-  maxOutputBytes: 5 * 1024 * 1024,
+  // Codex JSON events carry the full output of every command it runs.
+  maxOutputBytes: 20 * 1024 * 1024,
 });
 
 export const DISABLED_SANDBOX_POLICY: Readonly<SandboxPolicy> = Object.freeze({

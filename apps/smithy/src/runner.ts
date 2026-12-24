@@ -4,6 +4,7 @@ import { promisify } from "node:util";
 import type { ProviderConfig, ProviderLabel } from "./config.js";
 import { ApiClient } from "./api.js";
 import { executeCommand, providerEnvironment } from "./command.js";
+import { createLogFormatter, parseProviderUsage } from "./provider-output.js";
 import { redact, verifySignature } from "./security.js";
 import type { JobStore } from "./store.js";
 import { MemoryJobStore } from "./store.js";
@@ -63,20 +64,6 @@ async function branchChanges(cwd: string): Promise<{ files: string[]; added: str
   return null;
 }
 const artifactData = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("base64");
-
-type ProviderUsage = { inputTokens: number; outputTokens: number; costMicros: number; toolCalls: number };
-export function parseProviderUsage(output: string): ProviderUsage {
-  const total: ProviderUsage = { inputTokens: 0, outputTokens: 0, costMicros: 0, toolCalls: 0 };
-  for (const line of output.split(/\r?\n/)) {
-    const match = line.match(/^TASKFORGE_USAGE\s*[:=]\s*(\{.*\})\s*$/);
-    if (!match) continue;
-    try {
-      const value = JSON.parse(match[1]!) as Record<string, unknown>;
-      for (const key of Object.keys(total) as Array<keyof ProviderUsage>) { const amount = Number(value[key] ?? 0); if (Number.isSafeInteger(amount) && amount >= 0) total[key] += amount; }
-    } catch { /* Malformed optional provider metrics are ignored, never logged. */ }
-  }
-  return total;
-}
 
 /** The operator's command for a requested model, or the provider default when that model is not configured here. */
 function selectModel(config: ProviderConfig, requested: string | null): { cmd: string; model: string | undefined } {
@@ -368,12 +355,16 @@ export class SmithyRunner {
         return;
       }
       const startedAt = this.now();
+      const logOutput = (stream: "stdout" | "stderr", content: string) => {
+        const text = redact(content.trim()).slice(0, 1_000).trim();
+        if (text) appendLog(stream, "output", text);
+      };
+      const stdoutLog = createLogFormatter((text) => logOutput("stdout", text));
       const result = await this.execute(cmd, prompt, cwd, undefined, (stream, chunk) => {
-        const text = redact(chunk.trim()).slice(0, 1_000).trim();
-        if (!text) return;
-        appendLog(stream, "output", text);
+        if (stream === "stdout") stdoutLog.write(chunk); else logOutput(stream, chunk);
       }, controller.signal, providerEnvironment(process.env, { token: runCredential.token, apiUrl: this.apiUrl, runId, taskId: task.id, projectId: context.project.id ?? projectKey }, this.sandboxPolicy.environmentAllow), this.sandboxPolicy);
-      const metrics = parseProviderUsage(`${result.stdout}\n${result.stderr}`);
+      stdoutLog.end();
+      const metrics = parseProviderUsage(result.stdout, result.stderr);
       const usageResponse = await api.request(`/api/runs/${runId}/usage`, { method: "POST", body: JSON.stringify({ eventId: `${event.id}:${job.attemptCount + 1}`, provider: job.provider, model: model ?? "unspecified", ...metrics, runtimeMs: Math.max(0, this.now() - startedAt) }) }) as { budgetDecisions?: Array<{ action?: string }> };
       if (usageResponse.budgetDecisions?.some((decision) => decision.action === "PAUSE")) { controlSuperseded = true; controller.abort(); throw new Error("Agent usage budget paused this run"); }
       if (leaseLost) throw new Error("Run lease was lost; provider execution was stopped and recovery will resume the existing run");

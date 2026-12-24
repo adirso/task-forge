@@ -65,7 +65,7 @@ export class DashboardApplicationService implements DashboardService {
         repositories.reporting.trackedTimeByProject(projectIds, this.now()),
         repositories.reporting.listMyOpenTasks(context.actor.userId, 30),
         repositories.reporting.listStuckTasks(projectIds, cutoff, 20),
-        Promise.all(projectIds.map(async (projectId) => [projectId, repositories.agentUsage ? await repositories.agentUsage.totals({ projectId }) : { inputTokens: 0, outputTokens: 0, totalTokens: 0, costMicros: 0, toolCalls: 0, runtimeMs: 0, retries: 0, forcedCycles: 0, runCount: 0, eventCount: 0 }] as const)),
+        Promise.all(projectIds.map(async (projectId) => [projectId, repositories.agentUsage ? await repositories.agentUsage.totals({ projectId }) : { inputTokens: 0, outputTokens: 0, totalTokens: 0, costMicros: 0, toolCalls: 0, runtimeMs: 0, retries: 0, forcedCycles: 0, runCount: 0, eventCount: 0, tokenEvents: 0, costEvents: 0, toolCallEvents: 0 }] as const)),
       ]);
       const countsByProject = new Map<string, Map<TaskStatus, number>>();
       for (const count of counts) {

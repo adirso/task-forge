@@ -128,14 +128,15 @@ export const agentRunInterventionSchema = z.object({
   if (["REQUEST_INPUT", "ANSWER"].includes(value.action) && !value.input) context.addIssue({ code: "custom", path: ["input"], message: "input is required for this intervention" });
 });
 
+/** Leave a counter out when the provider does not report it; zero means it reported zero. */
 export const agentUsageEventInputSchema = z.object({
   eventId: z.string().trim().min(1).max(180),
   provider: z.string().trim().min(1).max(64),
   model: z.string().trim().min(1).max(120),
-  inputTokens: z.number().int().nonnegative().max(1_000_000_000).default(0),
-  outputTokens: z.number().int().nonnegative().max(1_000_000_000).default(0),
-  costMicros: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).default(0),
-  toolCalls: z.number().int().nonnegative().max(1_000_000).default(0),
+  inputTokens: z.number().int().nonnegative().max(1_000_000_000).optional(),
+  outputTokens: z.number().int().nonnegative().max(1_000_000_000).optional(),
+  costMicros: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).optional(),
+  toolCalls: z.number().int().nonnegative().max(1_000_000).optional(),
   runtimeMs: z.number().int().nonnegative().max(86_400_000).default(0),
 });
 export type AgentUsageEventInput = z.infer<typeof agentUsageEventInputSchema>;
@@ -157,7 +158,8 @@ export type AgentBudgetScope = z.infer<typeof agentBudgetScopeSchema>;
 export type AgentBudgetAction = z.infer<typeof agentBudgetActionSchema>;
 export type AgentBudgetLimits = z.infer<typeof agentBudgetLimitsSchema>;
 export type AgentBudgetUpsert = z.infer<typeof agentBudgetUpsertSchema>;
-export interface AgentUsageTotals { inputTokens: number; outputTokens: number; totalTokens: number; costMicros: number; toolCalls: number; runtimeMs: number; retries: number; forcedCycles: number; runCount: number; eventCount: number; }
+/** `eventCount` is every recorded attempt; the `*Events` counts are the attempts that reported that counter. */
+export interface AgentUsageTotals { inputTokens: number; outputTokens: number; totalTokens: number; costMicros: number; toolCalls: number; runtimeMs: number; retries: number; forcedCycles: number; runCount: number; eventCount: number; tokenEvents: number; costEvents: number; toolCallEvents: number; }
 export interface AgentUsageBreakdown extends AgentUsageTotals { key: string; }
 export interface AgentUsageReport { total: AgentUsageTotals; byRun: AgentUsageBreakdown[]; byTask: AgentUsageBreakdown[]; byPhase: AgentUsageBreakdown[]; byProject: AgentUsageBreakdown[]; byProvider: AgentUsageBreakdown[]; byModel: AgentUsageBreakdown[]; }
 export interface AgentBudget { id: string; projectId: string; scope: AgentBudgetScope; scopeId: string; action: AgentBudgetAction; limits: AgentBudgetLimits; createdAt: string; updatedAt: string; }

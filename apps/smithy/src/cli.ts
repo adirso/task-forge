@@ -2,7 +2,7 @@ import { createInterface } from "node:readline/promises";
 import { stdin as input, stdout as output } from "node:process";
 import path from "node:path";
 import { defaultEnvFile, readProviders, writeProviders, type SmithyProviderValues } from "./env-file.js";
-import { HEADLESS_PROVIDER_COMMANDS } from "./config.js";
+import { HEADLESS_PROVIDER_COMMANDS, upgradeHeadlessCommand } from "./config.js";
 
 const labels = ["claude", "codex", "cursor", "other"] as const;
 function option(args: string[], name: string): string | undefined {
@@ -44,7 +44,8 @@ async function configure(file: string): Promise<void> {
       const name = selected === "other" ? await promptRequired(rl, "Custom provider label") : selected;
       if (!/^[a-z][a-z0-9_-]{0,63}$/i.test(name)) throw new Error("Provider label must start with a letter and contain only letters, numbers, '_' or '-'.");
       const current = providers[name];
-      const cmd = current?.cmd ?? HEADLESS_PROVIDER_COMMANDS[name];
+      const cmd = current ? upgradeHeadlessCommand(name, current.cmd) : HEADLESS_PROVIDER_COMMANDS[name];
+      if (current && cmd !== current.cmd) console.log("The command will be updated so Smithy can read token usage from the provider.");
       if (!cmd) {
         // Custom providers deliberately require an explicit operator-owned command.
         throw new Error("Command template (use {prompt}) is required for custom providers");

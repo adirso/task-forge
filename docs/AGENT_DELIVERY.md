@@ -20,9 +20,21 @@ Model labels are provider-neutral. Map them to commands in Smithy with an option
 
 ## Agent usage and budgets
 
-Smithy records wall-clock runtime for every provider attempt. Provider-neutral commands can additionally emit one or more single-line `TASKFORGE_USAGE: {"inputTokens":100,"outputTokens":20,"costMicros":5000,"toolCalls":3}` envelopes; Smithy aggregates valid non-negative counters and submits one idempotent event before the run completion callback. Set the optional provider `model` label in `SMITHY_PROVIDERS` to group usage by model. Retries and operator-forced delivery cycles are derived by TaskForge from durable run state rather than trusted provider input.
+Smithy records wall-clock runtime for every provider attempt, and reads usage from the provider's own JSON output:
 
-Authenticated project members can inspect current or historical aggregates with `GET /api/projects/:projectId/agent-usage`, optionally filtered by `phaseId`, `taskId`, `provider`, or `model`; per-run history is available at `GET /api/runs/:runId/usage` and project totals appear on the dashboard. Project owners and administrators configure project, phase, or task limits through `/api/projects/:projectId/agent-budgets/:scope/:scopeId`. `WARN` records an audit event, `PAUSE` fences the active run and revokes its credential, and `BLOCK` prevents new runs and claims after the limit is reached. Usage events remain immutable, and retrying the same run/event identifier never charges it twice.
+| Provider command | Tokens | Cost | Tool calls |
+|---|---|---|---|
+| `claude -p … --output-format json` | Yes, including subagents | Yes, Claude Code's own estimate | Not reported |
+| `codex exec … --json` | Yes | Not reported | Commands, file changes, MCP calls, and web searches |
+| `cursor-agent -p … --output-format json` | Yes | Not reported | Not reported |
+
+These flags are part of the default commands. **Setups created before 0.1.38 keep their old command**, so add the flag to each `cmd` (and each command in `models`), or run `npm run configure -w @taskforge/smithy`, edit the provider, and save. That updates a `cmd` that still matches the old default. Codex's JSON includes the full output of its commands, so also raise `maxOutputBytes` in `SMITHY_SANDBOX_POLICY` to `20971520` if you set it. Agent logs still show readable text.
+
+Input tokens include cached input, so totals can look large. A value the provider does not report is shown as unavailable, never as zero or a guess. That includes a run stopped before the provider prints its final report. Because a limit cannot count what was not reported, a cost limit has no effect on Codex or Cursor runs; use a token or runtime limit for them.
+
+Custom commands can print one or more single-line `TASKFORGE_USAGE: {"inputTokens":100,"outputTokens":20,"costMicros":5000,"toolCalls":3}` envelopes. Smithy adds up valid non-negative counters; leave out any you cannot measure. When these lines are present, they replace the provider's own report, so usage is never counted twice. Smithy submits one idempotent event per attempt before the run completion callback. Set the optional provider `model` label in `SMITHY_PROVIDERS` to group usage by model. Retries and operator-forced delivery cycles are derived by TaskForge from durable run state rather than trusted provider input.
+
+Authenticated project members can inspect current or historical aggregates with `GET /api/projects/:projectId/agent-usage`, optionally filtered by `phaseId`, `taskId`, `provider`, or `model`; per-run history is available at `GET /api/runs/:runId/usage` and project totals appear on the dashboard. In usage totals, `tokenEvents`, `costEvents`, and `toolCallEvents` count the attempts that reported each value, out of `eventCount`. Project owners and administrators manage project, phase, and task limits on the project **Dashboard** under **Agent usage and budgets**, or through `/api/projects/:projectId/agent-budgets/:scope/:scopeId`; other members can view them. `WARN` records an audit event, `PAUSE` fences the active run and revokes its credential, and `BLOCK` prevents new runs and claims after the limit is reached. Usage events remain immutable, and retrying the same run/event identifier never charges it twice.
 
 ## Agent evidence and provenance
 

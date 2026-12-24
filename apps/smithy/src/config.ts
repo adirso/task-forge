@@ -1,14 +1,26 @@
 import { parseSandboxPolicy, type SandboxPolicy } from "./sandbox.js";
 
-/** Provider names are routing labels; Smithy does not contain provider-specific code. */
+/** Provider names are routing labels; only output parsing (provider-output.ts) knows provider formats. */
 export type ProviderLabel = string;
 
 /** Headless-safe defaults used by the configurator and integration matrix. */
 export const HEADLESS_PROVIDER_COMMANDS: Readonly<Record<string, string>> = Object.freeze({
+  claude: "claude -p --permission-mode auto --output-format json {prompt}",
+  codex: "codex exec --approve-for-me --json {prompt}",
+  cursor: "cursor-agent -p --force --trust --output-format json {prompt}",
+});
+
+/** Defaults from before Smithy read usage from provider output. */
+const PREVIOUS_HEADLESS_COMMANDS: Readonly<Record<string, string>> = {
   claude: "claude -p --permission-mode auto {prompt}",
   codex: "codex exec --approve-for-me {prompt}",
   cursor: "cursor-agent -p --force --trust {prompt}",
-});
+};
+
+/** Move an untouched earlier default to the current one; commands an operator changed are kept. */
+export function upgradeHeadlessCommand(label: string, cmd: string) {
+  return Object.hasOwn(PREVIOUS_HEADLESS_COMMANDS, label) && PREVIOUS_HEADLESS_COMMANDS[label] === cmd ? HEADLESS_PROVIDER_COMMANDS[label]! : cmd;
+}
 
 export interface ProviderConfig {
   cmd: string;

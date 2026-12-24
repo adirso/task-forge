@@ -1,4 +1,4 @@
-import { DEFAULT_AGENT_WORKFLOW, DEFAULT_DEPENDENCY_RESOLUTION_STATUSES, TASK_STATUSES, type ActivityEvent, type AgentArtifact, type AgentCapabilityProfile, type AgentOpsEntry, type AgentPlan, type AgentPlanDecision, type AgentRoutingRequest, type AgentRunIntervention, type ApiTokenMetadata, type Attachment, type AuthResponse, type Automation, type AutomationCopy, type AutomationCopyResult, type AutomationCreate, type AutomationUpdate, type DashboardSummary, type DeliveryMonitorHealth, type InboxItem, type Notification, type PageInfo, type Phase, type Project, type ProjectArchiveFilter, type Tag, type Task, type TaskCreate, type TaskNote, type TaskSearchResult, type TaskUpdate, type User, type WebhookDelivery, type WebhookDeliveryStatus } from "@taskforge/contracts";
+import { DEFAULT_AGENT_WORKFLOW, DEFAULT_DEPENDENCY_RESOLUTION_STATUSES, TASK_STATUSES, type ActivityEvent, type AgentArtifact, type AgentBudget, type AgentBudgetScope, type AgentBudgetUpsert, type AgentCapabilityProfile, type AgentOpsEntry, type AgentPlan, type AgentPlanDecision, type AgentRoutingRequest, type AgentUsageReport, type AgentUsageTotals, type AgentRunIntervention, type ApiTokenMetadata, type Attachment, type AuthResponse, type Automation, type AutomationCopy, type AutomationCopyResult, type AutomationCreate, type AutomationUpdate, type DashboardSummary, type DeliveryMonitorHealth, type InboxItem, type Notification, type PageInfo, type Phase, type Project, type ProjectArchiveFilter, type Tag, type Task, type TaskCreate, type TaskNote, type TaskSearchResult, type TaskUpdate, type User, type WebhookDelivery, type WebhookDeliveryStatus } from "@taskforge/contracts";
 
 export interface AgentRun {
   id: string; taskId: string; projectId: string; requestedById: string; executedById: string | null; kind: "IMPLEMENTATION" | "REVIEW" | "RE_REVIEW" | "FIX";
@@ -53,6 +53,8 @@ const MOCK_AGENT: User = {
   capabilityProfile: { provider: "codex", model: "gpt-5", skills: ["typescript", "ui"], taskTypes: ["FEATURE", "BUG", "UPDATE"], repositories: ["github.com/example/mobile-refresh"], maxConcurrency: 3, availability: "AVAILABLE", health: "HEALTHY" },
   createdAt: MOCK_NOW,
 };
+const MOCK_USAGE: AgentUsageTotals = { inputTokens: 18240, outputTokens: 6110, totalTokens: 24350, costMicros: 384000, toolCalls: 47, runtimeMs: 926000, retries: 1, forcedCycles: 0, runCount: 4, eventCount: 5, tokenEvents: 5, costEvents: 3, toolCallEvents: 2 };
+let mockBudgets: AgentBudget[] = [];
 let mockProjects: Project[] = [{
   id: "p_mobile",
   key: "MOB",
@@ -212,7 +214,7 @@ function mockDashboardSummary(): DashboardSummary {
       cancelledTaskCount: byStatus("CANCELLED").length,
       nonDonePhaseCount: mockPhases.filter((phase) => mockTasks.some((task) => task.phaseId === phase.id && !["DONE", "CANCELLED"].includes(task.status))).length,
       trackedTimeSeconds: mockTasks.reduce((sum, task) => sum + Object.values(task.statusDurations ?? {}).reduce((taskSum, seconds) => taskSum + seconds, 0), 0),
-      agentUsage: { inputTokens: 18240, outputTokens: 6110, totalTokens: 24350, costMicros: 384000, toolCalls: 47, runtimeMs: 926000, retries: 1, forcedCycles: 0, runCount: 4, eventCount: 5 },
+      agentUsage: MOCK_USAGE,
     }],
     myTasks: mockTasks.filter((task) => task.assigneeId === MOCK_USER.id).map(toSummaryTask),
     stuckTasks: mockTasks.filter((task) => task.status === "IN_PROGRESS").map(toSummaryTask),
@@ -434,6 +436,16 @@ async function mockRequest<T>(path: string, options: Options = {}): Promise<T> {
   if (/^\/users\/[^/]+\/webhook-secret\/rotate$/.test(pathname) && method === "POST") return { user: { ...MOCK_AGENT, webhookSecretConfigured: true }, webhookSecret: "whsec_mock_rotated" } as T;
   if (pathname === "/users/webhook-deliveries" && method === "GET") return { deliveries: [] } as T;
   if (/^\/users\/webhook-deliveries\/[^/]+\/retry$/.test(pathname) && method === "POST") throw new ApiError("Mock delivery not found", 404);
+  if (/^\/projects\/[^/]+\/agent-usage$/.test(pathname) && method === "GET") return { usage: { total: MOCK_USAGE, byRun: [], byTask: [], byPhase: [], byProject: [], byProvider: [], byModel: [] } } as T;
+  if (/^\/projects\/[^/]+\/agent-budgets$/.test(pathname) && method === "GET") return { budgets: mockBudgets } as T;
+  if (/^\/projects\/[^/]+\/agent-budgets\/[^/]+\/[^/]+$/.test(pathname)) {
+    const [, , projectId, , scope, scopeId] = pathname.split("/") as [string, string, string, string, AgentBudgetScope, string];
+    mockBudgets = mockBudgets.filter((budget) => budget.scope !== scope || budget.scopeId !== scopeId);
+    if (method === "DELETE") return undefined as T;
+    const budget: AgentBudget = { id: `${scope}-${scopeId}`, projectId, scope, scopeId, ...(options.body as AgentBudgetUpsert), createdAt: MOCK_NOW, updatedAt: MOCK_NOW };
+    mockBudgets = [...mockBudgets, budget];
+    return { budget } as T;
+  }
   if (pathname === "/delivery-monitor/health" && method === "GET") return { monitor: { status: "healthy", lastSweepAt: MOCK_NOW, activeLeaseCount: 1, processedCount: 12, nextRetryAt: new Date(Date.now() + 45_000).toISOString(), failures: [{ runId: "00000000-0000-4000-8000-000000000001", taskId: "00000000-0000-4000-8000-000000000004", pullRequestUrl: "https://github.com/example/mobile-refresh/pull/4", retryCount: 1, nextRetryAt: new Date(Date.now() + 45_000).toISOString(), lastObservedAt: MOCK_NOW, state: "OPEN", errorCategory: "RATE_LIMIT" }] }, activeLeases: [{ runId: "00000000-0000-4000-8000-000000000001", ownerId: "smithy-demo", acquiredAt: MOCK_NOW, expiresAt: new Date(Date.now() + 90_000).toISOString() }] } as T;
 
   // Mutations used by settings and project management can no-op in mock mode.
@@ -580,5 +592,9 @@ export const api = {
   claimTask: (projectId: string, opts?: { phaseId?: string | null; priority?: string }) => request<{ task: Task }>(`/projects/${projectId}/tasks/claim`, { method: "POST", body: opts ?? {} }),
   inbox: () => request<{ items: InboxItem[] }>("/inbox"),
   dashboardSummary: () => request<DashboardSummary>("/dashboard/summary"),
+  agentUsage: (projectId: string) => request<{ usage: AgentUsageReport }>(`/projects/${projectId}/agent-usage`),
+  agentBudgets: (projectId: string) => request<{ budgets: AgentBudget[] }>(`/projects/${projectId}/agent-budgets`),
+  saveAgentBudget: (projectId: string, scope: AgentBudgetScope, scopeId: string, input: AgentBudgetUpsert) => request<{ budget: AgentBudget }>(`/projects/${projectId}/agent-budgets/${scope}/${scopeId}`, { method: "PUT", body: input }),
+  deleteAgentBudget: (projectId: string, scope: AgentBudgetScope, scopeId: string) => request<void>(`/projects/${projectId}/agent-budgets/${scope}/${scopeId}`, { method: "DELETE" }),
   deliveryMonitorHealth: () => request<{ monitor: DeliveryMonitorHealth; activeLeases: Array<{ runId: string; ownerId: string; acquiredAt: string; expiresAt: string }> }>("/delivery-monitor/health"),
 };
