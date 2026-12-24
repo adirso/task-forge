@@ -1,4 +1,4 @@
-import type { AgentArtifactMetadata, AgentArtifactType, AgentBudget, AgentCapabilityProfile, AgentContextPack, AgentPlanItem, AgentPlanStatus, AgentRunControlState, AgentRunEscalationStatus, AgentRunInterventionAction, AgentUsageEventInput, AgentWorkflow, DependencyResolutionStatus, ProjectEscalationPolicy, ProjectMergeTarget, ProjectReviewPolicy, PullRequestState, TaskPriority, TaskStatus, TaskType, UserKind, UserRole, WebhookDeliveryStatus, WebhookEventType, InboxItem } from "@taskforge/contracts";
+import type { AgentArtifactMetadata, AgentArtifactType, AgentBudget, AgentCapabilityProfile, AgentContextPack, AgentPlanItem, AgentPlanStatus, AgentRunControlState, AgentRunEscalationStatus, AgentRunInterventionAction, AgentUsageEventInput, AgentWorkflow, DependencyResolutionStatus, ProjectEscalationPolicy, ProjectMergeTarget, ProjectReviewPolicy, PullRequestState, TaskPriority, TaskStatus, TaskType, UserKind, UserRole, WebhookDeliveryStatus, WebhookEventType, AlertChannelId, InboxItem } from "@taskforge/contracts";
 
 export interface UserEntity {
   id: string;
@@ -232,6 +232,27 @@ export interface InboxEntryEntity extends Omit<InboxItem, "id" | "reason"> {
   /** Run, plan, or task id the entry was derived from. */
   sourceId: string;
   assigneeId: string | null;
+}
+
+export interface AlertChannelEntity {
+  channel: AlertChannelId;
+  credentialCiphertext: string;
+  accountId: string;
+  accountName: string;
+  publicUrl: string;
+  updatedAt: string;
+}
+
+export interface AlertSubscriptionEntity {
+  userId: string;
+  channel: AlertChannelId;
+  enabled: boolean;
+  /** Where the channel sends to, such as a chat id. Null until the person connects. */
+  destination: string | null;
+  destinationLabel: string | null;
+  linkCodeHash: string | null;
+  linkExpiresAt: string | null;
+  updatedAt: string;
 }
 
 export interface TaskStatusCountEntity {

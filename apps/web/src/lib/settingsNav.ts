@@ -1,10 +1,10 @@
-export const SETTINGS_TABS = ["account", "appearance", "agents", "integrations", "backup", "agentops"] as const;
+export const SETTINGS_TABS = ["account", "appearance", "alerts", "agents", "integrations", "backup", "agentops"] as const;
 export type SettingsTab = (typeof SETTINGS_TABS)[number];
 
 export const AGENT_DETAIL_TABS = ["identity", "access", "deliveries", "routing", "danger"] as const;
 export type AgentDetailTab = (typeof AGENT_DETAIL_TABS)[number];
 
-const MEMBER_SETTINGS_TABS: readonly SettingsTab[] = ["account", "appearance", "agents"];
+const MEMBER_SETTINGS_TABS: readonly SettingsTab[] = ["account", "appearance", "alerts", "agents"];
 
 export function parseSettingsTab(value: string | null | undefined, isAdmin: boolean): SettingsTab {
   const allowed = isAdmin ? SETTINGS_TABS : MEMBER_SETTINGS_TABS;

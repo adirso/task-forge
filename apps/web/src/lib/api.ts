@@ -1,4 +1,4 @@
-import { DEFAULT_AGENT_WORKFLOW, DEFAULT_DEPENDENCY_RESOLUTION_STATUSES, TASK_STATUSES, type ActivityEvent, type AgentArtifact, type AgentBudget, type AgentBudgetScope, type AgentBudgetUpsert, type AgentCapabilityProfile, type AgentOpsEntry, type AgentPerformanceReport, type AgentPlan, type AgentPlanDecision, type AgentRoutingRequest, type AgentUsageReport, type AgentUsageTotals, type AgentRunIntervention, type ApiTokenMetadata, type Attachment, type AuthResponse, type Automation, type AutomationCopy, type AutomationCopyResult, type AutomationCreate, type AutomationUpdate, type DashboardSummary, type DeliveryMonitorHealth, type InboxItem, type Notification, type PageInfo, type Phase, type Project, type ProjectArchiveFilter, type Tag, type Task, type TaskCreate, type TaskNote, type TaskSearchResult, type TaskUpdate, type User, type WebhookDelivery, type WebhookDeliveryStatus } from "@taskforge/contracts";
+import { DEFAULT_AGENT_WORKFLOW, DEFAULT_DEPENDENCY_RESOLUTION_STATUSES, TASK_STATUSES, type ActivityEvent, type AlertChannelInfo, type AlertChannelInput, type AlertDelivery, type AlertPreferences, type AgentArtifact, type AgentBudget, type AgentBudgetScope, type AgentBudgetUpsert, type AgentCapabilityProfile, type AgentOpsEntry, type AgentPerformanceReport, type AgentPlan, type AgentPlanDecision, type AgentRoutingRequest, type AgentUsageReport, type AgentUsageTotals, type AgentRunIntervention, type ApiTokenMetadata, type Attachment, type AuthResponse, type Automation, type AutomationCopy, type AutomationCopyResult, type AutomationCreate, type AutomationUpdate, type DashboardSummary, type DeliveryMonitorHealth, type InboxItem, type Notification, type PageInfo, type Phase, type Project, type ProjectArchiveFilter, type Tag, type Task, type TaskCreate, type TaskNote, type TaskSearchResult, type TaskUpdate, type User, type WebhookDelivery, type WebhookDeliveryStatus } from "@taskforge/contracts";
 
 export interface AgentRun {
   id: string; taskId: string; projectId: string; requestedById: string; executedById: string | null; kind: "IMPLEMENTATION" | "REVIEW" | "RE_REVIEW" | "FIX";
@@ -254,6 +254,9 @@ async function mockRequest<T>(path: string, options: Options = {}): Promise<T> {
   if (pathname === "/notifications/read-all" && method === "POST") return { updated: mockNotifications.length } as T;
   if (/^\/notifications\/[^/]+\/read$/.test(pathname) && method === "PATCH") return { notification: mockNotifications[0] } as T;
   if (pathname === "/inbox" && method === "GET") return { items: [] } as T;
+  if (pathname === "/alerts" && method === "GET") return { alerts: { channel: "TELEGRAM", available: false, accountName: null, connected: false, destinationLabel: null, enabled: false, lastError: null } } as T;
+  if (pathname === "/alerts/channel" && method === "GET") return { channel: null } as T;
+  if (pathname === "/alerts/deliveries" && method === "GET") return { deliveries: [] } as T;
   if (pathname === "/dashboard/summary" && method === "GET") return mockDashboardSummary() as T;
   if (/^\/projects\/[^/]+$/.test(pathname) && method === "GET") return { project: mockProjects[0] } as T;
   if (/^\/projects\/[^/]+$/.test(pathname) && method === "PATCH") {
@@ -596,6 +599,16 @@ export const api = {
   retryWebhookDelivery: (deliveryId: string) => request<{ delivery: WebhookDelivery }>(`/users/webhook-deliveries/${deliveryId}/retry`, { method: "POST" }),
   claimTask: (projectId: string, opts?: { phaseId?: string | null; priority?: string }) => request<{ task: Task }>(`/projects/${projectId}/tasks/claim`, { method: "POST", body: opts ?? {} }),
   inbox: () => request<{ items: InboxItem[] }>("/inbox"),
+  alerts: () => request<{ alerts: AlertPreferences }>("/alerts"),
+  setAlertsEnabled: (enabled: boolean) => request<{ alerts: AlertPreferences }>("/alerts", { method: "PATCH", body: { enabled } }),
+  startAlertLink: () => request<{ url: string; expiresAt: string }>("/alerts/link", { method: "POST" }),
+  checkAlertLink: () => request<{ alerts: AlertPreferences }>("/alerts/link/check", { method: "POST" }),
+  disconnectAlerts: () => request<{ alerts: AlertPreferences }>("/alerts/link", { method: "DELETE" }),
+  sendTestAlert: () => request<{ sent: true }>("/alerts/test", { method: "POST" }),
+  alertChannel: () => request<{ channel: AlertChannelInfo | null }>("/alerts/channel"),
+  saveAlertChannel: (input: AlertChannelInput) => request<{ channel: AlertChannelInfo }>("/alerts/channel", { method: "PUT", body: input }),
+  removeAlertChannel: () => request<void>("/alerts/channel", { method: "DELETE" }),
+  alertDeliveries: () => request<{ deliveries: AlertDelivery[] }>("/alerts/deliveries"),
   dashboardSummary: () => request<DashboardSummary>("/dashboard/summary"),
   agentPerformance: (projectId: string, range: { from?: string; to?: string }) => request<{ performance: AgentPerformanceReport }>(`/projects/${projectId}/agent-performance?${new URLSearchParams(range)}`),
   agentUsage: (projectId: string) => request<{ usage: AgentUsageReport }>(`/projects/${projectId}/agent-usage`),

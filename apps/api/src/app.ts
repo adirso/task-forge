@@ -9,6 +9,9 @@ import { config } from "./config.js";
 import { db } from "./db/database.js";
 import { createUnitOfWork } from "./infrastructure/database.js";
 import { decryptSecret } from "./lib/token-crypto.js";
+import { AlertDispatcher } from "./application/alert-dispatcher.js";
+import type { AlertChannel } from "./application/alert-service.js";
+import { TelegramChannel } from "./lib/telegram.js";
 import { WebhookDispatcher } from "./lib/webhook.js";
 import { installAuth } from "./lib/auth.js";
 import { authRoutes } from "./routes/auth.js";
@@ -16,6 +19,7 @@ import { projectRoutes } from "./routes/projects.js";
 import { taskRoutes } from "./routes/tasks.js";
 import { userRoutes } from "./routes/users.js";
 import { notificationRoutes } from "./routes/notifications.js";
+import { alertRoutes } from "./routes/alerts.js";
 import { inboxRoutes } from "./routes/inbox.js";
 import { searchRoutes } from "./routes/search.js";
 import { contextRoutes } from "./routes/context.js";
@@ -37,7 +41,7 @@ import { artifactRoutes } from "./routes/artifacts.js";
 import { backupRoutes } from "./routes/backup.js";
 import type { ForceCycleDispatchOptions } from "./lib/force-cycle.js";
 
-export async function buildApp(options: { startWebhookDispatcher?: boolean; forceCycleOptions?: ForceCycleDispatchOptions } = {}) {
+export async function buildApp(options: { startWebhookDispatcher?: boolean; forceCycleOptions?: ForceCycleDispatchOptions; alertChannel?: AlertChannel } = {}) {
   const app = Fastify({ logger: !process.env.TEST, trustProxy: config.trustedProxy });
   app.decorate("securityRateLimiter", new RateLimiter(config.rateLimitWindowMs, config.sensitiveRateLimit, config.rateLimitMaxBackoffMs));
   const webhookDispatcher = new WebhookDispatcher(createUnitOfWork(db), (ciphertext) => decryptSecret(ciphertext, config.tokenEncryptionKey), {
@@ -46,6 +50,10 @@ export async function buildApp(options: { startWebhookDispatcher?: boolean; forc
       info: (details, message) => app.log.info(details, message),
       warn: (details, message) => app.log.warn(details, message),
     },
+  });
+  const alertChannel = options.alertChannel ?? new TelegramChannel();
+  const alertDispatcher = new AlertDispatcher(createUnitOfWork(db), alertChannel, (ciphertext) => decryptSecret(ciphertext, config.tokenEncryptionKey), {
+    logger: { warn: (details, message) => app.log.warn(details, message) },
   });
   let runReaper: ReturnType<typeof setInterval> | null = null;
   await app.register(cors, { origin: config.corsOrigins });
@@ -62,6 +70,8 @@ export async function buildApp(options: { startWebhookDispatcher?: boolean; forc
     app.addHook("onClose", async () => webhookDispatcher.stop());
   }
   if (!process.env.TEST) {
+    app.addHook("onReady", async () => alertDispatcher.start());
+    app.addHook("onClose", async () => alertDispatcher.stop());
     app.addHook("onReady", async () => {
       runReaper = setInterval(() => void expireAgentRuns().catch((error) => app.log.warn({ error }, "agent run expiry sweep failed")), 30_000);
     });
@@ -94,6 +104,7 @@ export async function buildApp(options: { startWebhookDispatcher?: boolean; forc
   await app.register(userRoutes, { prefix: "/api/users" });
   await app.register(notificationRoutes, { prefix: "/api/notifications" });
   await app.register(inboxRoutes, { prefix: "/api/inbox" });
+  await app.register(alertRoutes, { prefix: "/api/alerts", channel: alertChannel });
   await app.register(searchRoutes, { prefix: "/api/search" });
   await app.register(contextRoutes, { prefix: "/api/context" });
   await app.register(phaseRoutes, { prefix: "/api" });

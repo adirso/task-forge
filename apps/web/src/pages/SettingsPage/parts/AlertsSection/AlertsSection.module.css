@@ -1,0 +1,38 @@
+.stack { display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; }
+.card { background: white; border: 1px solid #dfe1e6; border-radius: 10px; box-shadow: 0 2px 5px rgba(9, 30, 66, 0.04); overflow: hidden; }
+.heading { padding: 22px 24px 18px; border-bottom: 1px solid #ebecf0; }
+.heading h2 { margin: 0 0 5px; font-size: 19px; }
+.heading p, .hint { margin: 0; color: #6b778c; font-size: 12px; line-height: 1.5; }
+.headingRow { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; }
+.headingRow > button { flex: 0 0 auto; }
+
+.body { display: grid; justify-items: start; gap: 16px; padding: 20px 24px; }
+.actions { display: flex; flex-wrap: wrap; gap: 10px; }
+.field { display: grid; gap: 7px; width: 100%; color: #42526e; font-size: 12px; font-weight: 650; }
+.field input { width: 100%; min-width: 0; height: 40px; border: 1px solid #dfe1e6; border-radius: 6px; background: white; color: #172b4d; outline: 0; padding: 0 11px; font-size: 13px; }
+.field input:focus { border-color: #8777d9; box-shadow: 0 0 0 3px rgba(101, 84, 192, 0.1); }
+
+.toggle { display: flex; align-items: flex-start; gap: 11px; cursor: pointer; }
+.toggle input { flex: 0 0 auto; width: 18px; height: 18px; margin: 0; accent-color: #6554c0; }
+.toggle span { display: grid; gap: 4px; }
+.toggle strong { color: #172b4d; font-size: 13px; }
+.toggle small { color: #6b778c; font-size: 12px; line-height: 1.45; }
+
+.steps { display: grid; gap: 14px; margin: 0; padding-left: 20px; color: #42526e; font-size: 13px; }
+.steps span { display: block; margin-bottom: 8px; }
+.steps a { width: fit-content; text-decoration: none; }
+.problem { margin: 0; border-radius: 6px; background: #fffae6; color: #7a4b00; padding: 10px 12px; font-size: 12px; line-height: 1.45; }
+
+.deliveries { margin: 0; padding: 0; list-style: none; }
+.deliveries li { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 4px 16px; padding: 12px 24px; border-top: 1px solid #f0f1f3; font-size: 12px; }
+.deliveries li:first-child { border-top: 0; }
+.deliveries strong { color: #172b4d; }
+.deliveries small { grid-row: 2; color: #6b778c; font-size: 11px; }
+.deliveries span { grid-column: 2; grid-row: 1 / span 2; align-self: center; color: #42526e; overflow-wrap: anywhere; }
+.deliveries .failed { color: #bf2600; }
+
+@media (max-width: 860px) {
+  .heading, .body, .deliveries li { padding-left: 18px; padding-right: 18px; }
+  .deliveries li { grid-template-columns: minmax(0, 1fr); }
+  .deliveries small, .deliveries span { grid-column: 1; grid-row: auto; }
+}

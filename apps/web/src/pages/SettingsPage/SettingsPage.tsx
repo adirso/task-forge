@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import type { ApiTokenMetadata } from "@taskforge/contracts";
-import { Activity, Bot, Check, HardDrive, Monitor, Plug, ShieldCheck, UserRound } from "lucide-react";
+import { Activity, BellRing, Bot, Check, HardDrive, Monitor, Plug, ShieldCheck, UserRound } from "lucide-react";
 import { api } from "../../lib/api";
 import { copyText } from "../../lib/clipboard";
 import { type AgentDetailTab, type SettingsTab, parseSettingsTab, readSettingsLocation, writeSettingsLocation } from "../../lib/settingsNav";
@@ -8,6 +8,7 @@ import { AgentOpsPage } from "../AgentOpsPage";
 import { RevealTokenConfirmModal } from "../../components/RevealTokenConfirmModal";
 import { RevokeTokenConfirmModal } from "../../components/RevokeTokenConfirmModal";
 import { AccountSection } from "./parts/AccountSection";
+import { AlertsSection } from "./parts/AlertsSection";
 import { AppearanceSection } from "./parts/AppearanceSection";
 import { AgentsSection } from "./parts/AgentsSection";
 import { BackupSection } from "./parts/BackupSection";
@@ -325,6 +326,7 @@ export function SettingsPage({ user, users, defaultView, textSize, onUserUpdated
         <nav className={styles.nav} aria-label="Settings sections">
           <button type="button" className={navClass(tab === "account")} aria-current={tab === "account" ? "page" : undefined} onClick={() => setTab("account")}><UserRound /> Account</button>
           <button type="button" className={navClass(tab === "appearance")} aria-current={tab === "appearance" ? "page" : undefined} onClick={() => setTab("appearance")}><Monitor /> Appearance</button>
+          <button type="button" className={navClass(tab === "alerts")} aria-current={tab === "alerts" ? "page" : undefined} onClick={() => setTab("alerts")}><BellRing /> Alerts</button>
           <button type="button" className={navClass(tab === "agents")} aria-current={tab === "agents" ? "page" : undefined} onClick={() => setTab("agents")}><Bot /> Agents <span>{agents.length}</span></button>
           {user.role === "ADMIN" && <button type="button" className={navClass(tab === "integrations")} aria-current={tab === "integrations" ? "page" : undefined} onClick={() => setTab("integrations")}><Plug /> Integrations <span>{integrations.length}</span></button>}
           {user.role === "ADMIN" && <button type="button" className={navClass(tab === "backup")} aria-current={tab === "backup" ? "page" : undefined} onClick={() => setTab("backup")}><HardDrive /> Backup</button>}
@@ -350,6 +352,8 @@ export function SettingsPage({ user, users, defaultView, textSize, onUserUpdated
               onTextSizeChange={onTextSizeChange}
             />
           )}
+
+          {tab === "alerts" && <AlertsSection isAdmin={user.role === "ADMIN"} onSuccess={success} onError={setError} />}
 
           {tab === "agents" && (
             <AgentsSection
