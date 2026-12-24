@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { DEFAULT_DEPENDENCY_RESOLUTION_STATUSES, DEFAULT_PROJECT_REVIEW_POLICY, DEFAULT_PROJECT_STATUSES, TASK_STATUSES, agentBudgetLimitsSchema, agentCapabilityProfileSchema, agentWorkflowSchema, dependencyResolutionStatusesSchema, projectEscalationPolicySchema, projectReviewPolicySchema, type AgentArtifactMetadata, type AgentArtifactType, type AgentUsageBreakdown, type AgentUsageReport, type AgentUsageTotals, type TaskStatus } from "@taskforge/contracts";
 import type { ActivityEntity, InboxEntryEntity, AgentArtifactEntity, AgentArtifactSummary, AgentBudgetEntity, AgentContextPackEntity, AgentHandoffEntity, AgentLastActiveEntity, AgentLogEntity, AgentPlanEntity, AgentRunCredentialEntity, AgentRunEntity, AgentUsageEventEntity, ApiTokenEntity, AttachmentEntity, AutomationEntity, DeliveryMonitorHealthEntity, NotificationEntity, PageRequest, PhaseEntity, ProjectEntity, ProjectTrackedTimeEntity, ReportingTaskEntity, TaskDependencyEntity, TaskEntity, TaskFindingEntity, TaskGateEntity, TaskStatusCountEntity, TaskTagEntity, TaskUpdateEntity, UserEntity, WebhookDeliveryEntity } from "../application/models.js";
-import type { AgentArtifactRepository, AgentBudgetRepository, AgentContextPackRepository, AgentHandoffRepository, AgentLogRepository, AgentPlanRepository, AgentRunRepository, AgentUsageRepository, ApiTokenRepository, AttachmentRepository, ActivityRepository, AutomationRepository, DeliveryMonitorRepository, MembershipRepository, InboxRepository, NotificationRepository, PhaseRepository, ProjectRepository, ReportingRepository, RepositorySet, SearchRepository, TaskDependencyRepository, TaskFindingRepository, TaskGateRepository, TaskRepository, TaskTagRepository, TaskUpdateRepository, UserRepository, WebhookDeliveryRepository } from "../application/repositories.js";
+import type { AgentArtifactRepository, AgentBudgetRepository, AgentContextPackRepository, AgentHandoffRepository, AgentLogRepository, AgentPlanRepository, AgentRunRepository, AgentPerformanceRepository, AgentUsageRepository, ApiTokenRepository, AttachmentRepository, ActivityRepository, AutomationRepository, DeliveryMonitorRepository, MembershipRepository, InboxRepository, NotificationRepository, PhaseRepository, ProjectRepository, ReportingRepository, RepositorySet, SearchRepository, TaskDependencyRepository, TaskFindingRepository, TaskGateRepository, TaskRepository, TaskTagRepository, TaskUpdateRepository, UserRepository, WebhookDeliveryRepository } from "../application/repositories.js";
 import type { TaskFilters } from "../application/services.js";
 import { decodeCursor, toPage } from "./pagination.js";
 
@@ -796,6 +796,31 @@ function toUsageTotals(row?: Row): AgentUsageTotals {
   const outputTokens = Number(row.outputTokens ?? 0);
   return { inputTokens, outputTokens, totalTokens: inputTokens + outputTokens, costMicros: Number(row.costMicros ?? 0), toolCalls: Number(row.toolCalls ?? 0), runtimeMs: Number(row.runtimeMs ?? 0), retries: Number(row.retries ?? 0), forcedCycles: Number(row.forcedCycles ?? 0), runCount: Number(row.runCount ?? 0), eventCount: Number(row.eventCount ?? 0), tokenEvents: Number(row.tokenEvents ?? 0), costEvents: Number(row.costEvents ?? 0), toolCallEvents: Number(row.toolCallEvents ?? 0) };
 }
+function createAgentPerformanceRepository(db: DatabasePort): AgentPerformanceRepository {
+  return {
+    async load(projectId) {
+      const [agents, tasks, history, activity, runs, usage] = await Promise.all([
+        db.prepare("SELECT id, name FROM users WHERE kind = 'AGENT'").all(),
+        db.prepare("SELECT id, status, updated_at FROM tasks WHERE project_id = ?").all(projectId),
+        db.prepare("SELECT h.task_id, h.status, h.entered_at, h.exited_at FROM task_status_history h JOIN tasks t ON t.id = h.task_id WHERE t.project_id = ? ORDER BY h.entered_at, h.exited_at IS NULL, h.exited_at, h.id").all(projectId),
+        db.prepare("SELECT task_id, actor_id, metadata, created_at FROM activity WHERE project_id = ? AND task_id IS NOT NULL AND action = 'task.updated' AND metadata LIKE '%\"status\"%' ORDER BY created_at, id").all(projectId),
+        db.prepare("SELECT id, task_id, kind, status, executed_by_id, model, attempt_count, created_at, completed_at FROM agent_runs WHERE project_id = ?").all(projectId),
+        db.prepare("SELECT run_id, model, COUNT(*) AS events, SUM(cost_reported) AS cost_events, SUM(cost_micros) AS cost_micros FROM agent_usage_events WHERE project_id = ? GROUP BY run_id, model").all(projectId),
+      ]);
+      return {
+        agents: agents.map((row) => ({ id: text(row.id), name: text(row.name) })),
+        tasks: tasks.map((row) => ({ id: text(row.id), status: row.status as TaskStatus, updatedAt: date(row.updated_at) })),
+        history: history.map((row) => ({ taskId: text(row.task_id), status: row.status as TaskStatus, enteredAt: date(row.entered_at), exitedAt: nullableText(row.exited_at) })),
+        statusChanges: activity.flatMap((row) => {
+          const { status } = (typeof row.metadata === "string" ? JSON.parse(row.metadata) : row.metadata) as { status?: TaskStatus };
+          return status ? [{ taskId: text(row.task_id), actorId: text(row.actor_id), status, createdAt: date(row.created_at) }] : [];
+        }),
+        runs: runs.map((row) => ({ id: text(row.id), taskId: text(row.task_id), kind: row.kind as AgentRunEntity["kind"], status: row.status as AgentRunEntity["status"], agentId: nullableText(row.executed_by_id), model: nullableText(row.model), attemptCount: Number(row.attempt_count), createdAt: date(row.created_at), completedAt: nullableText(row.completed_at) })),
+        usage: usage.map((row) => ({ runId: text(row.run_id), model: text(row.model), events: Number(row.events), costEvents: Number(row.cost_events), costMicros: Number(row.cost_micros) })),
+      };
+    },
+  };
+}
 function createAgentUsageRepository(db: DatabasePort): AgentUsageRepository {
   const query = async (filters: Parameters<AgentUsageRepository["report"]>[0], group?: string): Promise<Row[]> => {
     const where: string[] = []; const values: unknown[] = [];
@@ -859,5 +884,5 @@ function createSearchRepository(db: DatabasePort): SearchRepository {
 }
 
 export function createRepositories(db: DatabasePort): RepositorySet {
-  return { users: createUserRepository(db), projects: createProjectRepository(db), memberships: createMembershipRepository(db), phases: createPhaseRepository(db), tasks: createTaskRepository(db), tags: createTagRepository(db), dependencies: createDependencyRepository(db), updates: createUpdateRepository(db), agentLogs: createAgentLogRepository(db), attachments: createAttachmentRepository(db), automations: createAutomationRepository(db), notifications: createNotificationRepository(db), inbox: createInboxRepository(db), activity: createActivityRepository(db), webhookDeliveries: createWebhookDeliveryRepository(db), reporting: createReportingRepository(db), tokens: createTokenRepository(db), search: createSearchRepository(db), runs: createAgentRunRepository(db), contextPacks: createAgentContextPackRepository(db), handoffs: createAgentHandoffRepository(db), plans: createAgentPlanRepository(db), gates: createTaskGateRepository(db), findings: createTaskFindingRepository(db), deliveryMonitor: createDeliveryMonitorRepository(db), agentUsage: createAgentUsageRepository(db), agentBudgets: createAgentBudgetRepository(db), artifacts: createAgentArtifactRepository(db) };
+  return { users: createUserRepository(db), projects: createProjectRepository(db), memberships: createMembershipRepository(db), phases: createPhaseRepository(db), tasks: createTaskRepository(db), tags: createTagRepository(db), dependencies: createDependencyRepository(db), updates: createUpdateRepository(db), agentLogs: createAgentLogRepository(db), attachments: createAttachmentRepository(db), automations: createAutomationRepository(db), notifications: createNotificationRepository(db), inbox: createInboxRepository(db), activity: createActivityRepository(db), webhookDeliveries: createWebhookDeliveryRepository(db), reporting: createReportingRepository(db), tokens: createTokenRepository(db), search: createSearchRepository(db), runs: createAgentRunRepository(db), contextPacks: createAgentContextPackRepository(db), handoffs: createAgentHandoffRepository(db), plans: createAgentPlanRepository(db), gates: createTaskGateRepository(db), findings: createTaskFindingRepository(db), deliveryMonitor: createDeliveryMonitorRepository(db), agentUsage: createAgentUsageRepository(db), agentPerformance: createAgentPerformanceRepository(db), agentBudgets: createAgentBudgetRepository(db), artifacts: createAgentArtifactRepository(db) };
 }

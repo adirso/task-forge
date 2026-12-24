@@ -36,6 +36,31 @@ Custom commands can print one or more single-line `TASKFORGE_USAGE: {"inputToken
 
 Authenticated project members can inspect current or historical aggregates with `GET /api/projects/:projectId/agent-usage`, optionally filtered by `phaseId`, `taskId`, `provider`, or `model`; per-run history is available at `GET /api/runs/:runId/usage` and project totals appear on the dashboard. In usage totals, `tokenEvents`, `costEvents`, and `toolCallEvents` count the attempts that reported each value, out of `eventCount`. Project owners and administrators manage project, phase, and task limits on the project **Dashboard** under **Agent usage and budgets**, or through `/api/projects/:projectId/agent-budgets/:scope/:scopeId`; other members can view them. `WARN` records an audit event, `PAUSE` fences the active run and revokes its credential, and `BLOCK` prevents new runs and claims after the limit is reached. Usage events remain immutable, and retrying the same run/event identifier never charges it twice.
 
+## Agent performance
+
+The project dashboard compares agents and models for a chosen period. Project members can read the same figures from `GET /api/projects/:projectId/agent-performance?from=<ISO time>&to=<ISO time>`; `from` is included, `to` is not, and both are optional.
+
+| Metric | Definition | Sample |
+|---|---|---|
+| First-pass approval | Share of approved tasks where review never asked for a fix | `approvedTasks` |
+| Fix rounds | Average number of times an approved task entered the fix-needed status after review began | `approvedTasks` |
+| Failed runs | Share of completed runs of any kind that ended as failed. A run that succeeds after a retry is not a failure, and cancelled runs are left out | `finishedRuns` |
+| Time to approval | Median time from first entering the implementation status to the final approval, including waiting | `timedTasks` |
+| Cost per finished task | Average cost of every run on a `DONE` task, including reviews and fixes by other agents | `costedTasks` of `finishedTasks` |
+
+- **Approved** means the task entered the project's approved status and was not sent back for a fix afterwards. A reviewed task that goes straight to `DONE` counts as approved then. A task that was never reviewed is left out.
+- **Period:** tasks count on the date they were approved or finished, and runs on the date they ended.
+- **Missing data** is `null` in the API and "Unavailable" on the dashboard, never zero. One attempt without a reported cost leaves the whole task out of the cost average, because a partial total would look cheap.
+
+**Who gets credit.** Each task counts once, for the agent and model of the last successful implementation run started before its first review. This settles the unclear cases:
+
+- **Escalated, or reassigned after review:** the first agent keeps the task and its fix rounds. The agent that took over is credited only for its own runs.
+- **Reassigned before review:** the agent that delivered the work gets the task. The earlier agent keeps its failed runs.
+- **No successful run recorded:** the agent that moved the task to review gets the credit, with the model shown as not reported.
+- **Moved to review by a person, or no agent found:** the task is counted in `uncreditedTasks` and left out of the comparison.
+
+Failed runs always count for the agent and model that ran them.
+
 ## Agent evidence and provenance
 
 Agents record structured evidence with `POST /api/runs/:runId/artifacts`. Supported types cover changed files, commits, test results, coverage, screenshots, tool outcomes, prompt versions, model versions, and execution-environment fingerprints. Every artifact is bound to its task, run, and head SHA; TaskForge stores its post-redaction SHA-256 digest and immutable content. Repeating the same type, head, and content upload returns the original record, so retries and Smithy restarts do not create duplicates. Each run accepts at most 100 artifacts of up to 5 MB each.

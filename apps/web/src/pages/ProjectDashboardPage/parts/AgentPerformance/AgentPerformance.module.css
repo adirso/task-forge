@@ -1,0 +1,33 @@
+.root { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; padding: 20px; border: 1px solid #dfe1e6; border-radius: 10px; background: white; }
+.heading { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 14px; }
+.heading h3 { margin: 0 0 5px; color: #172b4d; font-size: 15px; }
+.heading p, .note { margin: 0; color: #6b778c; font-size: 12px; line-height: 1.5; }
+.controls { display: flex; flex-wrap: wrap; gap: 10px; }
+.controls label { display: grid; gap: 5px; color: #42526e; font-size: 11px; font-weight: 650; }
+.controls select, .controls input { min-width: 0; height: 36px; padding: 0 10px; border: 1px solid #dfe1e6; border-radius: 6px; background: white; color: #172b4d; font-size: 13px; }
+.controls select:focus, .controls input:focus { border-color: #8777d9; outline: 0; box-shadow: 0 0 0 3px rgba(101, 84, 192, 0.1); }
+
+.table { width: 100%; border-collapse: collapse; text-align: left; }
+.table th, .table td { padding: 12px 10px; border-bottom: 1px solid #ebecf0; vertical-align: top; }
+.table thead th { padding-top: 0; color: #6b778c; font-size: 11px; font-weight: 650; }
+.table tbody th { color: #172b4d; font-size: 13px; overflow-wrap: anywhere; }
+.table td strong { display: block; color: #172b4d; font-size: 15px; }
+.table td .missing { color: #6b778c; font-size: 13px; font-weight: 500; }
+.table td small { color: #6b778c; font-size: 11px; }
+.hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+.definitions summary { width: fit-content; color: #5243aa; font-size: 12px; font-weight: 650; cursor: pointer; }
+.definitions dl { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 24px; margin: 14px 0 0; }
+.definitions dt { color: #172b4d; font-size: 12px; font-weight: 650; }
+.definitions dd { margin: 3px 0 0; color: #6b778c; font-size: 12px; line-height: 1.5; }
+
+@media (max-width: 800px) {
+  .controls, .controls label { flex: 1 1 130px; }
+  .table, .table tbody { display: grid; gap: 12px; }
+  .table thead { display: none; }
+  .table tbody tr { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; padding: 14px; border: 1px solid #ebecf0; border-radius: 8px; }
+  .table tbody th, .table td { padding: 0; border: 0; }
+  .table tbody th { grid-column: 1 / -1; }
+  .table td::before { content: attr(data-label); display: block; margin-bottom: 3px; color: #6b778c; font-size: 11px; }
+  .definitions dl { grid-template-columns: minmax(0, 1fr); }
+}

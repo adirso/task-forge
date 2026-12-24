@@ -4,8 +4,8 @@ export type BudgetLimitKey = keyof AgentBudgetLimits;
 export type BudgetForm = Record<BudgetLimitKey, string>;
 
 const count = (value: number) => value.toLocaleString("en-US");
-const plural = (value: number, word: string) => `${count(value)} ${word}${value === 1 ? "" : "s"}`;
-function cost(micros: number) {
+export const plural = (value: number, word: string) => `${count(value)} ${word}${value === 1 ? "" : "s"}`;
+export function formatCost(micros: number) {
   const dollars = micros / 1_000_000;
   return `$${dollars > 0 && dollars < 0.01 ? dollars.toFixed(4) : dollars.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 }
@@ -19,7 +19,7 @@ function runtime(ms: number) {
 /** Limits in form order. `scale` converts what people type into the stored unit. */
 export const BUDGET_LIMITS: ReadonlyArray<{ key: BudgetLimitKey; label: string; field: string; step: string; scale: number; format: (value: number) => string; reports?: "tokenEvents" | "costEvents" | "toolCallEvents" }> = [
   { key: "totalTokens", label: "Tokens", field: "Tokens", step: "1", scale: 1, format: count, reports: "tokenEvents" },
-  { key: "costMicros", label: "Cost", field: "Cost (USD)", step: "any", scale: 1_000_000, format: cost, reports: "costEvents" },
+  { key: "costMicros", label: "Cost", field: "Cost (USD)", step: "any", scale: 1_000_000, format: formatCost, reports: "costEvents" },
   { key: "runtimeMs", label: "Agent runtime", field: "Runtime (minutes)", step: "any", scale: 60_000, format: runtime },
   { key: "toolCalls", label: "Tool calls", field: "Tool calls", step: "1", scale: 1, format: count, reports: "toolCallEvents" },
   { key: "retries", label: "Retries", field: "Retries", step: "1", scale: 1, format: count },
@@ -38,7 +38,7 @@ export function formatAgentUsage(usage: AgentUsageTotals) {
   if (!usage.eventCount) return "no agent runs yet";
   return [
     usage.tokenEvents ? `${count(usage.totalTokens)} tokens` : "tokens unavailable",
-    usage.costEvents ? cost(usage.costMicros) : "cost unavailable",
+    usage.costEvents ? formatCost(usage.costMicros) : "cost unavailable",
     runtime(usage.runtimeMs),
     usage.toolCallEvents ? `${count(usage.toolCalls)} tools` : "tools unavailable",
   ].join(" · ");
@@ -52,7 +52,7 @@ export function usageFigures(usage: AgentUsageTotals) {
   });
   return [
     reported("Tokens", usage.tokenEvents, count(usage.totalTokens), `${count(usage.inputTokens)} in · ${count(usage.outputTokens)} out`),
-    reported("Cost", usage.costEvents, cost(usage.costMicros), "As reported by the provider"),
+    reported("Cost", usage.costEvents, formatCost(usage.costMicros), "As reported by the provider"),
     { label: "Agent runtime", value: runtime(usage.runtimeMs), note: plural(usage.runCount, "run") },
     reported("Tool calls", usage.toolCallEvents, count(usage.toolCalls), "As reported by the provider"),
   ];

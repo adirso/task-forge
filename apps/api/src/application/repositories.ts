@@ -1,3 +1,4 @@
+import type { AgentPerformanceData } from "./agent-performance.js";
 import type { AgentArtifactType, AgentBudgetLimits, AgentBudgetScope, AgentUsageReport, AgentUsageTotals, AgentCapabilityProfile } from "@taskforge/contracts";
 import type { ActivityEntity, InboxEntryEntity, AgentArtifactEntity, AgentArtifactSummary, AgentBudgetEntity, AgentContextPackEntity, AgentCycleGrantEntity, AgentCycleStateEntity, AgentHandoffEntity, AgentLastActiveEntity, AgentLogEntity, AgentPlanEntity, AgentRunCredentialEntity, AgentRunEntity, AgentRunInterventionEntity, AgentUsageEventEntity, AgentWebhookConfiguration, ApiTokenEntity, AttachmentEntity, AutomationEntity, DeliveryMonitorHealthEntity, NotificationEntity, Page, PageRequest, PhaseEntity, ProjectEntity, ProjectPhaseMetricEntity, ProjectTrackedTimeEntity, ReportingTaskEntity, TaskDependencyEntity, TaskEntity, TaskFindingEntity, TaskGateEntity, TaskStatusCountEntity, TaskTagEntity, TaskUpdateEntity, UserEntity, WebhookDeliveryEntity } from "./models.js";
 import type { TaskFilters } from "./services.js";
@@ -165,6 +166,9 @@ export interface AgentContextPackRepository {
   nextVersion(runId: string): Promise<number>;
   create(input: AgentContextPackEntity): Promise<AgentContextPackEntity>;
 }
+export interface AgentPerformanceRepository {
+  load(projectId: string): Promise<Omit<AgentPerformanceData, "workflow">>;
+}
 export interface AgentUsageRepository {
   append(input: AgentUsageEventEntity): Promise<{ event: AgentUsageEventEntity; created: boolean }>;
   report(filters: { projectId?: string; phaseId?: string; taskId?: string; runId?: string; provider?: string; model?: string }): Promise<AgentUsageReport>;
@@ -252,6 +256,7 @@ export interface RepositorySet {
   plans: AgentPlanRepository;
   deliveryMonitor: DeliveryMonitorRepository;
   agentUsage: AgentUsageRepository;
+  agentPerformance: AgentPerformanceRepository;
   agentBudgets: AgentBudgetRepository;
   artifacts: AgentArtifactRepository;
 }
