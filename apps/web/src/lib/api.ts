@@ -1,4 +1,4 @@
-import { DEFAULT_AGENT_WORKFLOW, DEFAULT_DEPENDENCY_RESOLUTION_STATUSES, TASK_STATUSES, type ActivityEvent, type AgentArtifact, type AgentBudget, type AgentBudgetScope, type AgentBudgetUpsert, type AgentCapabilityProfile, type AgentOpsEntry, type AgentPlan, type AgentPlanDecision, type AgentRoutingRequest, type AgentUsageReport, type AgentUsageTotals, type AgentRunIntervention, type ApiTokenMetadata, type Attachment, type AuthResponse, type Automation, type AutomationCopy, type AutomationCopyResult, type AutomationCreate, type AutomationUpdate, type DashboardSummary, type DeliveryMonitorHealth, type InboxItem, type Notification, type PageInfo, type Phase, type Project, type ProjectArchiveFilter, type Tag, type Task, type TaskCreate, type TaskNote, type TaskSearchResult, type TaskUpdate, type User, type WebhookDelivery, type WebhookDeliveryStatus } from "@taskforge/contracts";
+import { DEFAULT_AGENT_WORKFLOW, DEFAULT_DEPENDENCY_RESOLUTION_STATUSES, TASK_STATUSES, type ActivityEvent, type AgentArtifact, type AgentBudget, type AgentBudgetScope, type AgentBudgetUpsert, type AgentCapabilityProfile, type AgentOpsEntry, type AgentPerformanceReport, type AgentPlan, type AgentPlanDecision, type AgentRoutingRequest, type AgentUsageReport, type AgentUsageTotals, type AgentRunIntervention, type ApiTokenMetadata, type Attachment, type AuthResponse, type Automation, type AutomationCopy, type AutomationCopyResult, type AutomationCreate, type AutomationUpdate, type DashboardSummary, type DeliveryMonitorHealth, type InboxItem, type Notification, type PageInfo, type Phase, type Project, type ProjectArchiveFilter, type Tag, type Task, type TaskCreate, type TaskNote, type TaskSearchResult, type TaskUpdate, type User, type WebhookDelivery, type WebhookDeliveryStatus } from "@taskforge/contracts";
 
 export interface AgentRun {
   id: string; taskId: string; projectId: string; requestedById: string; executedById: string | null; kind: "IMPLEMENTATION" | "REVIEW" | "RE_REVIEW" | "FIX";
@@ -52,6 +52,10 @@ const MOCK_AGENT: User = {
   avatarUrl: null,
   capabilityProfile: { provider: "codex", model: "gpt-5", skills: ["typescript", "ui"], taskTypes: ["FEATURE", "BUG", "UPDATE"], repositories: ["github.com/example/mobile-refresh"], maxConcurrency: 3, availability: "AVAILABLE", health: "HEALTHY" },
   createdAt: MOCK_NOW,
+};
+const MOCK_PERFORMANCE: AgentPerformanceReport = {
+  agents: [{ key: "mock-agent", name: "Delivery agent", approvedTasks: 6, firstPassRate: 0.5, averageFixRounds: 0.8333, timedTasks: 6, medianApprovalMs: 15_300_000, finishedRuns: 14, failedRuns: 2, failedRunRate: 2 / 14, finishedTasks: 5, costedTasks: 0, averageCostMicros: null }],
+  models: [], uncreditedTasks: 0,
 };
 const MOCK_USAGE: AgentUsageTotals = { inputTokens: 18240, outputTokens: 6110, totalTokens: 24350, costMicros: 384000, toolCalls: 47, runtimeMs: 926000, retries: 1, forcedCycles: 0, runCount: 4, eventCount: 5, tokenEvents: 5, costEvents: 3, toolCallEvents: 2 };
 let mockBudgets: AgentBudget[] = [];
@@ -436,6 +440,7 @@ async function mockRequest<T>(path: string, options: Options = {}): Promise<T> {
   if (/^\/users\/[^/]+\/webhook-secret\/rotate$/.test(pathname) && method === "POST") return { user: { ...MOCK_AGENT, webhookSecretConfigured: true }, webhookSecret: "whsec_mock_rotated" } as T;
   if (pathname === "/users/webhook-deliveries" && method === "GET") return { deliveries: [] } as T;
   if (/^\/users\/webhook-deliveries\/[^/]+\/retry$/.test(pathname) && method === "POST") throw new ApiError("Mock delivery not found", 404);
+  if (/^\/projects\/[^/]+\/agent-performance$/.test(pathname) && method === "GET") return { performance: MOCK_PERFORMANCE } as T;
   if (/^\/projects\/[^/]+\/agent-usage$/.test(pathname) && method === "GET") return { usage: { total: MOCK_USAGE, byRun: [], byTask: [], byPhase: [], byProject: [], byProvider: [], byModel: [] } } as T;
   if (/^\/projects\/[^/]+\/agent-budgets$/.test(pathname) && method === "GET") return { budgets: mockBudgets } as T;
   if (/^\/projects\/[^/]+\/agent-budgets\/[^/]+\/[^/]+$/.test(pathname)) {
@@ -592,6 +597,7 @@ export const api = {
   claimTask: (projectId: string, opts?: { phaseId?: string | null; priority?: string }) => request<{ task: Task }>(`/projects/${projectId}/tasks/claim`, { method: "POST", body: opts ?? {} }),
   inbox: () => request<{ items: InboxItem[] }>("/inbox"),
   dashboardSummary: () => request<DashboardSummary>("/dashboard/summary"),
+  agentPerformance: (projectId: string, range: { from?: string; to?: string }) => request<{ performance: AgentPerformanceReport }>(`/projects/${projectId}/agent-performance?${new URLSearchParams(range)}`),
   agentUsage: (projectId: string) => request<{ usage: AgentUsageReport }>(`/projects/${projectId}/agent-usage`),
   agentBudgets: (projectId: string) => request<{ budgets: AgentBudget[] }>(`/projects/${projectId}/agent-budgets`),
   saveAgentBudget: (projectId: string, scope: AgentBudgetScope, scopeId: string, input: AgentBudgetUpsert) => request<{ budget: AgentBudget }>(`/projects/${projectId}/agent-budgets/${scope}/${scopeId}`, { method: "PUT", body: input }),

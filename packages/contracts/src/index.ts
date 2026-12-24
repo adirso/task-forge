@@ -161,6 +161,30 @@ export type AgentBudgetUpsert = z.infer<typeof agentBudgetUpsertSchema>;
 /** `eventCount` is every recorded attempt; the `*Events` counts are the attempts that reported that counter. */
 export interface AgentUsageTotals { inputTokens: number; outputTokens: number; totalTokens: number; costMicros: number; toolCalls: number; runtimeMs: number; retries: number; forcedCycles: number; runCount: number; eventCount: number; tokenEvents: number; costEvents: number; toolCallEvents: number; }
 export interface AgentUsageBreakdown extends AgentUsageTotals { key: string; }
+
+/** `from` is inclusive and `to` is exclusive. Leave either out for an open range. */
+export const agentPerformanceQuerySchema = z.object({ from: z.string().datetime().optional(), to: z.string().datetime().optional() })
+  .refine(({ from, to }) => !from || !to || Date.parse(from) < Date.parse(to), { path: ["to"], message: "to must be later than from" });
+/** Every rate or average is null when its sample is empty, so a missing value can never read as zero. */
+export interface AgentPerformanceRow {
+  /** Agent id or model label; null groups work whose model was not reported. */
+  key: string | null;
+  name: string | null;
+  approvedTasks: number;
+  firstPassRate: number | null;
+  averageFixRounds: number | null;
+  timedTasks: number;
+  medianApprovalMs: number | null;
+  finishedRuns: number;
+  failedRuns: number;
+  failedRunRate: number | null;
+  finishedTasks: number;
+  /** Finished tasks where every attempt reported its cost. */
+  costedTasks: number;
+  averageCostMicros: number | null;
+}
+/** `uncreditedTasks` were approved or finished in the range, but no agent could be credited. */
+export interface AgentPerformanceReport { agents: AgentPerformanceRow[]; models: AgentPerformanceRow[]; uncreditedTasks: number; }
 export interface AgentUsageReport { total: AgentUsageTotals; byRun: AgentUsageBreakdown[]; byTask: AgentUsageBreakdown[]; byPhase: AgentUsageBreakdown[]; byProject: AgentUsageBreakdown[]; byProvider: AgentUsageBreakdown[]; byModel: AgentUsageBreakdown[]; }
 export interface AgentBudget { id: string; projectId: string; scope: AgentBudgetScope; scopeId: string; action: AgentBudgetAction; limits: AgentBudgetLimits; createdAt: string; updatedAt: string; }
 

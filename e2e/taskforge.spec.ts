@@ -28,7 +28,47 @@ async function openProjectSettings(page: Page) {
   await expect(page.getByRole("heading", { name: "Edit project" })).toBeVisible();
 }
 
+async function showAgentPerformance(page: Page) {
+  const agent = { key: "a", name: "Codex", approvedTasks: 12, firstPassRate: 0.75, averageFixRounds: 0.3333, timedTasks: 12, medianApprovalMs: 9_000_000, finishedRuns: 31, failedRuns: 3, failedRunRate: 3 / 31, finishedTasks: 11, costedTasks: 0, averageCostMicros: null };
+  const other = { key: "b", name: "Claude Code", approvedTasks: 9, firstPassRate: 0.8889, averageFixRounds: 0.1111, timedTasks: 9, medianApprovalMs: 13_500_000, finishedRuns: 24, failedRuns: 1, failedRunRate: 1 / 24, finishedTasks: 9, costedTasks: 7, averageCostMicros: 1_840_000 };
+  const ranges: URLSearchParams[] = [];
+  await page.route("**/api/projects/*/agent-performance?*", (route) => {
+    ranges.push(new URL(route.request().url()).searchParams);
+    return route.fulfill({ json: { performance: { agents: [agent, other], models: [{ ...other, key: "opus", name: "opus" }, { ...agent, key: null, name: null }], uncreditedTasks: 4 } } });
+  });
+  await page.getByRole("button", { name: "Dashboard", exact: true }).last().click();
+  const section = page.getByRole("region", { name: "Agent performance" });
+  await section.scrollIntoViewIfNeeded();
+  await expect(section.getByText("4 other tasks were approved or finished by people")).toBeVisible();
+  return { section, ranges };
+}
+
 test.describe("workspace browser smoke", () => {
+  test("agent performance compares agents and models for a chosen period", async ({ page }) => {
+    await signIn(page);
+    await createProject(page);
+    const { section, ranges } = await showAgentPerformance(page);
+    const codex = section.getByRole("row", { name: /Codex/ });
+    await expect(codex).toContainText("75%");
+    await expect(codex).toContainText("12 approved tasks");
+    await expect(codex).toContainText("Unavailable");
+    await expect(codex).not.toContainText("$0");
+    await expect(section.getByRole("row", { name: /Claude Code/ })).toContainText("$1.84");
+    await section.getByText("How this is measured").click();
+    await expect(section.getByText("Who gets credit")).toBeVisible();
+
+    await section.getByLabel("Compare").selectOption("models");
+    await expect(section.getByRole("row", { name: /Model not reported/ })).toBeVisible();
+    await section.getByLabel("Period").selectOption("all");
+    await expect.poll(() => ranges.at(-1)?.toString()).toBe("");
+    await section.getByLabel("Period").selectOption("custom");
+    await section.getByLabel("From").fill("2026-05-04");
+    await section.getByLabel("To", { exact: true }).fill("2026-05-03");
+    await expect(section.getByRole("alert")).toContainText("From date must not be after");
+    await section.getByLabel("To", { exact: true }).fill("2026-05-04");
+    await expect.poll(() => { const range = ranges.at(-1)!; return Date.parse(range.get("to")!) - Date.parse(range.get("from")!); }).toBe(86_400_000);
+  });
+
   test("login, project workflow, task editing, notes, attachment, and navigation", async ({ page }) => {
     await signIn(page);
     const createdProjectName = await createProject(page);
@@ -449,6 +489,16 @@ test.describe("workspace browser smoke", () => {
 });
 
 test.describe("mobile workspace smoke", () => {
+  test("agent performance fits a phone screen", async ({ page }) => {
+    await signIn(page);
+    await page.getByRole("button", { name: "Open navigation menu" }).click();
+    await page.getByRole("complementary", { name: "Mobile navigation" }).getByRole("button", { name: /TaskForge.*Drag to reorder/ }).click();
+    const { section } = await showAgentPerformance(page);
+    await expect(section.getByText("Unavailable").first()).toBeVisible();
+    const overflow = await section.evaluate((element) => [element, ...element.querySelectorAll("table, td, select")].some((item) => item.getBoundingClientRect().right > window.innerWidth));
+    expect(overflow).toBe(false);
+  });
+
   test("mobile navigation and task editing remain usable", async ({ page }) => {
     await signIn(page);
     await page.getByRole("button", { name: "Open navigation menu" }).click();

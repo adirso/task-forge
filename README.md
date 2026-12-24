@@ -67,7 +67,7 @@ Agents build and review the work. You answer questions, check the proof, and dec
 | 🔗 **Integrate** | Read-only access for other services, limited to the projects you choose |
 | 🤖 **Delegate** | Agent identities with scoped tokens, routing by skill, plan approval, and one-click **Send to AI** prompts |
 | 🔍 **Verify** | Independent reviews, findings, CI gates, visual proof, and SHA-bound evidence |
-| 💸 **Control** | Token, cost, and runtime tracking, with budgets that warn, pause, or block |
+| 💸 **Control** | Token, cost, and runtime tracking, budgets that warn, pause, or block, and a comparison of how agents and models perform |
 | 🔀 **Deliver** | Phase branches, pull request tracking, and an optional monitor that closes tasks when GitHub merges |
 | 🛟 **Operate** | Project archive, database backup and restore, agent health, and webhook delivery history |
 

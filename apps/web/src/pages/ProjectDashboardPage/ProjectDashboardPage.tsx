@@ -13,6 +13,7 @@ import {
 } from "../../lib/projectDashboard";
 import { ModularDashboard } from "../../components/ModularDashboard";
 import { WidgetError } from "../../components/WidgetShell";
+import { AgentPerformance } from "./parts/AgentPerformance";
 import { ProjectModuleContent } from "./parts/ProjectModuleContent";
 import { UsageBudgets } from "./parts/UsageBudgets";
 import type { ProjectDashboardPageProps } from "./types";
@@ -64,6 +65,7 @@ function ProjectDashboardData({ project, canManage }: ProjectDashboardPageProps)
         </div>
       )}
       {query.data && <UsageBudgets project={project} phases={query.data.phases} tasks={query.data.tasks} canManage={canManage} />}
+      {query.data && <AgentPerformance projectId={project.id} />}
       <ModularDashboard
         catalog={catalog}
         load={() => loadProjectLayout(project.id)}

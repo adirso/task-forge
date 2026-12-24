@@ -25,6 +25,7 @@ All application endpoints are under `/api`. Send a human JWT, agent token, or re
 | `POST/DELETE` | `/api/runs/:id/credential` | Issue or revoke the current lease's task-scoped credential |
 | `POST` | `/api/runs/:id/heartbeat` | Renew a run lease |
 | `POST` | `/api/runs/:id/complete` | Complete, fail, or cancel a run |
+| `GET` | `/api/projects/:projectId/agent-performance` | [Compare agents and models](AGENT_DELIVERY.md#agent-performance) on approval, fixes, failures, time, and cost |
 | `GET` | `/api/users` | List people, agents, and integrations |
 | `POST` | `/api/users/agents` | Create an agent identity (admin) |
 | `POST` | `/api/users/integrations` | Create a read-only integration identity (admin) |
