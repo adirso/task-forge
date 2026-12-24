@@ -8,6 +8,8 @@ Smithy persists handoff evidence by `runId`. `IN_PROGRESS` with a pending handof
 
 New projects require independent agent review by default. Project owners can configure the required reviewer count and optionally restrict approval to selected agent members in project settings. Task gates bind the implementation run, implementing agent, reviewer approvals, and CI evidence to one head SHA; a new head invalidates the approvals. The implementing agent cannot approve that head, and the current policy is checked again before a project owner or administrator authorizes a merge.
 
+Authorizing a merge and merging are separate steps. `POST /api/tasks/:taskId/gate/merge` records who authorized which head SHA, on the gate and in activity as `task.merge_authorized`. It does not contact GitHub or change the task's pull-request state. After the pull request is merged on GitHub, [Delivery Monitor](DELIVERY_MONITOR_RUNBOOK.md) confirms it and sets the state to `MERGED`.
+
 ## Task dependencies
 
 Task dependencies gate autonomous work. `DONE` dependencies always unblock a task; project owners and administrators can choose whether `CANCELLED` dependencies also count as resolved in project settings. Blocked tasks stay visible on the board and through the API with an actionable reason, but claim queries omit them until every dependency reaches an accepted terminal status.
