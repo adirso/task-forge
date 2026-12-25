@@ -937,6 +937,16 @@ export const migrations: readonly Migration[] = [
       await executor.run(`CREATE TABLE IF NOT EXISTS task_management (task_id ${id} NOT NULL PRIMARY KEY, status ${mysql ? "VARCHAR(32)" : "TEXT"} NOT NULL, role ${mysql ? "VARCHAR(16)" : "TEXT"} NOT NULL, agent_id ${id} NOT NULL, dispatched_at ${date} NOT NULL, FOREIGN KEY (task_id) REFERENCES tasks(id) ON DELETE CASCADE, FOREIGN KEY (agent_id) REFERENCES users(id) ON DELETE CASCADE)${mysql ? " ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci" : ""}`, []);
     },
   },
+  {
+    version: "0042_task_holds",
+    async up(executor, dialect) {
+      const mysql = dialect === "mysql";
+      const id = mysql ? "CHAR(36)" : "TEXT";
+      const date = mysql ? "VARCHAR(30)" : "TEXT";
+      // A released hold stays until the task is handed over or moves on, so the manager knows to resume it.
+      await executor.run(`CREATE TABLE IF NOT EXISTS task_holds (task_id ${id} NOT NULL PRIMARY KEY, id ${id} NOT NULL, reason TEXT NOT NULL, held_at ${date} NOT NULL, released_at ${date} NULL, FOREIGN KEY (task_id) REFERENCES tasks(id) ON DELETE CASCADE)${mysql ? " ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci" : ""}`, []);
+    },
+  },
 ];
 
 async function validateMigrationLedger(adapter: Adapter, registry: readonly Migration[]) {

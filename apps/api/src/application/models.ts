@@ -384,6 +384,15 @@ export interface TaskDispatchEntity {
   dispatchedAt: string;
 }
 
+export interface TaskHoldEntity {
+  taskId: string;
+  id: string;
+  reason: string;
+  heldAt: string;
+  /** When a person let the manager continue. */
+  releasedAt: string | null;
+}
+
 export interface TaskDependencyEntity {
   taskId: string;
   dependsOnTaskId: string;

@@ -10,5 +10,6 @@ const context = (request: { authUser: { id: string; kind: import("@taskforge/con
 export async function managementRoutes(app: FastifyInstance) {
   app.addHook("preHandler", app.authenticate);
   app.get<{ Params: { projectId: string } }>("/projects/:projectId/management", { schema: { tags: ["Management"], summary: "Read what One Above All needs to manage the active phase" } }, async (request) => ({ management: await service.snapshot({ ...context(request), projectId: request.params.projectId }) }));
-  app.post<{ Params: { id: string } }>("/tasks/:id/management", { schema: { tags: ["Management"], summary: "Hand a task's next step to its agent as the project's manager" } }, async (request) => ({ result: await service.act(context(request), request.params.id, taskManagementActionSchema.parse(request.body)) }));
+  app.post<{ Params: { id: string } }>("/tasks/:id/management", { schema: { tags: ["Management"], summary: "Hand over, retry, or hold a task as the project's manager" } }, async (request) => ({ result: await service.act(context(request), request.params.id, taskManagementActionSchema.parse(request.body)) }));
+  app.delete<{ Params: { id: string } }>("/tasks/:id/management/hold", { schema: { tags: ["Management"], summary: "Let One Above All continue with a stuck task" } }, async (request) => service.release(context(request), request.params.id));
 }

@@ -7,6 +7,7 @@ const REASONS: Record<InboxItemType, string> = {
   PLAN_APPROVAL: "An agent proposed a plan that needs your approval",
   MERGE_DECISION: "Approved work is waiting for your merge decision",
   PENDING_DECISION: "This task is waiting for a decision",
+  TASK_STUCK: "One Above All stopped working on this task and needs your help",
   FAILED_RUN: "An agent run failed and needs your attention",
 };
 /** Most urgent first: a question blocks an agent that is otherwise ready to continue. */

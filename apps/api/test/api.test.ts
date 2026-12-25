@@ -2917,6 +2917,76 @@ test("an escalated fix in a managed project still starts its escalation agent on
   assert.deepEqual((await f.find(ids[0]!)).next, { role: "REVIEWER", kind: "RE_REVIEW", agentId: f.reviewer.id });
 });
 
+test("the manager retries a failed run only within its attempt limit", async () => {
+  const f = await managedFixture("MGTRET");
+  const { id } = await f.createTask("Flaky", { status: "BACKLOG" });
+  await f.dispatch(id);
+  const runId = await f.finishRun(id, "IMPLEMENTATION", f.implementer.token, "FAILED");
+  const retry = (run = runId, token = f.managerToken) => f.act(id, { action: "RETRY", expectedStatus: "TODO", expectedAssigneeId: f.implementer.id, runId: run }, token);
+  assert.equal((await retry(randomUUID())).statusCode, 409);
+  assert.equal((await retry(runId, f.ownerToken)).statusCode, 403);
+  const response = await retry();
+  assert.equal(response.statusCode, 200, response.body);
+  assert.equal((await retry()).statusCode, 409, "the run is already waiting to start");
+  const sent = (await f.deliveries(id)).filter((item) => item.payload.runId === runId);
+  assert.deepEqual(sent.map((item) => [item.agentId, item.payload.runKind]), [[f.implementer.id, "IMPLEMENTATION"]]);
+  await db.prepare("UPDATE agent_runs SET status = 'FAILED', attempt_count = max_attempts WHERE id = ?").run(runId);
+  const exhausted = await retry();
+  assert.equal(exhausted.statusCode, 409, exhausted.body);
+  assert.match(exhausted.json().error, /cannot be retried/);
+  // People still use their own endpoint, and agents still cannot.
+  const publicRetry = await app.inject({ method: "POST", url: `/api/runs/${runId}/interventions`, headers: { authorization: `Bearer ${f.implementer.token}`, "idempotency-key": randomUUID() }, payload: { action: "RETRY", controlVersion: 1 } });
+  assert.equal(publicRetry.statusCode, 403);
+});
+
+test("a stuck task waits in the owner's inbox until a person lets it continue", async () => {
+  const f = await managedFixture("MGTHLD");
+  const { id } = await f.createTask("Stuck", { status: "BACKLOG" });
+  await f.dispatch(id);
+  await f.patchTask(id, { status: "IN_PROGRESS" });
+  const runId = await f.finishRun(id, "IMPLEMENTATION", f.implementer.token, "FAILED");
+  const inbox = async (token = f.ownerToken) => (await f.call(token, "GET", "/inbox")).items.filter((item: { taskId: string }) => item.taskId === id).map((item: { type: string; detail: string }) => [item.type, item.detail]);
+  await db.prepare("UPDATE projects SET management_seen_at = NULL WHERE id = ?").run(f.project.id);
+  assert.equal((await inbox())[0][0], "FAILED_RUN", "a manager that is not connected does not hide failures");
+  await f.snapshot();
+  assert.deepEqual(await inbox(), [], "the manager deals with failures first");
+
+  const hold = { action: "HOLD", expectedStatus: "IN_PROGRESS", expectedAssigneeId: f.implementer.id, reason: "The run failed. token=supersecret" };
+  const [first, second] = [await f.act(id, hold), await f.act(id, hold)];
+  assert.equal(first.statusCode, 200, first.body);
+  assert.equal(second.json().result.hold.id, first.json().result.hold.id);
+  assert.deepEqual(await inbox(), [["TASK_STUCK", "The run failed. token=[REDACTED]"]]);
+  assert.deepEqual(await inbox(f.outsiderToken), []);
+  const notes = async () => (await f.call(f.ownerToken, "GET", `/tasks/${id}/updates`)).updates.filter((update: { body: string }) => update.body.startsWith("One Above All stopped"));
+  assert.equal((await notes()).length, 1);
+  assert.equal((await f.find(id)).hold.reason, "The run failed. token=[REDACTED]");
+  await f.refuses(id, /on hold/);
+  assert.equal((await f.act(id, { action: "RETRY", expectedStatus: "IN_PROGRESS", expectedAssigneeId: f.implementer.id, runId })).statusCode, 409);
+
+  const release = (token: string) => app.inject({ method: "DELETE", url: `/api/tasks/${id}/management/hold`, headers: { authorization: `Bearer ${token}` } });
+  for (const token of [f.managerToken, f.implementer.token, f.outsiderToken]) assert.equal((await release(token)).statusCode, 403);
+  assert.deepEqual((await release(f.ownerToken)).json(), { released: true });
+  assert.deepEqual((await release(f.ownerToken)).json(), { released: false });
+  assert.deepEqual(await inbox(), []);
+  // The status already says work is in progress, so the runner gets a run to claim.
+  assert.deepEqual((await f.find(id)).next, { role: "IMPLEMENTER", kind: "IMPLEMENTATION", agentId: f.implementer.id });
+  assert.equal((await f.dispatch(id)).statusCode, 200);
+  const [run] = (await f.call(f.ownerToken, "GET", `/tasks/${id}/runs`)).runs;
+  const sent = (await f.deliveries(id)).filter((item) => item.payload.runId);
+  assert.deepEqual([run.status, run.kind, sent.length, sent[0]!.payload.runId, sent[0]!.payload.runKind], ["PENDING", "IMPLEMENTATION", 1, run.id, "IMPLEMENTATION"]);
+
+  // Moving or reassigning a held task clears the hold too.
+  for (const change of [{ status: "IN_REVIEW" }, { assigneeId: f.ownerId }]) {
+    const { status, assigneeId } = await f.find(id);
+    assert.equal((await f.act(id, { ...hold, expectedStatus: status, expectedAssigneeId: assigneeId })).statusCode, 200);
+    assert.equal((await inbox())[0][0], "TASK_STUCK");
+    await f.patchTask(id, change);
+    assert.deepEqual(await inbox(), []);
+  }
+  const person = await f.act(id, { ...hold, expectedStatus: "IN_REVIEW", expectedAssigneeId: f.ownerId });
+  assert.equal(person.statusCode, 409, person.body);
+});
+
 test("only the configured manager with the orchestrate permission can hand over work", async () => {
   const f = await managedFixture("MGTSEC");
   const { id } = await f.createTask("Guarded", { status: "BACKLOG" });

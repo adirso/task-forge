@@ -3,10 +3,10 @@ import type { AgentWorkflow, ManagementAgent, ManagementSnapshot, ManagementStep
 import { assertAgentBudgetAllows } from "./agent-usage-service.js";
 import { ConflictError, ForbiddenError, NotFoundError } from "./errors.js";
 import { assertTokenScope, type ProjectContext, type RequestContext } from "./context.js";
-import { agentUnavailableReason, decideFixEscalation, recordFixEscalation } from "./fix-escalation.js";
+import { agentUnavailableReason, decideFixEscalation, postTaskNote, recordFixEscalation } from "./fix-escalation.js";
 import type { ProjectEntity, TaskDispatchEntity, TaskEntity } from "./models.js";
 import type { ManagedTaskEntity, RepositorySet, UnitOfWork } from "./repositories.js";
-import { createFixRun } from "./run-service.js";
+import { AgentRunApplicationService, createFixRun, createQueuedRun, redact } from "./run-service.js";
 import { enqueueTaskAssignedWebhook } from "./transition-effects.js";
 
 type ManagedProject = ProjectEntity & { managementPolicy: ProjectManagementPolicy; agentWorkflow: AgentWorkflow };
@@ -17,6 +17,8 @@ function requireManaged(project: ProjectEntity): ManagedProject {
 }
 
 const hasOpenRun = ({ runs }: ManagedTaskEntity) => runs.some((run) => run.status === "PENDING" || run.status === "RUNNING");
+
+const isHeld = ({ hold }: ManagedTaskEntity) => Boolean(hold && !hold.releasedAt);
 
 /** Whether a task uses one of the project's active-task places. Work a person took over and tasks awaiting merge do not. */
 function isActive(project: ManagedProject, { task }: ManagedTaskEntity) {
@@ -29,32 +31,36 @@ function isActive(project: ManagedProject, { task }: ManagedTaskEntity) {
 function nextStep(project: ManagedProject, item: ManagedTaskEntity, canWork: (agentId: string) => boolean): ManagementStep | null {
   const { task, runs } = item;
   const { managementPolicy: policy, agentWorkflow: workflow } = project;
-  if (hasOpenRun(item)) return null;
+  if (hasOpenRun(item) || isHeld(item)) return null;
   // Only unassigned work is picked up: an assignee here was chosen by someone.
   if (task.status === workflow.implementationQueue || task.status === "BACKLOG") return task.assigneeId ? null : { role: "IMPLEMENTER", kind: "IMPLEMENTATION", agentId: policy.implementerAgentId };
 
   // Later steps take over from an agent that worked on the task. Anyone else was given it on purpose.
   const known = [policy.implementerAgentId, policy.reviewerAgentId, project.escalationPolicy?.agentId, ...runs.map((run) => run.executedById)];
   if (task.assigneeId && (task.assignee?.kind !== "AGENT" || !known.includes(task.assigneeId))) return null;
+  // Once a person lets a stuck task continue, its last step runs again even if the status shows work in progress.
+  const resumed = item.hold?.releasedAt && [workflow.implementationStart, workflow.reviewStart, workflow.fixStart].includes(task.status) ? runs[0]?.kind : undefined;
+  const kind = task.status === workflow.reviewHandoff ? "REVIEW" : task.status === workflow.fixNeeded ? "FIX" : task.status === workflow.reReview ? "RE_REVIEW" : resumed;
   const previous = (...kinds: string[]) => runs.find((run) => run.executedById && kinds.includes(run.kind))?.executedById ?? null;
-  if (task.status === workflow.reviewHandoff) return { role: "REVIEWER", kind: "REVIEW", agentId: policy.reviewerAgentId };
-  if (task.status === workflow.fixNeeded) {
+  if (kind === "REVIEW") return { role: "REVIEWER", kind, agentId: policy.reviewerAgentId };
+  if (kind === "FIX" || kind === "IMPLEMENTATION") {
     const implementer = previous("IMPLEMENTATION");
-    return { role: "IMPLEMENTER", kind: "FIX", agentId: implementer && canWork(implementer) ? implementer : policy.implementerAgentId };
+    return { role: "IMPLEMENTER", kind, agentId: implementer && canWork(implementer) ? implementer : policy.implementerAgentId };
   }
-  if (task.status === workflow.reReview) {
+  if (kind === "RE_REVIEW") {
     const reviewer = previous("REVIEW", "RE_REVIEW");
     const allowed = project.reviewPolicy.allowedReviewerAgentIds;
     // An agent that also changed the code cannot approve it.
     const eligible = reviewer && canWork(reviewer) && (!allowed.length || allowed.includes(reviewer)) && !runs.some((run) => run.executedById === reviewer && ["IMPLEMENTATION", "FIX"].includes(run.kind));
-    return { role: "REVIEWER", kind: "RE_REVIEW", agentId: eligible ? reviewer : policy.reviewerAgentId };
+    return { role: "REVIEWER", kind, agentId: eligible ? reviewer : policy.reviewerAgentId };
   }
   return null;
 }
 
 /** The narrow API the One Above All service uses. TaskForge resolves every step itself, so a stale or repeated request cannot misroute work. */
 export class ManagementApplicationService {
-  constructor(private readonly unitOfWork: UnitOfWork, private readonly now: () => string = () => new Date().toISOString(), private readonly newId: () => string = randomUUID) {}
+  constructor(private readonly unitOfWork: UnitOfWork, private readonly now: () => string = () => new Date().toISOString(), private readonly newId: () => string = randomUUID) { this.runs = new AgentRunApplicationService(unitOfWork, now, newId as typeof randomUUID); }
+  private readonly runs: AgentRunApplicationService;
 
   async snapshot(context: ProjectContext): Promise<ManagementSnapshot> {
     return this.unitOfWork.run(async (r) => {
@@ -80,6 +86,7 @@ export class ManagementApplicationService {
             assigneeId: task.assigneeId, assigneeKind: task.assignee?.kind ?? null, active: isActive(project, item), blockedBy: blockers(task), runCount: runs.length, runLimit,
             next: nextStep(project, item, canWork),
             dispatch: dispatch ? { role: dispatch.role, agentId: dispatch.agentId, dispatchedAt: dispatch.dispatchedAt } : null,
+            hold: item.hold && isHeld(item) ? { id: item.hold.id, reason: item.hold.reason, heldAt: item.hold.heldAt } : null,
             latestRun: latest ? { id: latest.id, kind: latest.kind, status: latest.status, controlState: latest.controlState, agentId: latest.executedById ?? latest.assignedAgentId, attemptCount: latest.attemptCount, maxAttempts: latest.maxAttempts, createdAt: latest.createdAt, updatedAt: latest.updatedAt, completedAt: latest.completedAt } : null,
           };
         }),
@@ -101,8 +108,53 @@ export class ManagementApplicationService {
       const items = await r.management.listUnfinished(phase.id);
       const item = items.find((candidate) => candidate.task.id === taskId);
       if (!item) throw new ConflictError("This task is already finished");
+      if (input.action === "HOLD") return this.hold(r, context, item, input.reason);
+      if (isHeld(item)) throw new ConflictError("This task is on hold until a person lets it continue");
+      if (input.action === "RETRY") return this.retry(r, context, project, item, input.runId);
       return this.dispatch(r, context, project, items, item);
     });
+  }
+
+  /** A person hands a stuck task back to the manager. */
+  async release(context: RequestContext, taskId: string) {
+    return this.unitOfWork.run(async (r) => {
+      await r.management.lockTask(taskId);
+      const task = await r.tasks.findById(taskId);
+      if (!task) throw new NotFoundError("Task");
+      const project = await this.access(r, context, task.projectId);
+      if (context.actor.kind !== "HUMAN" || (context.actor.role !== "ADMIN" && context.actor.userId !== project.ownerId)) throw new ForbiddenError("Only the project owner or an administrator can let One Above All continue");
+      const hold = await r.management.findHold(taskId);
+      if (!hold || hold.releasedAt) return { released: false };
+      await r.management.releaseHold(taskId, this.now());
+      await r.activity.record({ projectId: project.id, taskId, actorId: context.actor.userId, action: "task.management_hold_released", metadata: { holdId: hold.id } });
+      return { released: true };
+    });
+  }
+
+  private async hold(r: RepositorySet, context: RequestContext, item: ManagedTaskEntity, reason: string) {
+    const { task } = item;
+    // Asking again changes nothing, so a restarted service cannot post twice.
+    if (item.hold && isHeld(item)) return { taskId: task.id, hold: { id: item.hold.id, reason: item.hold.reason, heldAt: item.hold.heldAt } };
+    if (task.assignee?.kind === "HUMAN") throw new ConflictError("This task belongs to a person");
+    const now = this.now();
+    const hold = { id: this.newId(), reason: redact(reason), heldAt: now };
+    await r.management.saveHold({ ...hold, taskId: task.id, releasedAt: null });
+    await postTaskNote(r, context, task.id, `One Above All stopped working on this task. ${hold.reason}`, now, this.newId);
+    await r.activity.record({ projectId: task.projectId, taskId: task.id, actorId: context.actor.userId, action: "task.management_held", metadata: { holdId: hold.id, reason: hold.reason } });
+    return { taskId: task.id, hold };
+  }
+
+  private async retry(r: RepositorySet, context: RequestContext, project: ManagedProject, item: ManagedTaskEntity, runId: string) {
+    const run = item.runs[0];
+    if (!run || run.id !== runId || run.controlState !== "ACTIVE") throw new ConflictError("This is no longer the task's latest run");
+    if (run.status !== "FAILED" || run.attemptCount >= run.maxAttempts) throw new ConflictError("This run cannot be retried");
+    const agentId = run.assignedAgentId ?? run.executedById;
+    if (!agentId || item.task.assigneeId !== agentId) throw new ConflictError("This task was given to someone else");
+    const agent = (await this.agents(r, project, [item])).get(agentId);
+    if (!agent || agent.unavailableReason) throw new ConflictError(`${agent?.name ?? "The agent"} cannot take this task because ${agent?.unavailableReason ?? "it was removed"}`);
+    await assertAgentBudgetAllows(r, item.task);
+    await this.runs.retry(r, context, project, run);
+    return { taskId: item.task.id, runId };
   }
 
   private async dispatch(r: RepositorySet, context: RequestContext, project: ManagedProject, items: ManagedTaskEntity[], item: ManagedTaskEntity) {
@@ -115,7 +167,9 @@ export class ManagementApplicationService {
     if (!agent || agent.unavailableReason) throw new ConflictError(`${agent?.name ?? "The agent"} cannot take this task because ${agent?.unavailableReason ?? "it was removed"}`);
     if (agent.maxConcurrency !== null && agent.busyTasks >= agent.maxConcurrency) throw new ConflictError(`${agent.name} is at capacity`);
     if (item.runs.length >= item.runLimit) throw new ConflictError(`This task has used all ${item.runLimit} of its agent runs`);
-    if (step.kind === "IMPLEMENTATION") {
+    const { implementationQueue, reviewHandoff, fixNeeded, reReview } = project.agentWorkflow;
+    const starting = existing.status === "BACKLOG" || existing.status === implementationQueue;
+    if (starting) {
       const waitingFor = blockers(existing);
       if (waitingFor.length) throw new ConflictError(`Task is blocked by incomplete dependencies: ${waitingFor.join(", ")}`);
       const { maxActiveTasks } = project.managementPolicy;
@@ -124,9 +178,11 @@ export class ManagementApplicationService {
     await assertAgentBudgetAllows(r, existing);
 
     const now = this.now();
-    const status = step.kind === "IMPLEMENTATION" ? project.agentWorkflow.implementationQueue : existing.status;
+    const status = starting ? implementationQueue : existing.status;
     const task = await r.tasks.update(existing.id, { status, assigneeId: step.agentId });
-    const run = step.kind === "FIX" ? await this.escalateModel(r, context, project, task, now) : null;
+    // Runners start on the waiting statuses by themselves. In any other one they need a run to claim.
+    const waiting = starting || [reviewHandoff, fixNeeded, reReview].includes(status);
+    const run = (step.kind === "FIX" ? await this.escalateModel(r, context, project, task, now) : null) ?? (waiting ? null : await createQueuedRun(r, context, task, step.kind, null, now, this.newId));
     const dispatch: TaskDispatchEntity = { taskId: task.id, status, role: step.role, agentId: step.agentId, dispatchedAt: now };
     await r.management.saveDispatch(dispatch);
     await r.activity.record({ projectId: project.id, taskId: task.id, actorId: context.actor.userId, action: "task.managed_dispatch", metadata: { role: step.role, kind: step.kind, agentId: step.agentId, previousAssigneeId: existing.assigneeId, previousStatus: existing.status, status } });
