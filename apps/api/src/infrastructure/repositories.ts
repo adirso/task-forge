@@ -697,7 +697,7 @@ function createAgentRunRepository(db: DatabasePort): AgentRunRepository {
       return row ? { requestId: text(row.request_id), runId: text(row.run_id), actorId: text(row.actor_id), action: row.action as import("@taskforge/contracts").AgentRunInterventionAction, payloadHash: text(row.payload_hash), resultVersion: Number(row.result_version), createdAt: date(row.created_at) } : null;
     },
     async applyIntervention(id, expectedVersion, update, now) {
-      const names: Record<string, string> = { status: "status", controlState: "control_state", assignedAgentId: "assigned_agent_id", inputRequest: "input_request", inputResponse: "input_response", inputRequestedAt: "input_requested_at", inputAnsweredAt: "input_answered_at", takeoverById: "takeover_by_id", lastError: "last_error", completedAt: "completed_at" };
+      const names: Record<string, string> = { status: "status", controlState: "control_state", assignedAgentId: "assigned_agent_id", inputRequest: "input_request", inputResponse: "input_response", inputRequestedAt: "input_requested_at", inputAnsweredAt: "input_answered_at", takeoverById: "takeover_by_id", maxAttempts: "max_attempts", lastError: "last_error", completedAt: "completed_at" };
       const entries = Object.entries(update).filter(([key]) => names[key]);
       const assignments = entries.map(([key]) => `${names[key]} = ?`);
       const values = entries.map(([, value]) => value);
