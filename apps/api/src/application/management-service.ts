@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { AgentWorkflow, ManagementAgent, ManagementHold, ManagementSnapshot, ManagementStep, ProjectManagementPolicy, RunLimitDecision, RunLimitRequest, TaskManagementAction } from "@taskforge/contracts";
+import type { AgentWorkflow, ManagementAgent, ManagementHold, ManagementSnapshot, ManagementStatus, ManagementStep, ProjectManagementPolicy, RunLimitDecision, RunLimitRequest, TaskManagementAction } from "@taskforge/contracts";
 import { assertAgentBudgetAllows } from "./agent-usage-service.js";
 import { ConflictError, ForbiddenError, NotFoundError } from "./errors.js";
 import { assertTokenScope, type ProjectContext, type RequestContext } from "./context.js";
@@ -8,6 +8,9 @@ import type { ProjectEntity, TaskDispatchEntity, TaskEntity, TaskHoldEntity } fr
 import type { ManagedTaskEntity, RepositorySet, UnitOfWork } from "./repositories.js";
 import { AgentRunApplicationService, createFixRun, createQueuedRun, redact } from "./run-service.js";
 import { enqueueTaskAssignedWebhook } from "./transition-effects.js";
+
+/** The service checks in at least every 30 seconds. */
+const CONNECTED_MS = 60_000;
 
 type ManagedProject = ProjectEntity & { managementPolicy: ProjectManagementPolicy; agentWorkflow: AgentWorkflow };
 
@@ -101,6 +104,24 @@ export class ManagementApplicationService {
             latestRun: latest ? { id: latest.id, kind: latest.kind, status: latest.status, controlState: latest.controlState, agentId: latest.executedById ?? latest.assignedAgentId, attemptCount: latest.attemptCount, maxAttempts: latest.maxAttempts, createdAt: latest.createdAt, updatedAt: latest.updatedAt, completedAt: latest.completedAt } : null,
           };
         }),
+      };
+    });
+  }
+
+  /** What people see about the service. Unlike the snapshot, reading it does not count as contact from the manager. */
+  async status(context: ProjectContext): Promise<ManagementStatus> {
+    return this.unitOfWork.run(async (r) => {
+      const project = requireManaged(await this.access(r, context, context.projectId));
+      const serverTime = this.now();
+      const lastSeenAt = await r.management.findSeen(project.id);
+      const phase = await r.phases.findActive(project.id);
+      const holds = phase ? await r.management.listOpenHolds(phase.id) : [];
+      const connected = lastSeenAt !== null && Date.parse(serverTime) - Date.parse(lastSeenAt) <= CONNECTED_MS;
+      return {
+        serverTime, lastSeenAt,
+        state: !connected ? "NOT_CONNECTED" : holds.some((hold) => !hold.stoppedAt) ? "NEEDS_ATTENTION" : "RUNNING",
+        activePhase: phase ? { id: phase.id, number: phase.number } : null,
+        holds: holds.map((hold) => ({ taskId: hold.taskId, hold: toHold(hold) })),
       };
     });
   }

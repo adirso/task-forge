@@ -98,6 +98,9 @@ export interface ManagementRepository {
   /** Lock the task and its project until the transaction ends. Must be the first statement, so later reads are current. */
   lockTask(taskId: string): Promise<void>;
   recordSeen(projectId: string, seenAt: string): Promise<void>;
+  findSeen(projectId: string): Promise<string | null>;
+  /** Open holds on a phase's unfinished tasks, oldest first. */
+  listOpenHolds(phaseId: string): Promise<TaskHoldEntity[]>;
   /** Unfinished tasks of a phase with their runs, newest first, in the order they should be started. */
   listUnfinished(phaseId: string): Promise<ManagedTaskEntity[]>;
   /** Record a hand-over. It settles any hold the task had. */

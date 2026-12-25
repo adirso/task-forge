@@ -7,6 +7,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ManagerConfig 
   const url = URL.canParse(apiUrl) ? new URL(apiUrl) : null;
   if (!url || !["http:", "https:"].includes(url.protocol) || url.username || url.password || url.search || url.hash) throw new Error("TASKFORGE_API_URL must be an http or https address without credentials, a query, or a fragment");
   const pollIntervalMs = Number(env.ONE_ABOVE_ALL_POLL_INTERVAL_MS?.trim() || 10_000);
-  if (!Number.isInteger(pollIntervalMs) || pollIntervalMs < 1_000 || pollIntervalMs > 60_000) throw new Error("ONE_ABOVE_ALL_POLL_INTERVAL_MS must be a whole number from 1000 to 60000");
+  if (!Number.isInteger(pollIntervalMs) || pollIntervalMs < 1_000 || pollIntervalMs > 30_000) throw new Error("ONE_ABOVE_ALL_POLL_INTERVAL_MS must be a whole number from 1000 to 30000");
   return { apiUrl, token, pollIntervalMs };
 }
