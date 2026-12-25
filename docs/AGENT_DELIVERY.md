@@ -34,6 +34,10 @@ Escalation is off by default. A project owner or administrator can turn it on in
 
 Model labels are provider-neutral. Map them to commands in Smithy with an optional `models` object on the provider, for example `"model":"fast","models":{"strong":"my-agent --model strong -p {prompt}"}`. When the agent is missing, offline, paused, at capacity, or has no webhook, normal routing is used; when Smithy does not know the model, its default command runs. Both leave a note on the task. Choosing an assignee by hand in the same change as the fix request also keeps normal routing. Once a task has escalated, no agent that published implementation or fix work for it can approve it under independent review.
 
+## Managed projects
+
+[One Above All](ONE_ABOVE_ALL.md) can route a project's active phase for you. In a managed phase, TaskForge does not send the usual status webhook when a task moves to review, fix needed, or re-review and keeps its assignee: the service starts the right agent instead. Escalated fixes still start right away. Other projects and phases work as before.
+
 ## Agent usage and budgets
 
 Smithy records wall-clock runtime for every provider attempt, and reads usage from the provider's own JSON output:
