@@ -6,15 +6,17 @@ import { SmithyRunner } from "../src/runner.js";
 import { sign, verifySignature, redact } from "../src/security.js";
 import { MemoryJobStore } from "../src/store.js";
 import { loadConfig } from "../src/config.js";
-import { mkdtemp, rename, rm, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { mkdir, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
+import { createRequire } from "node:module";
 import { execFileSync, spawnSync } from "node:child_process";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { readFile } from "node:fs/promises";
-import { readProviders, writeProviders } from "../src/env-file.js";
-import { checkProvider, runProviderPreflight } from "../src/preflight.js";
+import { readProviders, readSandboxBrowser, writeProviders, writeSandboxBrowser } from "../src/env-file.js";
+import { checkBrowser, checkProvider, runProviderPreflight } from "../src/preflight.js";
 import { createSmithyServer } from "../src/server.js";
-import { buildSandboxInvocation, DEFAULT_SANDBOX_POLICY, DISABLED_SANDBOX_POLICY, parseSandboxPolicy } from "../src/sandbox.js";
+import { buildSandboxInvocation, DEFAULT_SANDBOX_POLICY, DISABLED_SANDBOX_POLICY, MAC_BROWSER_RULES, parseSandboxPolicy, playwrightBrowsersPath } from "../src/sandbox.js";
 
 const secret = "runner-secret";
 const event = { id: "event-1", event: "task.assigned", task: { id: "00000000-0000-4000-8000-000000000064", number: 64, projectKey: "TAS", title: "Build runner", description: "Implement it", definitionOfDone: "Tests pass" } };
@@ -358,8 +360,9 @@ test("provider command cancellation terminates the child", async () => {
 test("runner routes signed events, executes once, and deduplicates delivery", async () => {
   const calls: string[] = [];
   const bodies: Record<string, string> = {};
+  const artifacts: Array<{ type: string; metadata?: { fingerprint?: string } }> = [];
   let providerEnv: NodeJS.ProcessEnv | undefined;
-  const api = { request: async (path: string, init?: RequestInit) => { calls.push(path); bodies[path] = String(init?.body ?? ""); if (path.endsWith("/credential")) return runCredential; if (path.includes("/api/context")) return { project: { key: "TAS", availableStatuses: ["TODO", "IN_PROGRESS"] }, task: event.task }; return path.endsWith("/runs") ? { run: { id: "run-1" } } : {}; } };
+  const api = { request: async (path: string, init?: RequestInit) => { calls.push(path); bodies[path] = String(init?.body ?? ""); if (path.endsWith("/artifacts")) artifacts.push(JSON.parse(String(init?.body))); if (path.endsWith("/credential")) return runCredential; if (path.includes("/api/context")) return { project: { key: "TAS", availableStatuses: ["TODO", "IN_PROGRESS"] }, task: event.task }; return path.endsWith("/runs") ? { run: { id: "run-1" } } : {}; } };
   const runner = new SmithyRunner({ claude: { ...provider, repo: process.cwd() } }, () => api as never, async (...args: unknown[]) => { providerEnv = args[6] as NodeJS.ProcessEnv; return { code: 0, stdout: "ok", stderr: "" }; }, () => 1_700_000_000_000);
   const body = JSON.stringify(event);
   const headers = { "x-taskforge-signature": `t=1700000000,v1=${sign(secret, 1700000000, body)}` };
@@ -373,8 +376,7 @@ test("runner routes signed events, executes once, and deduplicates delivery", as
   assert.ok(calls.includes("/api/runs/run-1/usage"));
   // A fourth record lists changed files when this checkout is ahead of its base.
   assert.ok([3, 4].includes(calls.filter((path) => path === "/api/runs/run-1/artifacts").length));
-  assert.equal(JSON.parse(bodies["/api/runs/run-1/artifacts"] ?? "{}").type, "EXECUTION_ENVIRONMENT");
-  assert.match(JSON.parse(bodies["/api/runs/run-1/artifacts"] ?? "{}").metadata?.fingerprint ?? "", /^[0-9a-f]{64}$/);
+  assert.match(artifacts.find((artifact) => artifact.type === "EXECUTION_ENVIRONMENT")?.metadata?.fingerprint ?? "", /^[0-9a-f]{64}$/);
   assert.ok(calls.includes("/api/runs/run-1/complete"));
   assert.equal(bodies["/api/runs/run-1/claim"], JSON.stringify({ leaseMs: 120000 }));
   assert.ok(calls.includes(`/api/tasks/${event.task.id}/agent-logs`));
@@ -1030,7 +1032,7 @@ test("implementation runs record the branch's changed files and ask for visual p
   await writeFile(path.join(repo, "New view.tsx"), "new");
   await rename(path.join(repo, "Old.css"), path.join(repo, "Renamed.css"));
   git("add", "."); git("commit", "-qm", "ui");
-  const run = async (project: object) => {
+  const run = async (project: object, browser = false) => {
     const artifacts: Array<{ type: string; headSha: string; metadata: { files: string[]; added: string[] } }> = [];
     let prompt = ""; let done = false;
     const api = { request: async (url: string, init?: RequestInit) => {
@@ -1040,7 +1042,7 @@ test("implementation runs record the branch's changed files and ask for visual p
       if (url.includes("/api/context")) return { project: { key: "TAS", availableStatuses: ["TODO", "IN_PROGRESS"], ...project }, task: event.task };
       return url.endsWith("/runs") ? { run: { id: "run-1" } } : {};
     } };
-    const runner = new SmithyRunner({ claude: { ...provider, repo } }, () => api as never, async (...args: unknown[]) => { prompt = String(args[1]); return { code: 0, stdout: "ok", stderr: "" }; }, () => 1_700_000_000_000);
+    const runner = new SmithyRunner({ claude: { ...provider, repo } }, () => api as never, async (...args: unknown[]) => { prompt = String(args[1]); return { code: 0, stdout: "ok", stderr: "" }; }, () => 1_700_000_000_000, undefined, undefined, undefined, undefined, { ...DEFAULT_SANDBOX_POLICY, browser });
     const body = JSON.stringify(event);
     await runner.handle("claude", { "x-taskforge-signature": `t=1700000000,v1=${sign(secret, 1700000000, body)}` }, body);
     for (let attempt = 0; attempt < 200 && !done; attempt += 1) await new Promise((resolve) => setTimeout(resolve, 5));
@@ -1052,6 +1054,8 @@ test("implementation runs record the branch's changed files and ask for visual p
   assert.deepEqual(changed[0]!.metadata, { files: ["App.tsx", "New view.tsx", "Old.css", "Renamed.css"], added: ["New view.tsx", "Renamed.css"] });
   assert.match(prompt, /"stage":"BEFORE"/);
   assert.match(prompt, /"stage":"AFTER"/);
+  assert.doesNotMatch(prompt, /Screenshots are possible/);
+  assert.match((await run({ mergeTarget: "main" }, true)).prompt, /Screenshots are possible.*\/api\/runs\/run-1\/artifacts.*"type":"SCREENSHOT"/);
   // A phase branch carries other tasks' changes, so a diff against main would blame this task for them.
   assert.equal((await run({ mergeTarget: "phase" })).changed.length, 0);
 });
@@ -1072,5 +1076,165 @@ test("the macOS sandbox lets a command start but not read outside its grants", {
     assert.equal((await run("/bin/sh", "-c", 'echo kept > "$1/kept"', "sh", cwd)).status, 0);
     assert.equal((await run("/bin/sh", "-c", 'echo x > "$TMPDIR/smithy-sandbox-probe" && cat "$TMPDIR/smithy-sandbox-probe" && rm "$TMPDIR/smithy-sandbox-probe"')).status, 0);
     assert.notEqual((await run("/usr/bin/touch", path.join(homedir(), "smithy-sandbox-probe"))).status, 0);
+  } finally { await rm(cwd, { recursive: true, force: true }); }
+});
+
+const BASE_MAC_PROFILE = '(version 1) (deny default) (allow process-exec) (allow process-fork) (allow signal (target self)) (allow sysctl-read) (allow mach-lookup (global-name "com.apple.cfprefsd.agent")) (allow mach-lookup (global-name "com.apple.SecurityServer")) (allow mach-lookup (global-name "com.apple.trustd.agent")) (allow mach-lookup (global-name "com.apple.system.logger")) (allow mach-lookup (global-name "com.apple.system.opendirectoryd.libinfo")) (allow mach-lookup (global-name "com.apple.dnssd.service")) (allow file-read-metadata) (allow file-read* (literal "/")) (allow file-read* (literal "/dev/null") (literal "/dev/zero") (literal "/dev/random") (literal "/dev/urandom") (literal "/dev/tty") (literal "/dev/autofs_nowait") (literal "/dev/dtracehelper")) (allow file-write* (literal "/dev/null") (literal "/dev/zero") (literal "/dev/tty") (literal "/dev/dtracehelper")) (allow file-read* (subpath "/usr") (subpath "/bin") (subpath "/sbin") (subpath "/System") (subpath "/Library") (subpath "/work/tmp") (subpath "/opt/auth") (subpath "/work/task") (subpath "/private/etc") (subpath "/usr/local/bin") (subpath "/private/var/db/timezone")) (allow file-write* (subpath "/work/tmp") (subpath "/work/task")) (deny file-write* (literal "/repo/.git/hooks") (subpath "/repo/.git/hooks")) (allow network-outbound (remote tcp "github.com:443"))';
+
+test("the browser setting changes the macOS profile only when it is on", async () => {
+  const temporary = process.env.TMPDIR;
+  process.env.TMPDIR = "/work/tmp";
+  try {
+    const profile = async (browser: boolean) => {
+      const { args } = await buildSandboxInvocation("provider", [], "/work/task", { ...DEFAULT_SANDBOX_POLICY, networkAllow: ["github.com:443"], readPaths: ["/opt/auth"], browser }, { platform: "darwin", denyWritePaths: ["/repo/.git/hooks"], resolveExecutable: async (name) => `/usr/local/bin/${name}` });
+      // Linux hosts resolve /bin and /sbin to /usr/bin and /usr/sbin and list both.
+      return args[args.indexOf("-p") + 1]!.replace(' (subpath "/usr/bin")', "").replace(' (subpath "/usr/sbin")', "");
+    };
+    assert.equal(await profile(false), BASE_MAC_PROFILE);
+    assert.equal(await profile(true), [BASE_MAC_PROFILE, ...MAC_BROWSER_RULES].join(" "));
+    assert.doesNotMatch(MAC_BROWSER_RULES.join(" "), /file-|network|default|process/);
+    // Every rule must name what it opens; a bare "(allow mach-lookup)" would open every service.
+    for (const rule of MAC_BROWSER_RULES) assert.match(rule, /^\(allow [\w-]+ \(.+\)\)$/);
+    assert.ok(MAC_BROWSER_RULES.includes(String.raw`(allow mach-lookup (global-name-regex #"^org\.chromium\.Chromium\.MachPortRendezvousServer\.[0-9]+$"))`));
+  } finally { if (temporary === undefined) delete process.env.TMPDIR; else process.env.TMPDIR = temporary; }
+});
+
+test("the browser setting is off by default and grants only the Playwright browsers folder", async () => {
+  const off = parseSandboxPolicy("{}", "/home/smithy", { PLAYWRIGHT_BROWSERS_PATH: "/opt/browsers" });
+  assert.equal(off.browser, false);
+  assert.deepEqual([off.readPaths, off.environmentAllow], [[], []]);
+  const on = parseSandboxPolicy('{"browser":true}', "/home/smithy", { PLAYWRIGHT_BROWSERS_PATH: "/opt/browsers" });
+  assert.deepEqual([on.readPaths, on.writePaths, on.environmentAllow], [["/opt/browsers"], [], ["PLAYWRIGHT_BROWSERS_PATH"]]);
+  assert.equal(providerEnvironment({ PLAYWRIGHT_BROWSERS_PATH: "/opt/browsers" }, undefined, on.environmentAllow).PLAYWRIGHT_BROWSERS_PATH, "/opt/browsers");
+  assert.equal(playwrightBrowsersPath({}, "darwin", "/Users/smithy"), "/Users/smithy/Library/Caches/ms-playwright");
+  assert.equal(playwrightBrowsersPath({}, "linux", "/home/smithy"), "/home/smithy/.cache/ms-playwright");
+  assert.deepEqual(parseSandboxPolicy('{"browser":true}', "/home/smithy", { PLAYWRIGHT_BROWSERS_PATH: "0" }).readPaths, []);
+  assert.throws(() => parseSandboxPolicy('{"browser":true}', "/home/smithy", { PLAYWRIGHT_BROWSERS_PATH: "/" }), /filesystem root/);
+  assert.throws(() => parseSandboxPolicy('{"browser":"yes"}'), /browser must be true or false/);
+  await assert.rejects(buildSandboxInvocation("provider", [], "/work/task", { ...DEFAULT_SANDBOX_POLICY, browser: true }, { platform: "linux", pathExists: async () => true, resolveExecutable: async (name) => `/usr/bin/${name}` }), /browser is supported only by the macOS/);
+});
+
+test("the configurator setting keeps the rest of the sandbox policy", async () => {
+  const directory = await mkdtemp(path.join(tmpdir(), "smithy-browser-env-"));
+  const file = path.join(directory, ".env");
+  try {
+    await writeFile(file, "# keep\nSMITHY_SANDBOX_POLICY='{\"networkAllow\":[\"*\"]}'\nSMITHY_PORT=4500\n");
+    assert.equal(await readSandboxBrowser(file), false);
+    await writeSandboxBrowser(file, true);
+    assert.equal(await readFile(file, "utf8"), "# keep\nSMITHY_SANDBOX_POLICY='{\"networkAllow\":[\"*\"],\"browser\":true}'\nSMITHY_PORT=4500\n");
+    assert.equal(await readSandboxBrowser(file), true);
+    await writeSandboxBrowser(file, false);
+    assert.equal(await readSandboxBrowser(file), false);
+  } finally { await rm(directory, { recursive: true, force: true }); }
+});
+
+test("the browser health check reports a real screenshot, a missing browser, and a crash", async () => {
+  const browsers = await mkdtemp(path.join(tmpdir(), "smithy-browsers-"));
+  const env = { PLAYWRIGHT_BROWSERS_PATH: browsers };
+  const policy = { ...DEFAULT_SANDBOX_POLICY, browser: true };
+  try {
+    assert.equal(await checkBrowser(DISABLED_SANDBOX_POLICY), undefined);
+    assert.equal((await checkBrowser(policy, undefined, env))?.status, "MISSING");
+    for (const revision of ["999", "1234"]) {
+      const build = path.join(browsers, `chromium_headless_shell-${revision}`, "chrome-headless-shell-mac-arm64");
+      await mkdir(build, { recursive: true });
+      await writeFile(path.join(build, "chrome-headless-shell"), "");
+    }
+    let started = "";
+    const screenshot = async (command: string) => {
+      const { executable, args } = renderCommand(command, "");
+      started = executable;
+      await writeFile(args.find((arg) => arg.startsWith("--screenshot="))!.slice("--screenshot=".length), Buffer.from([0x89, 0x50, 0x4e, 0x47]));
+      return { code: 0, stdout: "", stderr: "" };
+    };
+    const sandboxed = await checkBrowser(policy, screenshot as never, env);
+    assert.equal(sandboxed?.status, "OK");
+    assert.match(sandboxed!.message, /started in the sandbox/);
+    assert.match(started, /chromium_headless_shell-1234/);
+    const unsandboxed = await checkBrowser({ ...DISABLED_SANDBOX_POLICY, browser: true }, screenshot as never, env);
+    assert.match(unsandboxed!.message, /without isolation, because the sandbox mode is disabled/);
+    assert.doesNotMatch(unsandboxed!.message, /started in the sandbox/);
+    const crashed = await checkBrowser(policy, (async () => ({ code: null, stdout: "", stderr: "Received signal 11 SEGV_ACCERR token=tf_private" })) as never, env);
+    assert.equal(crashed?.status, "FAILED");
+    assert.match(crashed!.message, /SEGV_ACCERR/);
+    assert.doesNotMatch(crashed!.message, /tf_private/);
+    assert.equal((await checkBrowser(policy, (async () => ({ code: 0, stdout: "", stderr: "" })) as never, env))?.status, "FAILED");
+  } finally { await rm(browsers, { recursive: true, force: true }); }
+});
+
+// sandbox-exec cannot nest, so these two cannot run from inside a Smithy run.
+const sandboxUnavailable = process.platform !== "darwin" ? "needs macOS"
+  : spawnSync("sandbox-exec", ["-p", "(version 1)(allow default)", "/usr/bin/true"]).status !== 0 ? "sandbox-exec cannot run here (already sandboxed)" : false;
+
+test("with browser on, the macOS sandbox still refuses writes outside its paths", { skip: sandboxUnavailable }, async () => {
+  const cwd = await mkdtemp(path.join(tmpdir(), "smithy-browser-writes-"));
+  const outside = path.join(homedir(), `smithy-browser-probe-${process.pid}`);
+  try {
+    const touch = async (target: string) => {
+      const sandboxed = await buildSandboxInvocation("/usr/bin/touch", [target], cwd, { ...DEFAULT_SANDBOX_POLICY, browser: true });
+      return spawnSync(sandboxed.executable, sandboxed.args, { cwd, encoding: "utf8", timeout: 15_000 });
+    };
+    assert.equal((await touch(path.join(cwd, "allowed"))).status, 0);
+    const refused = await touch(outside);
+    assert.notEqual(refused.status, 0);
+    assert.match(refused.stderr, /not permitted/);
+    assert.equal(existsSync(outside), false);
+  } finally { await rm(cwd, { recursive: true, force: true }); await rm(outside, { force: true }); }
+});
+
+const playwright = createRequire(import.meta.url).resolve("@playwright/test");
+
+/** Run code against Playwright's `chromium` in its own process, because Playwright reads the browsers folder once, on load. */
+function runChromium(code: string, browsersPath?: string) {
+  return spawnSync(process.execPath, ["-e", `const { chromium } = require(${JSON.stringify(playwright)}); ${code}`], { encoding: "utf8", timeout: 60_000, env: { ...process.env, ...(browsersPath ? { PLAYWRIGHT_BROWSERS_PATH: browsersPath } : {}) } });
+}
+
+/**
+ * The executable chromium.launch() needs, when it is not installed. This launches rather than checking
+ * chromium.executablePath(), which names the full browser while headless launches use the headless shell.
+ * Any other launch failure returns null, so the screenshot test still runs and reports it.
+ */
+function missingBrowser(browsersPath?: string): string | null {
+  const { stderr } = runChromium("chromium.launch().then((browser) => browser.close()).catch((error) => { console.error(error.message); process.exit(1); });", browsersPath);
+  return /Executable doesn't exist at (.+)/.exec(stderr)?.[1] ?? null;
+}
+
+test("the screenshot test is skipped only when the headless shell is missing", async () => {
+  const browsers = await mkdtemp(path.join(tmpdir(), "smithy-browser-layouts-"));
+  const install = async (executable: string) => {
+    await mkdir(path.dirname(executable), { recursive: true });
+    await writeFile(executable, "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+  };
+  try {
+    const shell = missingBrowser(browsers);
+    assert.ok(shell && shell.startsWith(browsers));
+    // Like "playwright install --no-shell": the full browser alone does not serve chromium.launch().
+    const fullBrowser = runChromium("console.log(chromium.executablePath());", browsers).stdout.trim();
+    assert.ok(fullBrowser.startsWith(browsers));
+    assert.notEqual(fullBrowser, shell);
+    await install(fullBrowser);
+    assert.equal(missingBrowser(browsers), shell);
+    // Like "playwright install --only-shell". This shell fails to start, which must not count as missing.
+    await rm(fullBrowser);
+    await install(shell);
+    assert.equal(missingBrowser(browsers), null);
+  } finally { await rm(browsers, { recursive: true, force: true }); }
+});
+
+const browserUnavailable = sandboxUnavailable || (missingBrowser() ? "Playwright's headless Chromium is not installed" : false);
+
+test("with browser on, sandboxed Playwright takes a screenshot", { skip: browserUnavailable }, async () => {
+  const cwd = await mkdtemp(path.join(tmpdir(), "smithy-browser-shot-"));
+  try {
+    const repository = path.resolve(import.meta.dirname, "../../..");
+    const policy = parseSandboxPolicy(JSON.stringify({ browser: true, readPaths: [repository, path.resolve(process.execPath, "../.."), "/opt/homebrew"] }));
+    const script = path.join(cwd, "shot.cjs");
+    await writeFile(script, `const { chromium } = require(${JSON.stringify(playwright)});
+      (async () => { const browser = await chromium.launch(); const page = await browser.newPage(); await page.setContent("<h1>Hello</h1>"); await page.screenshot({ path: "shot.png" }); await browser.close(); })()
+        .catch((error) => { console.error(error); process.exit(1); });`);
+    const result = await executeCommand(`"${process.execPath}" "${script}"`, "", cwd, 60_000, undefined, undefined, providerEnvironment(process.env, undefined, policy.environmentAllow), policy);
+    assert.equal(result.code, 0, result.error?.message ?? result.stderr);
+    assert.equal((await readFile(path.join(cwd, "shot.png"))).subarray(1, 4).toString(), "PNG");
+    assert.equal((await checkBrowser(policy))?.status, "OK");
   } finally { await rm(cwd, { recursive: true, force: true }); }
 });

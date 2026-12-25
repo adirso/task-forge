@@ -77,5 +77,5 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): SmithyConfig {
   if (!(["127.0.0.1", "::1", "localhost"] as string[]).includes(host)) throw new Error("Smithy must bind to loopback; non-loopback SMITHY_HOST is not allowed");
   const cancelSecret = env.SMITHY_CANCEL_SECRET;
   if (cancelSecret !== undefined && cancelSecret.length < 32) throw new Error("SMITHY_CANCEL_SECRET must contain at least 32 characters");
-  return { host, port: Number(env.SMITHY_PORT ?? 4500), apiUrl: (env.TASKFORGE_API_URL ?? "http://127.0.0.1:4000").replace(/\/$/, ""), dbPath: env.SMITHY_DB_PATH ?? "./data/smithy.sqlite", preflight: ["1", "true", "yes", "on"].includes((env.SMITHY_PREFLIGHT ?? "").toLowerCase()), cancelSecret, sandbox: parseSandboxPolicy(env.SMITHY_SANDBOX_POLICY, env.HOME), providers };
+  return { host, port: Number(env.SMITHY_PORT ?? 4500), apiUrl: (env.TASKFORGE_API_URL ?? "http://127.0.0.1:4000").replace(/\/$/, ""), dbPath: env.SMITHY_DB_PATH ?? "./data/smithy.sqlite", preflight: ["1", "true", "yes", "on"].includes((env.SMITHY_PREFLIGHT ?? "").toLowerCase()), cancelSecret, sandbox: parseSandboxPolicy(env.SMITHY_SANDBOX_POLICY, env.HOME, env), providers };
 }
