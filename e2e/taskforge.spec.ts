@@ -188,7 +188,7 @@ test.describe("workspace browser smoke", () => {
     const project = (await call("POST", "/api/projects", adminToken!, { key: `R${Date.now() % 1000000}`, name: `Independent review ${suffix}`, description: "Browser-backed separation of duties", color: "#0052CC" })).project;
     for (const userId of [implementer.id, reviewer.id]) await call("POST", `/api/projects/${project.id}/members`, adminToken!, { userId, role: "MEMBER" });
     await call("PATCH", `/api/projects/${project.id}`, adminToken!, { reviewPolicy: { requireIndependentReview: true, requiredReviewerCount: 1, allowedReviewerAgentIds: [reviewer.id] } });
-    const implementerToken = (await call("POST", `/api/users/${implementer.id}/tokens`, adminToken!, { name: "Browser implementation token", permissions: ["task:gate:approve", "task:run"] })).token;
+    const implementerToken = (await call("POST", `/api/users/${implementer.id}/tokens`, adminToken!, { name: "Browser implementation token", permissions: ["task:gate:approve", "task:run", "task:update:branch"] })).token;
     const reviewerToken = (await call("POST", `/api/users/${reviewer.id}/tokens`, adminToken!, { name: "Browser reviewer token", permissions: ["task:gate:approve"] })).token;
     const task = (await call("POST", `/api/projects/${project.id}/tasks`, adminToken!, { title: "Independent browser approval", status: "IN_REVIEW", assigneeId: implementer.id, branch: `agent/browser-review-${suffix}` })).task;
     const run = (await call("POST", `/api/tasks/${task.id}/runs`, adminToken!, { kind: "IMPLEMENTATION" })).run;

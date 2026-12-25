@@ -14,7 +14,7 @@ function repositories(overrides: Partial<RepositorySet> = {}): RepositorySet {
     activity: { record: async () => undefined } as never,
     notifications: { notify: async () => undefined } as never,
     webhookDeliveries: { create: async (delivery: unknown) => delivery } as never,
-    reporting: {} as never, runs: { findById: async () => null } as never,
+    reporting: {} as never, runs: { findById: async () => null, listForTask: async () => [] } as never,
     users: { findById: async () => null } as never, updates: {} as never, tokens: {} as never, search: {} as never,
     ...overrides,
   };
@@ -192,7 +192,7 @@ test("tasks can move between any statuses enabled by the project workflow", asyn
   await service.update({ actor: { userId: "owner-1", kind: "HUMAN", role: "ADMIN", tokenScopes: null } }, task.id, { status: "READY_FOR_REVIEW" });
 });
 
-test("agent API clients may hand off published task evidence without a Smithy run", async () => {
+test("pull request fields on the task do not replace an agent's own run at handoff", async () => {
   const task = {
     id: "task-manual-handoff", projectId: "project-1", number: 65, title: "Manual handoff", description: "", definitionOfDone: "",
     status: "IN_PROGRESS", priority: "MEDIUM", type: "FEATURE", assigneeId: "agent-1", creatorId: "owner-1", parentId: null,
@@ -206,8 +206,11 @@ test("agent API clients may hand off published task evidence without a Smithy ru
     tasks: { findById: async () => updated, update: async (_id: string, input: Record<string, unknown>) => { updated = { ...task, ...input }; return updated; } } as never,
   });
   const service = new TaskApplicationService({ run: async (work) => work(set) });
-  const result = await service.update({ actor: { userId: "agent-1", name: "Builder", kind: "AGENT", role: "MEMBER", tokenScopes: null } }, task.id, { status: "READY_FOR_REVIEW" });
-  assert.equal(result.status, "READY_FOR_REVIEW");
+  const supplied = { branch: "agent/manual", pullRequestUrl: task.pullRequestUrl, pullRequestTitle: "Manual handoff", pullRequestState: "OPEN" } as const;
+  for (const fields of [{}, supplied]) await assert.rejects(() => service.update({ actor: { userId: "agent-1", name: "Builder", kind: "AGENT", role: "MEMBER", tokenScopes: null } }, task.id, { status: "READY_FOR_REVIEW", ...fields }), /your own running IMPLEMENTATION or FIX run/);
+  assert.equal(updated.status, "IN_PROGRESS");
+  const moved = await service.update({ actor: { userId: "owner-1", name: "Owner", kind: "HUMAN", role: "MEMBER", tokenScopes: null } }, task.id, { status: "READY_FOR_REVIEW" });
+  assert.equal(moved.status, "READY_FOR_REVIEW");
 });
 
 test("agent handoff without a run still rejects missing publication evidence", async () => {
