@@ -1830,10 +1830,13 @@ test("handoff checkpoints survive repeated API access and gate agent review read
   assert.equal(ready.statusCode, 200, ready.body);
 });
 
-async function startHandoffRun(title: string, { project = projectId, status = "IN_PROGRESS", kind = "IMPLEMENTATION", handoffStatus = "READY_FOR_REVIEW" } = {}) {
-  const created = await app.inject({ method: "POST", url: `/api/projects/${project}/tasks`, headers: { authorization: `Bearer ${jwtToken}` }, payload: { title, status, assigneeId: agentId } });
-  assert.equal(created.statusCode, 201, created.body);
-  const id = created.json().task.id as string;
+async function startHandoffRun(title: string, { taskId: existingTaskId = "", project = projectId, status = "IN_PROGRESS", kind = "IMPLEMENTATION", handoffStatus = "READY_FOR_REVIEW" } = {}) {
+  let id = existingTaskId;
+  if (!id) {
+    const created = await app.inject({ method: "POST", url: `/api/projects/${project}/tasks`, headers: { authorization: `Bearer ${jwtToken}` }, payload: { title, status, assigneeId: agentId } });
+    assert.equal(created.statusCode, 201, created.body);
+    id = created.json().task.id as string;
+  }
   const started = await app.inject({ method: "POST", url: `/api/tasks/${id}/runs`, headers: { authorization: `Bearer ${jwtToken}` }, payload: { kind } });
   const runId = started.json().run.id as string;
   const claimed = await app.inject({ method: "POST", url: `/api/runs/${runId}/claim`, headers: { authorization: `Bearer ${agentToken}` }, payload: { leaseMs: 60_000 } });
@@ -1889,7 +1892,7 @@ test("agents need a pull request and, for UI changes, screenshots to hand off", 
   assert.equal((await backend.handOff(null)).statusCode, 200);
 
   const byHand = await startHandoffRun("Moved by a person");
-  await assertRefused(byHand.handOff(ui.runId), /PUBLISHED handoff/);
+  await assertRefused(byHand.handOff(ui.runId), /this credential belongs to run/);
   const moved = await app.inject({ method: "PATCH", url: `/api/tasks/${byHand.id}`, headers: { authorization: `Bearer ${jwtToken}` }, payload: { status: "READY_FOR_REVIEW" } });
   assert.equal(moved.statusCode, 200, moved.body);
 });
@@ -1910,6 +1913,37 @@ test("an agent without its own running run cannot hand off by naming a pull requ
   // A reviewer starts a re-review by repeating the current status.
   assert.equal((await patch(agentToken, { status: "RE_REVIEW" })).statusCode, 200);
   assert.equal((await patch(jwtToken, { status: "DONE" })).statusCode, 200);
+});
+
+test("a run cannot hand off with another run's evidence", async () => {
+  const headSha = "5".repeat(40);
+  const work = await startHandoffRun("Two running runs");
+  const fix = await startHandoffRun("", { taskId: work.id, kind: "FIX" });
+  assert.equal((await fix.publish(headSha)).statusCode, 200);
+  await fix.files(headSha, ["apps/api/src/app.ts"]);
+  const move = (token: string, payload: object) => app.inject({ method: "PATCH", url: `/api/tasks/${work.id}`, headers: { authorization: `Bearer ${token}` }, payload });
+  const withToken = (runId?: string) => move(agentToken, { status: "READY_FOR_REVIEW", ...(runId ? { runId } : {}) });
+
+  // The first run has published nothing, so its credential is refused however the request names the run.
+  const ownRun = new RegExp(`PUBLISHED handoff with PUT /api/runs/${work.runId}/handoff`);
+  await assertRefused(work.handOff(), ownRun);
+  await assertRefused(work.handOff(null), ownRun);
+  await assertRefused(work.handOff(fix.runId), /this credential belongs to run/);
+  await assertRefused(fix.handOff(work.runId), /this credential belongs to run/);
+
+  // An ordinary token has to say which run it means, and then only that run counts.
+  await assertRefused(withToken(), /requires a runId/, new RegExp(work.runId), new RegExp(fix.runId));
+  await assertRefused(withToken(work.runId), ownRun);
+  await assertRefused(withToken(randomUUID()), /your own running IMPLEMENTATION or FIX run/);
+  assert.equal((await work.as("GET", `/api/tasks/${work.id}`)).json().task.status, "IN_PROGRESS");
+
+  // The run that did publish can hand off, by name or with its own credential.
+  for (const handOff of [() => withToken(fix.runId), () => fix.handOff(), () => fix.handOff(null)]) {
+    const accepted = await handOff();
+    assert.equal(accepted.statusCode, 200, accepted.body);
+    assert.equal((await move(jwtToken, { status: "IN_PROGRESS" })).statusCode, 200);
+  }
+  assert.equal((await move(jwtToken, { status: "DONE" })).statusCode, 200);
 });
 
 test("a fix needs the same proof before re-review, in the project's own workflow too", async () => {

@@ -230,7 +230,13 @@ export class TaskApplicationService implements TaskService {
     if (input.status !== reviewHandoff && input.status !== reReview) return;
     // Reviewers repeat the current status to start a re-review, and may start a review in a status that doubles as the re-review one.
     if (input.status === existing.status || (input.status === reviewStart && existing.status === reviewHandoff)) return;
-    const run = (await repositories.runs.listForTask(existing.id)).find((item) => item.status === "RUNNING" && item.leaseOwner === context.actor.userId && ["IMPLEMENTATION", "FIX"].includes(item.kind));
+    // Only the requesting run's evidence counts, so never fall back to another run of the same agent.
+    const boundRunId = context.actor.credentialRunId;
+    if (boundRunId && input.runId && input.runId.toLowerCase() !== boundRunId) throw new ValidationError(`Review handoff names run ${input.runId}, but this credential belongs to run ${boundRunId}. Use the credential's own runId, or leave it out.`);
+    const requestedRunId = boundRunId ?? input.runId?.toLowerCase();
+    const candidates = (await repositories.runs.listForTask(existing.id)).filter((item) => item.status === "RUNNING" && item.leaseOwner === context.actor.userId && ["IMPLEMENTATION", "FIX"].includes(item.kind) && (!requestedRunId || item.id === requestedRunId));
+    if (candidates.length > 1) throw new ValidationError(`Review handoff requires a runId because you have ${candidates.length} running runs on this task: ${candidates.map((item) => `${item.id} (${item.kind})`).join(", ")}. Send the runId of the run that did this work.`);
+    const run = candidates[0];
     const required = "Review handoff requires published branch, head SHA, and pull request evidence";
     if (!run) throw new ValidationError(`${required} from your own running IMPLEMENTATION or FIX run on this task. Create one with POST /api/tasks/${existing.id}/runs, claim it with POST /api/runs/:id/claim, and save a PUBLISHED handoff first.`);
     const handoff = await repositories.handoffs.findByRun(run.id);

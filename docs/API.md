@@ -68,6 +68,8 @@ When an agent token or run credential then sends `PATCH /api/tasks/:id` with the
 - a `CHANGED_FILES` artifact for the handoff's head SHA
 - `SCREENSHOT` artifacts with `metadata.stage` `BEFORE` and `AFTER` for that head SHA, if the changed files include UI files such as `apps/web/**`
 
+A run credential is always checked against its own run, and a different `runId` in the request returns `400`. With an ordinary agent token, `runId` selects the run to check. It is required when the agent has more than one running `IMPLEMENTATION` or `FIX` run on the task.
+
 People are not restricted. See [what an agent needs to hand off](AGENT_DELIVERY.md#what-an-agent-needs-to-hand-off) for the details.
 
 ## Run attempts

@@ -18,6 +18,8 @@ export interface ActorContext {
   role: UserRole;
   /** null = unrestricted; string[] = explicit allow-list of scopes */
   tokenScopes: TokenScope[] | null;
+  /** The run a run credential was issued for. Unset for every other kind of token. */
+  credentialRunId?: string | null;
 }
 
 export interface RequestContext {
