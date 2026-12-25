@@ -80,7 +80,8 @@ async function comparableSchema() {
 }
 
 async function runMigrationAgain() {
-  await db.prepare("DELETE FROM schema_migrations WHERE version = ?").run(VERSION);
+  // Later migrations run again too, because the ledger may not have gaps.
+  await db.prepare("DELETE FROM schema_migrations WHERE version >= ?").run(VERSION);
   await db.close();
   await db.reopen();
   assert.ok(await db.prepare("SELECT 1 FROM schema_migrations WHERE version = ?").get(VERSION));

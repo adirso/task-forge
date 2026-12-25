@@ -2643,6 +2643,56 @@ test("escalation settings are validated, owner-only, and block removing the targ
   assert.equal(cleared.json().project.escalationPolicy, null);
 });
 
+test("One Above All settings are validated, owner-only, and protect their agents and workflow", async () => {
+  const f = await escalationFixture("MGTVAL", null);
+  assert.equal(f.project.managementPolicy, null);
+  const send = (method: "PATCH" | "DELETE" | "POST", url: string, payload?: object, token = f.ownerToken) => app.inject({ method, url: `/api${url}`, headers: { authorization: `Bearer ${token}` }, ...(payload ? { payload } : {}) });
+  const patch = (payload: object, token?: string) => send("PATCH", `/projects/${f.project.id}`, payload, token);
+  const rejects = async (payload: object, message: RegExp) => { const response = await patch(payload); assert.equal(response.statusCode, 400, response.body); assert.match(response.json().error, message); };
+  const managerId = randomUUID();
+  const now = new Date().toISOString();
+  await db.prepare("INSERT INTO users (id, email, name, kind, role, created_at) VALUES (?, ?, 'One Above All', 'AGENT', 'MEMBER', ?)").run(managerId, `${managerId}@example.com`, now);
+  const policy = { managerAgentId: managerId, implementerAgentId: f.strong.id, reviewerAgentId: f.reviewer.id, maxActiveTasks: 2 };
+
+  await rejects({ managementPolicy: policy }, /manager must be an agent member/);
+  await db.prepare("INSERT INTO project_members (project_id, user_id, role, created_at) VALUES (?, ?, 'MEMBER', ?)").run(f.project.id, managerId, now);
+  assert.equal((await patch({ managementPolicy: policy }, f.outsiderToken)).statusCode, 403);
+  assert.equal((await patch({ managementPolicy: policy }, f.strong.token)).statusCode, 403);
+  for (const change of [{ maxActiveTasks: 0 }, { maxActiveTasks: 11 }, { reviewerAgentId: f.strong.id }]) assert.equal((await patch({ managementPolicy: { ...policy, ...change } })).statusCode, 400);
+  await rejects({ managementPolicy: { ...policy, implementerAgentId: f.ownerId } }, /implementer must be an agent member/);
+  // The manager only assigns work, so the other two need a webhook and it does not.
+  await rejects({ managementPolicy: { ...policy, managerAgentId: f.strong.id, implementerAgentId: managerId } }, /implementer needs a webhook URL/);
+  await rejects({ managementPolicy: policy, agentWorkflow: null }, /needs the agent workflow/);
+
+  const { maxActiveTasks: _omitted, ...withoutLimit } = policy;
+  assert.equal((await patch({ managementPolicy: withoutLimit })).json().project.managementPolicy.maxActiveTasks, 1);
+  const saved = await patch({ managementPolicy: policy });
+  assert.equal(saved.statusCode, 200, saved.body);
+  assert.deepEqual(saved.json().project.managementPolicy, policy);
+  const listed = (await f.call(f.ownerToken, "GET", "/projects")).projects.find((project: { id: string }) => project.id === f.project.id);
+  assert.deepEqual(listed.managementPolicy, policy);
+
+  // Later changes to related settings cannot leave management unable to route work.
+  await rejects({ agentWorkflow: null }, /needs the agent workflow/);
+  await rejects({ agentWorkflow: { ...f.project.agentWorkflow, reReview: "READY_FOR_REVIEW" } }, /different statuses/);
+  await rejects({ reviewPolicy: { ...f.project.reviewPolicy, requiredReviewerCount: 2 } }, /one required reviewer/);
+  await rejects({ reviewPolicy: { ...f.project.reviewPolicy, allowedReviewerAgentIds: [f.strong.id] } }, /must allow the One Above All reviewer/);
+  await rejects({ escalationPolicy: { agentId: f.reviewer.id, model: null, afterFixRequests: 1 } }, /cannot also be the escalation agent/);
+  assert.equal((await patch({ name: "Managed project" })).statusCode, 200);
+  for (const id of [managerId, f.strong.id, f.reviewer.id]) {
+    const removal = await send("DELETE", `/projects/${f.project.id}/members/${id}`);
+    assert.equal(removal.statusCode, 400, removal.body);
+    assert.match(removal.json().error, /One Above All agent/);
+  }
+
+  const copy = await send("POST", "/projects", { sourceProjectId: f.project.id, key: "MGTCPY", name: "Copied managed project", description: "", color: "#6554C0" });
+  assert.equal(copy.statusCode, 201, copy.body);
+  assert.equal(copy.json().project.managementPolicy, null);
+
+  assert.equal((await patch({ managementPolicy: null })).json().project.managementPolicy, null);
+  assert.ok((await send("DELETE", `/projects/${f.project.id}/members/${managerId}`)).statusCode < 300);
+});
+
 async function proofFixture(label: string) {
   const f = await escalationFixture(label, null);
   const statuses = [...f.project.availableStatuses, "PENDING_DECISION"];
