@@ -1498,6 +1498,81 @@ test("structured run interventions are authorized, idempotent, audited, and fenc
   await db.prepare("DELETE FROM project_members WHERE project_id = ? AND user_id = ?").run(projectId, agentId);
 });
 
+async function createAttemptRun(maxAttempts: number) {
+  const key = `QA${randomUUID().slice(0, 5)}`;
+  const human = { authorization: `Bearer ${jwtToken}` };
+  const project = await app.inject({ method: "POST", url: "/api/projects", headers: human, payload: { key, name: `Run attempts ${key}` } });
+  assert.equal(project.statusCode, 201, project.body);
+  const id = project.json().project.id as string;
+  const membership = await app.inject({ method: "POST", url: `/api/projects/${id}/members`, headers: human, payload: { userId: agentId, role: "MEMBER" } });
+  assert.equal(membership.statusCode, 204, membership.body);
+  const webhook = await app.inject({ method: "PATCH", url: `/api/users/${agentId}/webhook`, headers: human, payload: { webhookUrl: "https://agent.example/agents/codex" } });
+  assert.equal(webhook.statusCode, 200, webhook.body);
+  const created = await app.inject({ method: "POST", url: `/api/projects/${id}/tasks`, headers: human, payload: { title: "Run attempts", status: "TODO", assigneeId: agentId } });
+  assert.equal(created.statusCode, 201, created.body);
+  const attemptTaskId = created.json().task.id as string;
+  const run = await app.inject({ method: "POST", url: `/api/tasks/${attemptTaskId}/runs`, headers: human, payload: { kind: "IMPLEMENTATION", maxAttempts } });
+  assert.equal(run.statusCode, 201, run.body);
+  const runId = run.json().run.id as string;
+  const agent = { authorization: `Bearer ${createJwt({ id: agentId, kind: "AGENT", role: "MEMBER" })}` };
+  const current = async () => (await app.inject({ method: "GET", url: `/api/tasks/${attemptTaskId}/runs`, headers: human })).json().runs.find((candidate: { id: string }) => candidate.id === runId) as { attemptCount: number; maxAttempts: number; controlVersion: number; status: string };
+  const claim = () => app.inject({ method: "POST", url: `/api/runs/${runId}/claim`, headers: agent, payload: { leaseMs: 120_000 } });
+  const intervene = async (action: string, extra: { input?: string; controlVersion?: number; requestId?: string } = {}) => {
+    const { requestId = randomUUID(), controlVersion = (await current()).controlVersion, ...payload } = extra;
+    return app.inject({ method: "POST", url: `/api/runs/${runId}/interventions`, headers: { ...(action === "REQUEST_INPUT" ? agent : human), "idempotency-key": requestId }, payload: { action, controlVersion, ...payload } });
+  };
+  const expect = async (response: ReturnType<typeof claim>, statusCode: number) => { const result = await response; assert.equal(result.statusCode, statusCode, result.body); return result; };
+  const fail = async () => expect(app.inject({ method: "POST", url: `/api/runs/${runId}/complete`, headers: agent, payload: { status: "FAILED", error: "provider failed", controlVersion: (await current()).controlVersion } }), 200);
+  const attempts = async () => { const { attemptCount, maxAttempts: limit } = await current(); return [attemptCount, limit]; };
+  return { taskId: attemptTaskId, current, claim, intervene, expect, fail, attempts };
+}
+
+test("a run asked and answered three times keeps its full failure budget", async () => {
+  const run = await createAttemptRun(3);
+  for (let question = 1; question <= 3; question += 1) {
+    await run.expect(run.claim(), 200);
+    await run.expect(run.intervene("REQUEST_INPUT", { input: "Which region?" }), 202);
+    await run.expect(run.intervene("ANSWER", { input: "eu-west-1" }), 202);
+    assert.deepEqual(await run.attempts(), [question, 3 + question]);
+  }
+  for (let failure = 1; failure <= 3; failure += 1) {
+    await run.expect(run.claim(), 200);
+    await run.fail();
+    const retried = await run.intervene("RETRY");
+    if (failure < 3) assert.equal(retried.statusCode, 202, retried.body);
+    else assert.match(retried.json().error, /exhausted its retry budget/);
+  }
+  assert.deepEqual(await run.attempts(), [6, 6]);
+  assert.match((await run.expect(run.claim(), 400)).json().error, /exhausted its retry budget/);
+  const audits = await db.prepare("SELECT metadata FROM activity WHERE task_id = ? AND action = 'agent_run.intervention'").all(run.taskId) as Array<{ metadata: string | object }>;
+  const metadata = audits.map((audit) => (typeof audit.metadata === "string" ? JSON.parse(audit.metadata) : audit.metadata) as { intervention: string; grantedAttempts?: number });
+  assert.deepEqual(metadata.filter((entry) => entry.intervention === "ANSWER").map((entry) => entry.grantedAttempts), [1, 1, 1]);
+  assert.ok(metadata.filter((entry) => entry.intervention !== "ANSWER").every((entry) => !("grantedAttempts" in entry)));
+});
+
+test("answering a run at its attempt limit lets it continue, and a repeated answer grants only one attempt", async () => {
+  const run = await createAttemptRun(3);
+  for (let failure = 1; failure <= 2; failure += 1) {
+    await run.expect(run.claim(), 200);
+    await run.fail();
+    await run.expect(run.intervene("RETRY"), 202);
+  }
+  await run.expect(run.claim(), 200);
+  await run.expect(run.intervene("REQUEST_INPUT", { input: "Which region?" }), 202);
+  assert.deepEqual(await run.attempts(), [3, 3]);
+  const answer = { input: "eu-west-1", requestId: randomUUID(), controlVersion: (await run.current()).controlVersion };
+  const answered = await run.expect(run.intervene("ANSWER", answer), 202);
+  assert.equal(answered.json().run.maxAttempts, 4);
+  const repeated = await run.expect(run.intervene("ANSWER", answer), 200);
+  assert.equal(repeated.json().duplicate, true);
+  assert.deepEqual(await run.attempts(), [3, 4]);
+  await run.expect(run.claim(), 200);
+  assert.deepEqual(await run.attempts(), [4, 4]);
+  await run.fail();
+  assert.match((await run.expect(run.intervene("RETRY"), 400)).json().error, /exhausted its retry budget/);
+  assert.equal((await run.current()).status, "FAILED");
+});
+
 test("Smithy Codex startup obtains a bodyless run credential through the real API parser", async () => {
   const key = `SC${randomUUID().slice(0, 5)}`;
   const createdProject = await app.inject({ method: "POST", url: "/api/projects", headers: { authorization: `Bearer ${jwtToken}` }, payload: { key, name: "Smithy startup" } });

@@ -179,7 +179,7 @@ export interface AgentRunRepository {
   cancel(id: string, now: string, error?: string | null): Promise<boolean>;
   recordModel(id: string, owner: string, controlVersion: number, input: Pick<AgentRunEntity, "model" | "escalationStatus" | "escalationReason">, now: string): Promise<boolean>;
   findIntervention(requestId: string): Promise<AgentRunInterventionEntity | null>;
-  applyIntervention(id: string, expectedVersion: number, update: Partial<Pick<AgentRunEntity, "status" | "controlState" | "assignedAgentId" | "inputRequest" | "inputResponse" | "inputRequestedAt" | "inputAnsweredAt" | "takeoverById" | "lastError" | "completedAt">>, now: string): Promise<boolean>;
+  applyIntervention(id: string, expectedVersion: number, update: Partial<Pick<AgentRunEntity, "status" | "controlState" | "assignedAgentId" | "inputRequest" | "inputResponse" | "inputRequestedAt" | "inputAnsweredAt" | "takeoverById" | "maxAttempts" | "lastError" | "completedAt">>, now: string): Promise<boolean>;
   recordIntervention(input: AgentRunInterventionEntity): Promise<void>;
 }
 export interface AgentContextPackRepository {
