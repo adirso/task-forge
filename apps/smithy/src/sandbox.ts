@@ -13,6 +13,8 @@ export interface SandboxPolicy {
   writePaths: string[];
   networkAllow: string[];
   environmentAllow: string[];
+  /** Let providers run headless Chromium, e.g. through Playwright, for screenshots. */
+  browser: boolean;
   cpuSeconds: number;
   memoryMb: number;
   runtimeMs: number;
@@ -29,6 +31,7 @@ export const DEFAULT_SANDBOX_POLICY: Readonly<SandboxPolicy> = Object.freeze({
   // endpoints required by their delivery workflow.
   networkAllow: [],
   environmentAllow: [],
+  browser: false,
   cpuSeconds: 30 * 60,
   memoryMb: 4_096,
   runtimeMs: 30 * 60_000,
@@ -69,7 +72,14 @@ function policyPath(value: string, home: string | undefined, name: string) {
   return normalized;
 }
 
-export function parseSandboxPolicy(raw: string | undefined, home = process.env.HOME): SandboxPolicy {
+/** Where Playwright keeps its browsers, or null when they live in the project's node_modules ("0"). */
+export function playwrightBrowsersPath(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform, home = env.HOME): string | null {
+  const configured = env.PLAYWRIGHT_BROWSERS_PATH?.trim();
+  if (configured === "0") return null;
+  return policyPath(configured || (platform === "darwin" ? "~/Library/Caches/ms-playwright" : "~/.cache/ms-playwright"), home, "PLAYWRIGHT_BROWSERS_PATH");
+}
+
+export function parseSandboxPolicy(raw: string | undefined, home = process.env.HOME, env: NodeJS.ProcessEnv = process.env): SandboxPolicy {
   let value: Record<string, unknown> = {};
   if (raw) {
     try {
@@ -96,6 +106,13 @@ export function parseSandboxPolicy(raw: string | undefined, home = process.env.H
   const environmentAllow = strings(value.environmentAllow, DEFAULT_SANDBOX_POLICY.environmentAllow, "environmentAllow");
   if (environmentAllow.some((entry) => !/^[A-Z_][A-Z0-9_]*$/.test(entry))) throw new SandboxPolicyError("configuration", "environmentAllow entries must be uppercase environment variable names");
   if (environmentAllow.some((entry) => /^SMITHY_|^TASKFORGE_|WEBHOOK/i.test(entry))) throw new SandboxPolicyError("configuration", "Smithy, TaskForge, and webhook variables cannot be inherited by provider processes");
+  const browser = value.browser ?? DEFAULT_SANDBOX_POLICY.browser;
+  if (typeof browser !== "boolean") throw new SandboxPolicyError("configuration", "browser must be true or false");
+  if (browser) {
+    const browsersPath = playwrightBrowsersPath(env, process.platform, home);
+    if (browsersPath && !readPaths.includes(browsersPath)) readPaths.push(browsersPath);
+    if (!environmentAllow.includes("PLAYWRIGHT_BROWSERS_PATH")) environmentAllow.push("PLAYWRIGHT_BROWSERS_PATH");
+  }
   return {
     mode,
     backend,
@@ -103,6 +120,7 @@ export function parseSandboxPolicy(raw: string | undefined, home = process.env.H
     writePaths,
     networkAllow,
     environmentAllow,
+    browser,
     cpuSeconds: integer(value.cpuSeconds, DEFAULT_SANDBOX_POLICY.cpuSeconds, "cpuSeconds", 1, 86_400),
     memoryMb: integer(value.memoryMb, DEFAULT_SANDBOX_POLICY.memoryMb, "memoryMb", 64, 131_072),
     runtimeMs: integer(value.runtimeMs, DEFAULT_SANDBOX_POLICY.runtimeMs, "runtimeMs", 1_000, 86_400_000),
@@ -148,6 +166,24 @@ const realPath = (value: string): string => {
 };
 const withRealPaths = (values: string[]) => uniquePaths(values.flatMap((value) => [value, realPath(path.resolve(value))]));
 
+/**
+ * Extra macOS rules for headless Chromium, added only when `browser` is on.
+ * None of them grants file or network access. This is the set known to work;
+ * the smaller subsets tried so far crash Chromium at launch.
+ */
+export const MAC_BROWSER_RULES: readonly string[] = [
+  // Chromium publishes a MachPortRendezvousServer service so its helper processes can receive their ports.
+  "(allow mach-register)",
+  // The helpers look that service up, and system frameworks look up their own services.
+  "(allow mach-lookup)",
+  // System frameworks share state through POSIX shared memory.
+  "(allow ipc-posix-shm)",
+  // Graphics start-up opens IOKit user clients, even when headless.
+  "(allow iokit-open)",
+  // Chromium opens kernel system sockets; network connections still need networkAllow.
+  "(allow system-socket)",
+];
+
 function macProfile(cwd: string, executable: string, policy: SandboxPolicy, extraReadPaths: string[], extraWritePaths: string[], denyWritePaths: string[]) {
   const writePaths = withRealPaths([cwd, process.env.TMPDIR ?? "/private/tmp", ...policy.writePaths, ...extraWritePaths]);
   const readPaths = withRealPaths(["/System", "/usr", "/bin", "/sbin", "/Library", "/private/etc", "/private/var/db/timezone", path.dirname(executable), ...writePaths, ...policy.readPaths, ...extraReadPaths]);
@@ -176,6 +212,7 @@ function macProfile(cwd: string, executable: string, policy: SandboxPolicy, extr
     `(allow file-write* ${writePaths.map((entry) => `(subpath ${quote(entry)})`).join(" ")})`,
     ...deniedWrites.map((entry) => `(deny file-write* (literal ${quote(entry)}) (subpath ${quote(entry)}))`),
     ...network,
+    ...(policy.browser ? MAC_BROWSER_RULES : []),
   ].join(" ");
 }
 
@@ -189,6 +226,7 @@ export async function buildSandboxInvocation(executable: string, args: string[],
   if (!providerExecutable) throw new SandboxPolicyError("backend", "Provider executable was not found before sandbox startup");
   const backend = policy.backend === "auto" ? (platform === "darwin" ? "sandbox-exec" : platform === "linux" ? "bwrap" : null) : policy.backend;
   if (!backend || (backend === "sandbox-exec" && platform !== "darwin") || (backend === "bwrap" && platform !== "linux")) throw new SandboxPolicyError("backend", "No supported sandbox backend is available for this host");
+  if (policy.browser && backend === "bwrap") throw new SandboxPolicyError("configuration", "browser is supported only by the macOS sandbox-exec backend; set browser to false on this host");
   const sandboxExecutable = await resolve(backend);
   if (!sandboxExecutable) throw new SandboxPolicyError("backend", `${backend} is required by the Smithy sandbox policy but is not installed`);
   const extraReadPaths = options.extraReadPaths ?? [];

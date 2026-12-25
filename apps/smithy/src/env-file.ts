@@ -12,39 +12,44 @@ export interface SmithyProviderValues {
   repo?: string;
 }
 
-/** Read only the JSON provider setting, without logging or exposing credentials. */
-export async function readProviders(file: string): Promise<Record<string, SmithyProviderValues>> {
+async function readSetting<T>(file: string, key: string): Promise<Record<string, T>> {
   try { await access(file); } catch { return {}; }
   const source = await readFile(file, "utf8");
-  const match = source.match(/^\s*SMITHY_PROVIDERS\s*=\s*(.*)$/m);
+  const match = source.match(new RegExp(`^\\s*${key}\\s*=\\s*(.*)$`, "m"));
   if (!match) return {};
   const raw = (match[1] ?? "").trim().replace(/^(['"])(.*)\1$/, "$2");
   if (!raw) return {};
   try {
     const value = JSON.parse(raw) as unknown;
     if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("must be an object");
-    return value as Record<string, SmithyProviderValues>;
+    return value as Record<string, T>;
   } catch (error) {
-    throw new Error(`SMITHY_PROVIDERS in ${file} is not valid JSON: ${error instanceof Error ? error.message : "invalid value"}`);
+    throw new Error(`${key} in ${file} is not valid JSON: ${error instanceof Error ? error.message : "invalid value"}`);
   }
 }
 
-function envValue(providers: Record<string, SmithyProviderValues>): string {
-  // Keep the value on one line and quote it so spaces in command templates survive dotenv parsing.
-  return `SMITHY_PROVIDERS='${JSON.stringify(providers).replaceAll("'", "\\'")}'`;
-}
-
-/** Update only SMITHY_PROVIDERS, preserving all other .env lines and comments. */
-export async function writeProviders(file: string, providers: Record<string, SmithyProviderValues>): Promise<void> {
+/** Update only one JSON setting, preserving all other .env lines and comments. */
+async function writeSetting(file: string, key: string, value: object): Promise<void> {
   let source = "";
   try { source = await readFile(file, "utf8"); } catch { /* create below */ }
-  const line = envValue(providers);
-  if (/^\s*SMITHY_PROVIDERS\s*=.*$/m.test(source)) {
-    source = source.replace(/^\s*SMITHY_PROVIDERS\s*=.*$/m, line);
-  } else {
-    source = `${source.replace(/\s*$/, "")}${source ? "\n" : ""}${line}\n`;
-  }
+  // Keep the value on one line and quote it so spaces in command templates survive dotenv parsing.
+  const line = `${key}='${JSON.stringify(value).replaceAll("'", "\\'")}'`;
+  const existing = new RegExp(`^\\s*${key}\\s*=.*$`, "m");
+  if (existing.test(source)) source = source.replace(existing, () => line);
+  else source = `${source.replace(/\s*$/, "")}${source ? "\n" : ""}${line}\n`;
   await writeFile(file, source, { encoding: "utf8", mode: 0o600 });
+}
+
+/** Read only the JSON provider setting, without logging or exposing credentials. */
+export const readProviders = (file: string) => readSetting<SmithyProviderValues>(file, "SMITHY_PROVIDERS");
+
+export const writeProviders = (file: string, providers: Record<string, SmithyProviderValues>) => writeSetting(file, "SMITHY_PROVIDERS", providers);
+
+export const readSandboxBrowser = async (file: string) => (await readSetting<unknown>(file, "SMITHY_SANDBOX_POLICY")).browser === true;
+
+/** Turn the sandbox's browser setting on or off, keeping the rest of the policy. */
+export async function writeSandboxBrowser(file: string, browser: boolean): Promise<void> {
+  await writeSetting(file, "SMITHY_SANDBOX_POLICY", { ...await readSetting<unknown>(file, "SMITHY_SANDBOX_POLICY"), browser });
 }
 
 export function defaultEnvFile(cwd = process.cwd()): string {

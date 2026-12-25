@@ -1,7 +1,7 @@
 import { createInterface } from "node:readline/promises";
 import { stdin as input, stdout as output } from "node:process";
 import path from "node:path";
-import { defaultEnvFile, readProviders, writeProviders, type SmithyProviderValues } from "./env-file.js";
+import { defaultEnvFile, readProviders, readSandboxBrowser, writeProviders, writeSandboxBrowser, type SmithyProviderValues } from "./env-file.js";
 import { HEADLESS_PROVIDER_COMMANDS, upgradeHeadlessCommand } from "./config.js";
 
 const labels = ["claude", "codex", "cursor", "other"] as const;
@@ -31,8 +31,19 @@ async function configure(file: string): Promise<void> {
       const names = Object.keys(providers);
       if (!names.length) console.log("  (none)");
       for (const name of names) { const provider = providers[name]; if (provider) console.log(`  ${name} (apiToken ${masked(provider.apiToken)}, webhookSecret ${masked(provider.webhookSecret)})`); }
-      const action = (await rl.question("\nChoose [a]dd/[e]dit, [r]emove, [q]uit: ")).trim().toLowerCase();
+      const browser = await readSandboxBrowser(file);
+      console.log(`Headless browser in the sandbox: ${browser ? "on" : "off"}`);
+      const action = (await rl.question("\nChoose [a]dd/[e]dit, [r]emove, [b]rowser on/off, [q]uit: ")).trim().toLowerCase();
       if (action === "q" || action === "quit") break;
+      if (action === "b" || action === "browser") {
+        if (!browser) {
+          console.log("This lets agents run headless Chromium for screenshots. On macOS it also opens system services (Mach, IOKit, shared memory) to every agent command; file and network limits stay. It is not supported by the Linux sandbox.");
+          if (!/^y(es)?$/i.test((await rl.question("Turn it on? [y/N]: ")).trim())) continue;
+        }
+        await writeSandboxBrowser(file, !browser);
+        console.log(`Headless browser turned ${browser ? "off" : "on"}. Restart Smithy to apply it.`);
+        continue;
+      }
       if (action === "r" || action === "remove") {
         const name = (await rl.question("Provider label to remove: ")).trim();
         if (providers[name]) { delete providers[name]; await writeProviders(file, providers); console.log("Provider removed."); }
