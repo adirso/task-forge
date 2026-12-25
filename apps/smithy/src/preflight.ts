@@ -66,7 +66,7 @@ async function findHeadlessShell(browsersPath: string): Promise<string | null> {
   return null;
 }
 
-/** Take a real screenshot under the sandbox policy. Returns undefined when the browser setting is off. */
+/** Take a real screenshot under the sandbox policy, saying so when that policy is disabled. Returns undefined when the browser setting is off. */
 export async function checkBrowser(sandbox: SandboxPolicy, execute = executeCommand, env: NodeJS.ProcessEnv = process.env): Promise<BrowserHealth | undefined> {
   if (!sandbox.browser) return undefined;
   const health = (status: ProviderHealthStatus, message: string): BrowserHealth => ({ status, message, checkedAt: new Date().toISOString() });
@@ -82,7 +82,9 @@ export async function checkBrowser(sandbox: SandboxPolicy, execute = executeComm
     const command = `"${executable}" --headless --no-sandbox --disable-breakpad --use-mock-keychain --no-first-run "--user-data-dir=${path.join(directory, "profile")}" "--screenshot=${screenshot}" about:blank`;
     const result = await execute(command, "", directory, 20_000, undefined, undefined, providerEnvironment(env, undefined, sandbox.environmentAllow), sandbox);
     const image = await readFile(screenshot).catch(() => null);
-    if (result.code === 0 && image?.subarray(1, 4).toString() === "PNG") return health("OK", "Headless Chromium started in the sandbox and took a screenshot.");
+    if (result.code === 0 && image?.subarray(1, 4).toString() === "PNG") return health("OK", sandbox.mode === "disabled"
+      ? "Headless Chromium took a screenshot without isolation, because the sandbox mode is disabled. This does not show that it works in the sandbox."
+      : "Headless Chromium started in the sandbox and took a screenshot.");
     const detail = redact(result.error?.message ?? "") || safeOutput(result);
     return health("FAILED", `Headless Chromium could not take a screenshot${result.timedOut ? " in time" : ""}${detail ? `: ${detail.slice(0, 240)}` : "."}`);
   } catch (error) {

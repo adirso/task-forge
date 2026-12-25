@@ -9,7 +9,6 @@ import { loadConfig } from "../src/config.js";
 import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
-import { chromium } from "@playwright/test";
 import { execFileSync, spawnSync } from "node:child_process";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
@@ -1128,7 +1127,7 @@ test("the configurator setting keeps the rest of the sandbox policy", async () =
 test("the browser health check reports a real screenshot, a missing browser, and a crash", async () => {
   const browsers = await mkdtemp(path.join(tmpdir(), "smithy-browsers-"));
   const env = { PLAYWRIGHT_BROWSERS_PATH: browsers };
-  const policy = { ...DISABLED_SANDBOX_POLICY, browser: true };
+  const policy = { ...DEFAULT_SANDBOX_POLICY, browser: true };
   try {
     assert.equal(await checkBrowser(DISABLED_SANDBOX_POLICY), undefined);
     assert.equal((await checkBrowser(policy, undefined, env))?.status, "MISSING");
@@ -1144,8 +1143,13 @@ test("the browser health check reports a real screenshot, a missing browser, and
       await writeFile(args.find((arg) => arg.startsWith("--screenshot="))!.slice("--screenshot=".length), Buffer.from([0x89, 0x50, 0x4e, 0x47]));
       return { code: 0, stdout: "", stderr: "" };
     };
-    assert.equal((await checkBrowser(policy, screenshot as never, env))?.status, "OK");
+    const sandboxed = await checkBrowser(policy, screenshot as never, env);
+    assert.equal(sandboxed?.status, "OK");
+    assert.match(sandboxed!.message, /started in the sandbox/);
     assert.match(started, /chromium_headless_shell-1234/);
+    const unsandboxed = await checkBrowser({ ...DISABLED_SANDBOX_POLICY, browser: true }, screenshot as never, env);
+    assert.match(unsandboxed!.message, /without isolation, because the sandbox mode is disabled/);
+    assert.doesNotMatch(unsandboxed!.message, /started in the sandbox/);
     const crashed = await checkBrowser(policy, (async () => ({ code: null, stdout: "", stderr: "Received signal 11 SEGV_ACCERR token=tf_private" })) as never, env);
     assert.equal(crashed?.status, "FAILED");
     assert.match(crashed!.message, /SEGV_ACCERR/);
@@ -1174,7 +1178,46 @@ test("with browser on, the macOS sandbox still refuses writes outside its paths"
   } finally { await rm(cwd, { recursive: true, force: true }); await rm(outside, { force: true }); }
 });
 
-const browserUnavailable = sandboxUnavailable || (existsSync(chromium.executablePath()) ? false : "Playwright Chromium is not installed");
+const playwright = createRequire(import.meta.url).resolve("@playwright/test");
+
+/** Run code against Playwright's `chromium` in its own process, because Playwright reads the browsers folder once, on load. */
+function runChromium(code: string, browsersPath?: string) {
+  return spawnSync(process.execPath, ["-e", `const { chromium } = require(${JSON.stringify(playwright)}); ${code}`], { encoding: "utf8", timeout: 60_000, env: { ...process.env, ...(browsersPath ? { PLAYWRIGHT_BROWSERS_PATH: browsersPath } : {}) } });
+}
+
+/**
+ * The executable chromium.launch() needs, when it is not installed. This launches rather than checking
+ * chromium.executablePath(), which names the full browser while headless launches use the headless shell.
+ * Any other launch failure returns null, so the screenshot test still runs and reports it.
+ */
+function missingBrowser(browsersPath?: string): string | null {
+  const { stderr } = runChromium("chromium.launch().then((browser) => browser.close()).catch((error) => { console.error(error.message); process.exit(1); });", browsersPath);
+  return /Executable doesn't exist at (.+)/.exec(stderr)?.[1] ?? null;
+}
+
+test("the screenshot test is skipped only when the headless shell is missing", async () => {
+  const browsers = await mkdtemp(path.join(tmpdir(), "smithy-browser-layouts-"));
+  const install = async (executable: string) => {
+    await mkdir(path.dirname(executable), { recursive: true });
+    await writeFile(executable, "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+  };
+  try {
+    const shell = missingBrowser(browsers);
+    assert.ok(shell && shell.startsWith(browsers));
+    // Like "playwright install --no-shell": the full browser alone does not serve chromium.launch().
+    const fullBrowser = runChromium("console.log(chromium.executablePath());", browsers).stdout.trim();
+    assert.ok(fullBrowser.startsWith(browsers));
+    assert.notEqual(fullBrowser, shell);
+    await install(fullBrowser);
+    assert.equal(missingBrowser(browsers), shell);
+    // Like "playwright install --only-shell". This shell fails to start, which must not count as missing.
+    await rm(fullBrowser);
+    await install(shell);
+    assert.equal(missingBrowser(browsers), null);
+  } finally { await rm(browsers, { recursive: true, force: true }); }
+});
+
+const browserUnavailable = sandboxUnavailable || (missingBrowser() ? "Playwright's headless Chromium is not installed" : false);
 
 test("with browser on, sandboxed Playwright takes a screenshot", { skip: browserUnavailable }, async () => {
   const cwd = await mkdtemp(path.join(tmpdir(), "smithy-browser-shot-"));
@@ -1182,7 +1225,7 @@ test("with browser on, sandboxed Playwright takes a screenshot", { skip: browser
     const repository = path.resolve(import.meta.dirname, "../../..");
     const policy = parseSandboxPolicy(JSON.stringify({ browser: true, readPaths: [repository, path.resolve(process.execPath, "../.."), "/opt/homebrew"] }));
     const script = path.join(cwd, "shot.cjs");
-    await writeFile(script, `const { chromium } = require(${JSON.stringify(createRequire(import.meta.url).resolve("@playwright/test"))});
+    await writeFile(script, `const { chromium } = require(${JSON.stringify(playwright)});
       (async () => { const browser = await chromium.launch(); const page = await browser.newPage(); await page.setContent("<h1>Hello</h1>"); await page.screenshot({ path: "shot.png" }); await browser.close(); })()
         .catch((error) => { console.error(error); process.exit(1); });`);
     const result = await executeCommand(`"${process.execPath}" "${script}"`, "", cwd, 60_000, undefined, undefined, providerEnvironment(process.env, undefined, policy.environmentAllow), policy);
