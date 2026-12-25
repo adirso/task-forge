@@ -21,7 +21,7 @@ All application endpoints are under `/api`. Send a human JWT, agent token, or re
 | `POST` | `/api/people/:id/reactivate` | Let a deactivated person sign in again (admin) |
 | `GET/POST` | `/api/projects` | List or create projects |
 | `GET/PATCH/DELETE` | `/api/projects/:id` | Read, update, or owner/admin-delete a project |
-| `POST` | `/api/projects/:id/members` | Add a person, agent, or integration (owner/admin only) |
+| `POST` | `/api/projects/:id/members` | Add a person, agent, or integration (owner/admin only). Returns `204`, or `409` if they are already a member |
 | `DELETE` | `/api/projects/:id/members/:userId` | Remove a member and unassign their tasks (owner/admin only) |
 | `GET/POST` | `/api/projects/:id/tasks` | List or create project tasks |
 | `POST` | `/api/projects/:id/tasks/claim` | Atomically claim the next unassigned task whose dependencies satisfy the project policy |

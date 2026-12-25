@@ -54,7 +54,8 @@ export interface ProjectRepository {
 export interface MembershipRepository {
   isMember(projectId: string, userId: string): Promise<boolean>;
   list(projectId: string): Promise<UserEntity[]>;
-  add(projectId: string, userId: string, role: "OWNER" | "MEMBER"): Promise<void>;
+  /** Returns false, without changing anything, when the user is already a member. */
+  add(projectId: string, userId: string, role: "OWNER" | "MEMBER"): Promise<boolean>;
   remove(projectId: string, userId: string): Promise<void>;
 }
 
