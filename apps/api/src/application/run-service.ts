@@ -124,6 +124,7 @@ export class AgentRunApplicationService {
       const now = this.now();
       const update: Parameters<typeof r.runs.applyIntervention>[2] = {};
       let dispatchAgentId: string | null = null;
+      let grantedAttempts = 0;
       if (input.action === "PAUSE") {
         if (run.controlState !== "ACTIVE" || !["PENDING", "RUNNING"].includes(run.status)) throw new ValidationError("Only an active run can be paused");
         Object.assign(update, { controlState: "PAUSED" });
@@ -148,7 +149,9 @@ export class AgentRunApplicationService {
       } else if (input.action === "ANSWER") {
         if (run.controlState !== "WAITING_FOR_INPUT") throw new ValidationError("This run is not waiting for input");
         dispatchAgentId = await this.requireAgent(r, run.assignedAgentId ?? run.executedById, run.projectId);
-        Object.assign(update, { status: "PENDING", controlState: "ACTIVE", inputResponse: redact(input.input!), inputAnsweredAt: now, completedAt: null, lastError: null });
+        // The next claim uses an attempt, so grant one: a question must not eat into the failure budget.
+        grantedAttempts = 1;
+        Object.assign(update, { status: "PENDING", controlState: "ACTIVE", maxAttempts: run.maxAttempts + grantedAttempts, inputResponse: redact(input.input!), inputAnsweredAt: now, completedAt: null, lastError: null });
       } else if (input.action === "TAKEOVER") {
         if (["SUCCEEDED", "CANCELLED"].includes(run.status)) throw new ValidationError("Agent run is already terminal");
         Object.assign(update, { status: "CANCELLED", controlState: "HUMAN_TAKEOVER", takeoverById: context.actor.userId, completedAt: now, lastError: "Human takeover" });
@@ -162,7 +165,7 @@ export class AgentRunApplicationService {
       if (!task) throw new NotFoundError("Task");
       if (input.action === "REASSIGN" && dispatchAgentId) await r.tasks.update(task.id, { assigneeId: dispatchAgentId, updatedAt: now });
       if (input.action === "TAKEOVER") await r.tasks.update(task.id, { assigneeId: context.actor.userId, updatedAt: now });
-      await r.activity.record({ projectId: run.projectId, taskId: run.taskId, actorId: context.actor.userId, action: "agent_run.intervention", metadata: { runId, intervention: input.action, controlVersion: resultVersion, targetAgentId: dispatchAgentId } });
+      await r.activity.record({ projectId: run.projectId, taskId: run.taskId, actorId: context.actor.userId, action: "agent_run.intervention", metadata: { runId, intervention: input.action, controlVersion: resultVersion, targetAgentId: dispatchAgentId, ...(grantedAttempts ? { grantedAttempts } : {}) } });
       if (isRequest) await r.notifications.notify({ userId: project.ownerId, projectId: run.projectId, taskId: run.taskId, type: "AGENT_INPUT_REQUESTED", title: "An agent needs your answer", message: `${context.actor.name ?? "An agent"} asked about “${task.title}”: ${update.inputRequest}` });
       if (dispatchAgentId) await this.enqueueRun(r, task, project.key, run, dispatchAgentId, input.action, input.action === "ANSWER" ? redact(input.input!) : null, now);
       return { run: await r.runs.findById(runId), duplicate: false };

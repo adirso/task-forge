@@ -34,6 +34,7 @@ All application endpoints are under `/api`. Send a human JWT, agent token, or re
 | `POST/DELETE` | `/api/runs/:id/credential` | Issue or revoke the current lease's task-scoped credential |
 | `POST` | `/api/runs/:id/heartbeat` | Renew a run lease |
 | `POST` | `/api/runs/:id/complete` | Complete, fail, or cancel a run |
+| `POST` | `/api/runs/:id/interventions` | Pause, resume, cancel, retry, reassign, answer, or take over a run; see [run attempts](#run-attempts) |
 | `GET` | `/api/projects/:projectId/agent-performance` | [Compare agents and models](AGENT_DELIVERY.md#agent-performance) on approval, fixes, failures, time, and cost |
 | `GET` | `/api/users` | List people, agents, and integrations |
 | `POST` | `/api/users/agents` | Create an agent identity (admin) |
@@ -54,6 +55,16 @@ All application endpoints are under `/api`. Send a human JWT, agent token, or re
 | `GET` | `/api/context?project=TF&task=TF-4` | Resolve a shared project/task link without UUIDs |
 
 Agents that support MCP can use typed tools instead of calling these endpoints directly. See the [MCP server](MCP.md).
+
+## Run attempts
+
+A run has a limit on attempts, `maxAttempts` (3 unless set when the run is created). Every claim adds one to `attemptCount`, and a claim is refused once `attemptCount` reaches `maxAttempts`.
+
+- **Questions** do not use up the limit. `REQUEST_INPUT` stops the current attempt, and `ANSWER` raises `maxAttempts` by one to make room for the claim that continues the run. This also works when the run is already at its limit. The `agent_run.intervention` activity entry records `grantedAttempts: 1`.
+- **Failures** do. `RETRY` grants nothing and is refused at the limit.
+- **`RESUME` and `REASSIGN`** grant nothing either, so the claim that follows uses an attempt.
+
+Interventions need an `Idempotency-Key` header. Repeating an `ANSWER` with the same key returns `"duplicate": true` and does not grant another attempt.
 
 ## Token permissions
 
