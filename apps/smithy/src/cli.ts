@@ -37,7 +37,7 @@ async function configure(file: string): Promise<void> {
       if (action === "q" || action === "quit") break;
       if (action === "b" || action === "browser") {
         if (!browser) {
-          console.log("This lets agents run headless Chromium for screenshots. On macOS it also opens system services (Mach, IOKit, shared memory) to every agent command; file and network limits stay. It is not supported by the Linux sandbox.");
+          console.log("This lets agents run headless Chromium for screenshots. On macOS it also opens Chromium's own Mach service, the IOKit power-management client and the Playwright browsers folder (read-only) to every agent command; write and network limits stay. It is not supported by the Linux sandbox.");
           if (!/^y(es)?$/i.test((await rl.question("Turn it on? [y/N]: ")).trim())) continue;
         }
         await writeSandboxBrowser(file, !browser);

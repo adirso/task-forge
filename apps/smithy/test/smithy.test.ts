@@ -361,8 +361,9 @@ test("provider command cancellation terminates the child", async () => {
 test("runner routes signed events, executes once, and deduplicates delivery", async () => {
   const calls: string[] = [];
   const bodies: Record<string, string> = {};
+  const artifacts: Array<{ type: string; metadata?: { fingerprint?: string } }> = [];
   let providerEnv: NodeJS.ProcessEnv | undefined;
-  const api = { request: async (path: string, init?: RequestInit) => { calls.push(path); bodies[path] = String(init?.body ?? ""); if (path.endsWith("/credential")) return runCredential; if (path.includes("/api/context")) return { project: { key: "TAS", availableStatuses: ["TODO", "IN_PROGRESS"] }, task: event.task }; return path.endsWith("/runs") ? { run: { id: "run-1" } } : {}; } };
+  const api = { request: async (path: string, init?: RequestInit) => { calls.push(path); bodies[path] = String(init?.body ?? ""); if (path.endsWith("/artifacts")) artifacts.push(JSON.parse(String(init?.body))); if (path.endsWith("/credential")) return runCredential; if (path.includes("/api/context")) return { project: { key: "TAS", availableStatuses: ["TODO", "IN_PROGRESS"] }, task: event.task }; return path.endsWith("/runs") ? { run: { id: "run-1" } } : {}; } };
   const runner = new SmithyRunner({ claude: { ...provider, repo: process.cwd() } }, () => api as never, async (...args: unknown[]) => { providerEnv = args[6] as NodeJS.ProcessEnv; return { code: 0, stdout: "ok", stderr: "" }; }, () => 1_700_000_000_000);
   const body = JSON.stringify(event);
   const headers = { "x-taskforge-signature": `t=1700000000,v1=${sign(secret, 1700000000, body)}` };
@@ -376,8 +377,7 @@ test("runner routes signed events, executes once, and deduplicates delivery", as
   assert.ok(calls.includes("/api/runs/run-1/usage"));
   // A fourth record lists changed files when this checkout is ahead of its base.
   assert.ok([3, 4].includes(calls.filter((path) => path === "/api/runs/run-1/artifacts").length));
-  assert.equal(JSON.parse(bodies["/api/runs/run-1/artifacts"] ?? "{}").type, "EXECUTION_ENVIRONMENT");
-  assert.match(JSON.parse(bodies["/api/runs/run-1/artifacts"] ?? "{}").metadata?.fingerprint ?? "", /^[0-9a-f]{64}$/);
+  assert.match(artifacts.find((artifact) => artifact.type === "EXECUTION_ENVIRONMENT")?.metadata?.fingerprint ?? "", /^[0-9a-f]{64}$/);
   assert.ok(calls.includes("/api/runs/run-1/complete"));
   assert.equal(bodies["/api/runs/run-1/claim"], JSON.stringify({ leaseMs: 120000 }));
   assert.ok(calls.includes(`/api/tasks/${event.task.id}/agent-logs`));
@@ -1090,6 +1090,9 @@ test("the browser setting changes the macOS profile only when it is on", async (
     assert.equal(await profile(false), BASE_MAC_PROFILE);
     assert.equal(await profile(true), [BASE_MAC_PROFILE, ...MAC_BROWSER_RULES].join(" "));
     assert.doesNotMatch(MAC_BROWSER_RULES.join(" "), /file-|network|default|process/);
+    // Every rule must name what it opens; a bare "(allow mach-lookup)" would open every service.
+    for (const rule of MAC_BROWSER_RULES) assert.match(rule, /^\(allow [\w-]+ \(.+\)\)$/);
+    assert.ok(MAC_BROWSER_RULES.includes(String.raw`(allow mach-lookup (global-name-regex #"^org\.chromium\.Chromium\.MachPortRendezvousServer\.[0-9]+$"))`));
   } finally { if (temporary === undefined) delete process.env.TMPDIR; else process.env.TMPDIR = temporary; }
 });
 

@@ -182,7 +182,7 @@ SMITHY_SANDBOX_POLICY={"networkAllow":["*"],"readPaths":["~/.local","~/.claude",
 
 It gives the agent full network access and lets it read your Claude and GitHub sign-ins, so assign it only tasks you trust. Keep `~/.claude` out of `writePaths`: an agent that can edit it can change settings that run outside the sandbox.
 
-To let agents take screenshots of UI changes on macOS, run `npx playwright install chromium`, then turn on `browser` with the `configure` command above (or add `"browser":true` to the policy) and restart Smithy. This opens more macOS system services, such as Mach services and graphics devices, to everything the agent runs. The limits on files it can write and hosts it can reach stay the same. Check the result under `browser` at `http://127.0.0.1:4500/health/providers`. Linux does not support this yet: runs stop with an error while it is on.
+To let agents take screenshots of UI changes on macOS, run `npx playwright install chromium`, then turn on `browser` with the `configure` command above (or add `"browser":true` to the policy) and restart Smithy. This lets everything the agent runs use Chromium's own Mach service and the macOS power-management client, and read the Playwright browsers folder. The limits on files it can write and hosts it can reach stay the same. Check the result under `browser` at `http://127.0.0.1:4500/health/providers`. Linux does not support this yet: runs stop with an error while it is on.
 
 Leave a task's branch empty unless that branch already exists; the agent creates one.
 

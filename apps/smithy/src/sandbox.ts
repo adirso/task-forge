@@ -166,22 +166,21 @@ const realPath = (value: string): string => {
 };
 const withRealPaths = (values: string[]) => uniquePaths(values.flatMap((value) => [value, realPath(path.resolve(value))]));
 
+// Chromium names this service after its bundle ID and the browser's process ID.
+const CHROMIUM_RENDEZVOUS = String.raw`(global-name-regex #"^org\.chromium\.Chromium\.MachPortRendezvousServer\.[0-9]+$")`;
+
 /**
  * Extra macOS rules for headless Chromium, added only when `browser` is on.
- * None of them grants file or network access. This is the set known to work;
- * the smaller subsets tried so far crash Chromium at launch.
+ * None of them grants file or network access. This is the smallest set found
+ * on macOS 15.8.1 (arm64); without any one of them, taking a screenshot fails.
  */
 export const MAC_BROWSER_RULES: readonly string[] = [
-  // Chromium publishes a MachPortRendezvousServer service so its helper processes can receive their ports.
-  "(allow mach-register)",
-  // The helpers look that service up, and system frameworks look up their own services.
-  "(allow mach-lookup)",
-  // System frameworks share state through POSIX shared memory.
-  "(allow ipc-posix-shm)",
-  // Graphics start-up opens IOKit user clients, even when headless.
-  "(allow iokit-open)",
-  // Chromium opens kernel system sockets; network connections still need networkAllow.
-  "(allow system-socket)",
+  // The browser process publishes this service to hand Mach ports to its helper processes.
+  `(allow mach-register ${CHROMIUM_RENDEZVOUS})`,
+  // The helper processes look the service up when they start.
+  `(allow mach-lookup ${CHROMIUM_RENDEZVOUS})`,
+  // IOKit's power-management client, the only IOKit client Chromium needs here.
+  '(allow iokit-open (iokit-user-client-class "RootDomainUserClient"))',
 ];
 
 function macProfile(cwd: string, executable: string, policy: SandboxPolicy, extraReadPaths: string[], extraWritePaths: string[], denyWritePaths: string[]) {
