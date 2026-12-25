@@ -15,6 +15,7 @@
 !apps/mcp/package.json
 !apps/smithy/package.json
 !apps/delivery-monitor/package.json
+!apps/one-above-all/package.json
 !packages/contracts/package.json
 !packages/contracts/tsconfig.json
 !packages/contracts/src

@@ -78,8 +78,8 @@ export const taskManagementActionSchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("DISPATCH"), ...managementExpectation }),
   /** Restart the task's latest run, which must have failed with attempts left. */
   z.object({ action: z.literal("RETRY"), ...managementExpectation, runId: z.string().uuid() }),
-  /** Stop managing the task until a person lets it continue or moves it. */
-  z.object({ action: z.literal("HOLD"), ...managementExpectation, reason: z.string().trim().min(1).max(500) }),
+  /** Stop managing the task until a person lets it continue or moves it. With `waitForAgent` it only alerts, and work continues once the agent is back. */
+  z.object({ action: z.literal("HOLD"), ...managementExpectation, reason: z.string().trim().min(1).max(500), waitForAgent: z.boolean().optional() }),
   /** Hold a task that has used all its agent runs and ask the owner for more. */
   z.object({ action: z.literal("REQUEST_RUNS"), ...managementExpectation }),
 ]);
@@ -95,7 +95,8 @@ export interface ManagementDispatch { role: ManagementRole; agentId: string; dis
 export interface RunLimitRequest { runCount: number; runLimit: number; fixRounds: number; nextKind: ManagementStep["kind"]; findings: string[] }
 export interface ManagementHold {
   id: string;
-  kind: "STUCK" | "RUN_LIMIT";
+  /** AGENT_WAIT is only an alert: the task continues by itself when its agent is available again. */
+  kind: "STUCK" | "AGENT_WAIT" | "RUN_LIMIT";
   reason: string;
   heldAt: string;
   /** Set once the owner declined more runs. */
@@ -120,7 +121,7 @@ export interface ManagementTask {
   next: ManagementStep | null;
   /** The hand-over already made for the current status and assignee. */
   dispatch: ManagementDispatch | null;
-  /** Set while the task waits for a person; the manager leaves it alone. */
+  /** Set while the task needs a person. The manager leaves it alone, unless it only waits for an agent. */
   hold: ManagementHold | null;
   latestRun: { id: string; kind: ManagementStep["kind"]; status: "PENDING" | "RUNNING" | "SUCCEEDED" | "FAILED" | "CANCELLED"; controlState: AgentRunControlState; agentId: string | null; attemptCount: number; maxAttempts: number; createdAt: string; updatedAt: string; completedAt: string | null } | null;
 }

@@ -105,6 +105,7 @@ export interface ManagementRepository {
   findHold(taskId: string): Promise<TaskHoldEntity | null>;
   saveHold(input: TaskHoldEntity): Promise<void>;
   stopHold(taskId: string, stoppedAt: string): Promise<void>;
+  clearHold(taskId: string): Promise<void>;
   /** Let the manager hand the task over again. */
   releaseHold(taskId: string, releasedAt: string): Promise<void>;
   /** Tasks each agent is running or was handed, in every project. */

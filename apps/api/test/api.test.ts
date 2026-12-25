@@ -3032,6 +3032,58 @@ test("the owner decides whether a task may use more agent runs", async () => {
   assert.deepEqual(actions, ["task.agent_runs_declined", "task.agent_runs_granted"]);
 });
 
+test("letting a task continue starts it again even if nobody ever picked it up", async () => {
+  const f = await managedFixture("MGTRES");
+  const { id } = await f.createTask("Runner down", { status: "BACKLOG" });
+  await f.dispatch(id);
+  const release = () => app.inject({ method: "DELETE", url: `/api/tasks/${id}/management/hold`, headers: { authorization: `Bearer ${f.ownerToken}` } });
+  const hold = async (extra = {}) => { const { status, assigneeId } = await f.find(id); return f.act(id, { action: "HOLD", expectedStatus: status, expectedAssigneeId: assigneeId, reason: "Not started", ...extra }); };
+  await hold();
+  await f.refuses(id, /on hold/);
+  await release();
+  // It is still in the queue, assigned, and takes the project's only place itself.
+  assert.deepEqual((await f.find(id)).next, { role: "IMPLEMENTER", kind: "IMPLEMENTATION", agentId: f.implementer.id });
+  assert.equal((await f.dispatch(id)).statusCode, 200);
+  assert.equal((await f.find(id)).next, null);
+  assert.equal((await f.deliveries(id)).length, 2);
+
+  // A retry nobody claimed is offered again instead of using another run.
+  const runId = await f.finishRun(id, "IMPLEMENTATION", f.implementer.token, "FAILED");
+  assert.equal((await f.act(id, { action: "RETRY", expectedStatus: "TODO", expectedAssigneeId: f.implementer.id, runId })).statusCode, 200);
+  await f.refuses(id, /already handed over/);
+  await hold();
+  await release();
+  assert.equal((await f.dispatch(id)).statusCode, 200);
+  const item = await f.find(id);
+  assert.deepEqual([item.runCount, item.latestRun.id, item.latestRun.status], [1, runId, "PENDING"]);
+  assert.equal((await f.deliveries(id)).at(-1)!.payload.runId, runId);
+});
+
+test("waiting for an agent alerts the owner without stopping the task", async () => {
+  const f = await managedFixture("MGTAWY");
+  const { id } = await f.createTask("Agent away", { status: "BACKLOG" });
+  const wait = { action: "HOLD", expectedStatus: "BACKLOG", expectedAssigneeId: null, reason: "Builder is offline.", waitForAgent: true };
+  const [first, second] = [await f.act(id, wait), await f.act(id, wait)];
+  assert.equal(first.statusCode, 200, first.body);
+  assert.equal(second.json().result.hold.id, first.json().result.hold.id);
+  const inbox = async () => (await f.call(f.ownerToken, "GET", "/inbox")).items.filter((item: { taskId: string }) => item.taskId === id).map((item: { type: string }) => item.type);
+  assert.deepEqual(await inbox(), ["TASK_STUCK"]);
+  const item = await f.find(id);
+  assert.deepEqual([item.hold.kind, item.next.agentId], ["AGENT_WAIT", f.implementer.id]);
+  assert.equal((await f.dispatch(id)).statusCode, 200, "it continues without a person");
+  assert.deepEqual(await inbox(), []);
+
+  // The same goes for a failed run that waits to be retried.
+  const runId = await f.finishRun(id, "IMPLEMENTATION", f.implementer.token, "FAILED");
+  const current = { expectedStatus: "TODO", expectedAssigneeId: f.implementer.id };
+  assert.equal((await f.act(id, { ...wait, ...current })).statusCode, 200);
+  assert.equal((await f.act(id, { action: "RETRY", ...current, runId })).statusCode, 200);
+  assert.deepEqual(await inbox(), []);
+  // A real problem replaces the alert.
+  assert.equal((await f.act(id, { ...wait, ...current })).statusCode, 200);
+  assert.equal((await f.act(id, { ...wait, ...current, waitForAgent: false })).json().result.hold.kind, "STUCK");
+});
+
 test("only the configured manager with the orchestrate permission can hand over work", async () => {
   const f = await managedFixture("MGTSEC");
   const { id } = await f.createTask("Guarded", { status: "BACKLOG" });
