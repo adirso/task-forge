@@ -80,13 +80,28 @@ export const taskManagementActionSchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("RETRY"), ...managementExpectation, runId: z.string().uuid() }),
   /** Stop managing the task until a person lets it continue or moves it. */
   z.object({ action: z.literal("HOLD"), ...managementExpectation, reason: z.string().trim().min(1).max(500) }),
+  /** Hold a task that has used all its agent runs and ask the owner for more. */
+  z.object({ action: z.literal("REQUEST_RUNS"), ...managementExpectation }),
 ]);
+/** The owner's answer to a request for more runs. The hold id makes repeating it harmless. */
+export const runLimitDecisionSchema = z.object({ holdId: z.string().uuid(), approve: z.boolean(), additionalRuns: z.number().int().min(1).max(10).default(2) });
+export type RunLimitDecision = z.infer<typeof runLimitDecisionSchema>;
 export type TaskManagementAction = z.infer<typeof taskManagementActionSchema>;
 export type ManagementRole = "IMPLEMENTER" | "REVIEWER";
 /** The hand-over a task is waiting for, already resolved to an agent. */
 export interface ManagementStep { role: ManagementRole; kind: "IMPLEMENTATION" | "REVIEW" | "FIX" | "RE_REVIEW"; agentId: string }
 export interface ManagementDispatch { role: ManagementRole; agentId: string; dispatchedAt: string }
-export interface ManagementHold { id: string; reason: string; heldAt: string }
+/** Why a task needs more agent runs than its limit allows. */
+export interface RunLimitRequest { runCount: number; runLimit: number; fixRounds: number; nextKind: ManagementStep["kind"]; findings: string[] }
+export interface ManagementHold {
+  id: string;
+  kind: "STUCK" | "RUN_LIMIT";
+  reason: string;
+  heldAt: string;
+  /** Set once the owner declined more runs. */
+  stoppedAt: string | null;
+  request: RunLimitRequest | null;
+}
 export interface ManagementTask {
   id: string;
   number: number;
@@ -996,7 +1011,7 @@ export interface AlertDelivery {
   updatedAt: string;
 }
 
-export type InboxItemType = "AGENT_QUESTION" | "PLAN_APPROVAL" | "MERGE_DECISION" | "PENDING_DECISION" | "TASK_STUCK" | "FAILED_RUN";
+export type InboxItemType = "AGENT_QUESTION" | "PLAN_APPROVAL" | "MERGE_DECISION" | "PENDING_DECISION" | "RUN_LIMIT_REQUEST" | "TASK_STUCK" | "FAILED_RUN";
 
 export interface InboxItem {
   id: string;
@@ -1015,6 +1030,8 @@ export interface InboxItem {
   /** Set for run-backed items, so a question can be answered in place. */
   runId: string | null;
   controlVersion: number | null;
+  /** Set for RUN_LIMIT_REQUEST. */
+  runLimitRequest?: RunLimitRequest & { holdId: string };
 }
 
 export interface TaskSearchResult extends Task {

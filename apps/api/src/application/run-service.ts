@@ -64,7 +64,7 @@ export class AgentRunApplicationService {
       } else {
         const cycle = await r.runs.cycleState(taskId);
         if (!cycle.limitFailure || !cycle.failureEventId) throw new ValidationError("The task does not have a current cycle-limit failure");
-        result = await r.runs.grantCycle({ taskId, priorCount: cycle.count, newLimit: cycle.limit + 1, requestId, smithyEventId: cycle.failureEventId, actorId: context.actor.userId, createdAt: this.now() });
+        result = await r.runs.grantCycle({ taskId, priorCount: cycle.count, newLimit: cycle.limit + 1, additionalRuns: 1, requestId, smithyEventId: cycle.failureEventId, actorId: context.actor.userId, createdAt: this.now() });
       }
       const assignee = task.assigneeId ? await r.users.findById(task.assigneeId) : null;
       if (!assignee || assignee.kind !== "AGENT") throw new ValidationError("The task must be assigned to a configured agent before forcing a cycle");

@@ -1,10 +1,10 @@
 import { randomUUID } from "node:crypto";
-import type { AgentWorkflow, ManagementAgent, ManagementSnapshot, ManagementStep, ProjectManagementPolicy, TaskManagementAction } from "@taskforge/contracts";
+import type { AgentWorkflow, ManagementAgent, ManagementHold, ManagementSnapshot, ManagementStep, ProjectManagementPolicy, RunLimitDecision, RunLimitRequest, TaskManagementAction } from "@taskforge/contracts";
 import { assertAgentBudgetAllows } from "./agent-usage-service.js";
 import { ConflictError, ForbiddenError, NotFoundError } from "./errors.js";
 import { assertTokenScope, type ProjectContext, type RequestContext } from "./context.js";
 import { agentUnavailableReason, decideFixEscalation, postTaskNote, recordFixEscalation } from "./fix-escalation.js";
-import type { ProjectEntity, TaskDispatchEntity, TaskEntity } from "./models.js";
+import type { ProjectEntity, TaskDispatchEntity, TaskEntity, TaskHoldEntity } from "./models.js";
 import type { ManagedTaskEntity, RepositorySet, UnitOfWork } from "./repositories.js";
 import { AgentRunApplicationService, createFixRun, createQueuedRun, redact } from "./run-service.js";
 import { enqueueTaskAssignedWebhook } from "./transition-effects.js";
@@ -18,6 +18,7 @@ function requireManaged(project: ProjectEntity): ManagedProject {
 
 const hasOpenRun = ({ runs }: ManagedTaskEntity) => runs.some((run) => run.status === "PENDING" || run.status === "RUNNING");
 
+const toHold = ({ id, kind, reason, heldAt, stoppedAt, request }: TaskHoldEntity): ManagementHold => ({ id, kind, reason, heldAt, stoppedAt, request });
 const isHeld = ({ hold }: ManagedTaskEntity) => Boolean(hold && !hold.releasedAt);
 
 /** Whether a task uses one of the project's active-task places. Work a person took over and tasks awaiting merge do not. */
@@ -86,7 +87,7 @@ export class ManagementApplicationService {
             assigneeId: task.assigneeId, assigneeKind: task.assignee?.kind ?? null, active: isActive(project, item), blockedBy: blockers(task), runCount: runs.length, runLimit,
             next: nextStep(project, item, canWork),
             dispatch: dispatch ? { role: dispatch.role, agentId: dispatch.agentId, dispatchedAt: dispatch.dispatchedAt } : null,
-            hold: item.hold && isHeld(item) ? { id: item.hold.id, reason: item.hold.reason, heldAt: item.hold.heldAt } : null,
+            hold: item.hold && isHeld(item) ? toHold(item.hold) : null,
             latestRun: latest ? { id: latest.id, kind: latest.kind, status: latest.status, controlState: latest.controlState, agentId: latest.executedById ?? latest.assignedAgentId, attemptCount: latest.attemptCount, maxAttempts: latest.maxAttempts, createdAt: latest.createdAt, updatedAt: latest.updatedAt, completedAt: latest.completedAt } : null,
           };
         }),
@@ -108,7 +109,8 @@ export class ManagementApplicationService {
       const items = await r.management.listUnfinished(phase.id);
       const item = items.find((candidate) => candidate.task.id === taskId);
       if (!item) throw new ConflictError("This task is already finished");
-      if (input.action === "HOLD") return this.hold(r, context, item, input.reason);
+      if (input.action === "HOLD") return this.hold(r, context, item, { kind: "STUCK", reason: input.reason, request: null });
+      if (input.action === "REQUEST_RUNS") return this.requestRuns(r, context, project, items, item);
       if (isHeld(item)) throw new ConflictError("This task is on hold until a person lets it continue");
       if (input.action === "RETRY") return this.retry(r, context, project, item, input.runId);
       return this.dispatch(r, context, project, items, item);
@@ -131,17 +133,61 @@ export class ManagementApplicationService {
     });
   }
 
-  private async hold(r: RepositorySet, context: RequestContext, item: ManagedTaskEntity, reason: string) {
+  /** The owner allows more runs or stops the task. Agents can only ask. */
+  async decideRunLimit(context: RequestContext, taskId: string, input: RunLimitDecision) {
+    return this.unitOfWork.run(async (r) => {
+      await r.management.lockTask(taskId);
+      const task = await r.tasks.findById(taskId);
+      if (!task) throw new NotFoundError("Task");
+      const project = await this.access(r, context, task.projectId);
+      if (context.actor.kind !== "HUMAN" || (context.actor.role !== "ADMIN" && context.actor.userId !== project.ownerId)) throw new ForbiddenError("Only the project owner or an administrator can answer this request");
+      const requestId = `management:${input.holdId}`;
+      const granted = await r.runs.findCycleGrant(requestId);
+      if (granted?.taskId === taskId && input.approve) return { approved: true, runLimit: (await r.runs.cycleState(taskId)).limit };
+      const hold = await r.management.findHold(taskId);
+      if (!hold || hold.id !== input.holdId || hold.kind !== "RUN_LIMIT" || hold.releasedAt) throw new ConflictError("This request is no longer open");
+      const now = this.now();
+      const cycle = await r.runs.cycleState(taskId);
+      if (!input.approve) {
+        if (!hold.stoppedAt) {
+          await r.management.stopHold(taskId, now);
+          await r.activity.record({ projectId: project.id, taskId, actorId: context.actor.userId, action: "task.agent_runs_declined", metadata: { holdId: hold.id, runLimit: cycle.limit } });
+        }
+        return { approved: false, runLimit: cycle.limit };
+      }
+      const newLimit = cycle.limit + input.additionalRuns;
+      const { created } = await r.runs.grantCycle({ taskId, priorCount: cycle.count, newLimit, additionalRuns: input.additionalRuns, requestId, smithyEventId: requestId, actorId: context.actor.userId, createdAt: now });
+      if (!created) throw new ConflictError("More runs were already allowed for this step");
+      await r.management.releaseHold(taskId, now);
+      await r.activity.record({ projectId: project.id, taskId, actorId: context.actor.userId, action: "task.agent_runs_granted", metadata: { holdId: hold.id, additionalRuns: input.additionalRuns, priorCount: cycle.count, newLimit } });
+      return { approved: true, runLimit: newLimit };
+    });
+  }
+
+  private async requestRuns(r: RepositorySet, context: RequestContext, project: ManagedProject, items: ManagedTaskEntity[], item: ManagedTaskEntity) {
+    if (item.hold && isHeld(item)) return { taskId: item.task.id, hold: toHold(item.hold) };
+    const agents = await this.agents(r, project, items);
+    const step = nextStep(project, item, (id) => agents.get(id)?.unavailableReason === null);
+    if (!step || item.dispatch) throw new ConflictError("This task is not waiting for a hand-over");
+    if (item.runs.length < item.runLimit) throw new ConflictError("This task still has agent runs left");
+    const findings = (await r.findings.listForTask(item.task.id)).filter((finding) => finding.disposition === "OPEN" || finding.disposition === "FIX_NEEDED").slice(-5).map((finding) => redact(`${finding.severity}: ${finding.title}`));
+    const fixRounds = item.runs.filter((run) => run.kind === "FIX").length;
+    const request: RunLimitRequest = { runCount: item.runs.length, runLimit: item.runLimit, fixRounds, nextKind: step.kind, findings };
+    const reason = `It has used all ${item.runLimit} of its agent runs, including ${fixRounds} fix ${fixRounds === 1 ? "round" : "rounds"}. The next step is ${{ IMPLEMENTATION: "implementation", REVIEW: "review", FIX: "a fix", RE_REVIEW: "re-review" }[step.kind]}.`;
+    return this.hold(r, context, item, { kind: "RUN_LIMIT", reason, request });
+  }
+
+  private async hold(r: RepositorySet, context: RequestContext, item: ManagedTaskEntity, input: Pick<TaskHoldEntity, "kind" | "reason" | "request">) {
     const { task } = item;
     // Asking again changes nothing, so a restarted service cannot post twice.
-    if (item.hold && isHeld(item)) return { taskId: task.id, hold: { id: item.hold.id, reason: item.hold.reason, heldAt: item.hold.heldAt } };
+    if (item.hold && isHeld(item)) return { taskId: task.id, hold: toHold(item.hold) };
     if (task.assignee?.kind === "HUMAN") throw new ConflictError("This task belongs to a person");
     const now = this.now();
-    const hold = { id: this.newId(), reason: redact(reason), heldAt: now };
-    await r.management.saveHold({ ...hold, taskId: task.id, releasedAt: null });
+    const hold: TaskHoldEntity = { ...input, taskId: task.id, id: this.newId(), reason: redact(input.reason), heldAt: now, stoppedAt: null, releasedAt: null };
+    await r.management.saveHold(hold);
     await postTaskNote(r, context, task.id, `One Above All stopped working on this task. ${hold.reason}`, now, this.newId);
-    await r.activity.record({ projectId: task.projectId, taskId: task.id, actorId: context.actor.userId, action: "task.management_held", metadata: { holdId: hold.id, reason: hold.reason } });
-    return { taskId: task.id, hold };
+    await r.activity.record({ projectId: task.projectId, taskId: task.id, actorId: context.actor.userId, action: "task.management_held", metadata: { holdId: hold.id, kind: hold.kind, reason: hold.reason } });
+    return { taskId: task.id, hold: toHold(hold) };
   }
 
   private async retry(r: RepositorySet, context: RequestContext, project: ManagedProject, item: ManagedTaskEntity, runId: string) {
