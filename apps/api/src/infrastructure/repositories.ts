@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { DEFAULT_DEPENDENCY_RESOLUTION_STATUSES, DEFAULT_PROJECT_REVIEW_POLICY, DEFAULT_PROJECT_STATUSES, TASK_STATUSES, agentBudgetLimitsSchema, agentCapabilityProfileSchema, agentWorkflowSchema, dependencyResolutionStatusesSchema, projectEscalationPolicySchema, projectManagementPolicySchema, projectReviewPolicySchema, type AgentArtifactMetadata, type AgentArtifactType, type AgentUsageBreakdown, type AgentUsageReport, type AgentUsageTotals, type TaskStatus } from "@taskforge/contracts";
-import type { AccountLinkEntity, UserCredentials, ActivityEntity, AlertSubscriptionEntity, InboxEntryEntity, AgentArtifactEntity, AgentArtifactSummary, AgentBudgetEntity, AgentContextPackEntity, AgentHandoffEntity, AgentLastActiveEntity, AgentLogEntity, AgentPlanEntity, AgentRunCredentialEntity, AgentRunEntity, AgentUsageEventEntity, ApiTokenEntity, AttachmentEntity, AutomationEntity, DeliveryMonitorHealthEntity, NotificationEntity, PageRequest, PhaseEntity, ProjectEntity, ProjectTrackedTimeEntity, ReportingTaskEntity, TaskDependencyEntity, TaskEntity, TaskFindingEntity, TaskGateEntity, TaskStatusCountEntity, TaskTagEntity, TaskUpdateEntity, UserEntity, WebhookDeliveryEntity } from "../application/models.js";
-import type { AccountLinkRepository, AlertRepository, AgentArtifactRepository, AgentBudgetRepository, AgentContextPackRepository, AgentHandoffRepository, AgentLogRepository, AgentPlanRepository, AgentRunRepository, AgentPerformanceRepository, AgentUsageRepository, ApiTokenRepository, AttachmentRepository, ActivityRepository, AutomationRepository, DeliveryMonitorRepository, MembershipRepository, InboxRepository, NotificationRepository, PhaseRepository, ProjectRepository, ReportingRepository, RepositorySet, SearchRepository, TaskDependencyRepository, TaskFindingRepository, TaskGateRepository, TaskRepository, TaskTagRepository, TaskUpdateRepository, UserRepository, WebhookDeliveryRepository } from "../application/repositories.js";
+import type { AccountLinkEntity, UserCredentials, ActivityEntity, AlertSubscriptionEntity, InboxEntryEntity, AgentArtifactEntity, AgentArtifactSummary, AgentBudgetEntity, AgentContextPackEntity, AgentHandoffEntity, AgentLastActiveEntity, AgentLogEntity, AgentPlanEntity, AgentRunCredentialEntity, AgentRunEntity, AgentUsageEventEntity, ApiTokenEntity, AttachmentEntity, AutomationEntity, DeliveryMonitorHealthEntity, NotificationEntity, PageRequest, PhaseEntity, ProjectEntity, ProjectTrackedTimeEntity, ReportingTaskEntity, TaskDependencyEntity, TaskDispatchEntity, TaskEntity, TaskFindingEntity, TaskGateEntity, TaskStatusCountEntity, TaskTagEntity, TaskUpdateEntity, UserEntity, WebhookDeliveryEntity } from "../application/models.js";
+import type { ManagementRepository, AccountLinkRepository, AlertRepository, AgentArtifactRepository, AgentBudgetRepository, AgentContextPackRepository, AgentHandoffRepository, AgentLogRepository, AgentPlanRepository, AgentRunRepository, AgentPerformanceRepository, AgentUsageRepository, ApiTokenRepository, AttachmentRepository, ActivityRepository, AutomationRepository, DeliveryMonitorRepository, MembershipRepository, InboxRepository, NotificationRepository, PhaseRepository, ProjectRepository, ReportingRepository, RepositorySet, SearchRepository, TaskDependencyRepository, TaskFindingRepository, TaskGateRepository, TaskRepository, TaskTagRepository, TaskUpdateRepository, UserRepository, WebhookDeliveryRepository } from "../application/repositories.js";
 import type { TaskFilters } from "../application/services.js";
 import { decodeCursor, toPage } from "./pagination.js";
 import { parseTokenScopes } from "../lib/token-access.js";
@@ -314,6 +314,11 @@ function createPhaseRepository(db: DatabasePort): PhaseRepository {
   };
 }
 
+/** The order in which waiting tasks (aliased t) are started. */
+const startOrder = "CASE t.priority WHEN 'URGENT' THEN 0 WHEN 'HIGH' THEN 1 WHEN 'MEDIUM' THEN 2 ELSE 3 END, t.position";
+/** Agent runs each task may use before a person grants more. */
+const BASE_RUN_LIMIT = 6;
+
 function createTaskRepository(db: DatabasePort): TaskRepository {
   const durationExcludedStatuses = new Set(["BACKLOG", "TODO"]);
   async function recordStatusTransition(taskId: string, fromStatus: string | null, toStatus: string, changedAt: string, fallbackEnteredAt: string) {
@@ -354,6 +359,8 @@ function createTaskRepository(db: DatabasePort): TaskRepository {
       const columns: Record<string, string> = { title: "title", description: "description", definitionOfDone: "definition_of_done", status: "status", priority: "priority", type: "type", assigneeId: "assignee_id", parentId: "parent_id", branch: "branch", dueDate: "due_date", estimatePoints: "estimate_points", phaseId: "phase_id", pullRequestUrl: "pull_request_url", pullRequestTitle: "pull_request_title", pullRequestState: "pull_request_state", position: "position" }; const fields: string[] = []; const values: unknown[] = [];
       for (const [key, column] of Object.entries(columns)) if (key in input) { fields.push(`${column} = ?`); values.push(input[key as keyof typeof input] ?? null); }
       const changedAt = new Date().toISOString(); if (fields.length) { fields.push("updated_at = ?"); values.push(changedAt, id); await db.prepare(`UPDATE tasks SET ${fields.join(", ")} WHERE id = ?`).run(...values); }
+      // A hand-over ends when the task moves on, even if it later returns to the same status and assignee.
+      if ((input.status && input.status !== existing.status) || ("assigneeId" in input && (input.assigneeId ?? null) !== (existing.assignee_id ?? null))) await db.prepare("DELETE FROM task_management WHERE task_id = ?").run(id);
       if (input.status && input.status !== existing.status) await recordStatusTransition(id, String(existing.status), input.status, changedAt, date(existing.created_at));
       const row = await db.prepare("SELECT * FROM tasks WHERE id = ?").get(id); if (!row) throw new Error("Task not found after update"); return (await hydrateTasks(db, [toTask(row)]))[0]!;
     },
@@ -397,8 +404,7 @@ function createTaskRepository(db: DatabasePort): TaskRepository {
       if (options.taskId) { where.push("t.id = ?"); params.push(options.taskId); }
       if (options.phaseId !== undefined && options.phaseId !== null) { where.push("t.phase_id = ?"); params.push(options.phaseId); }
       if (options.priority) { where.push("t.priority = ?"); params.push(options.priority); }
-      const orderExpr = "CASE t.priority WHEN 'URGENT' THEN 0 WHEN 'HIGH' THEN 1 WHEN 'MEDIUM' THEN 2 ELSE 3 END, t.position";
-      const candidate = await db.prepare(`SELECT t.id, t.status FROM tasks t WHERE ${where.join(" AND ")} ORDER BY ${orderExpr} LIMIT 1`).get(...params);
+      const candidate = await db.prepare(`SELECT t.id, t.status FROM tasks t WHERE ${where.join(" AND ")} ORDER BY ${startOrder} LIMIT 1`).get(...params);
       if (!candidate) return null;
       if (db.dialect === "mysql") {
         await db.prepare("SELECT id FROM tasks WHERE id = ? FOR UPDATE").get(candidate.id);
@@ -418,6 +424,36 @@ function createTaskRepository(db: DatabasePort): TaskRepository {
       const row = await db.prepare("SELECT * FROM tasks WHERE id = ?").get(candidate.id);
       const hydrated = row ? (await hydrateTasks(db, [toTask(row)]))[0]! : null;
       return hydrated ? { ...hydrated, previousStatus: candidate.status as TaskStatus } : null;
+    },
+  };
+}
+
+function createManagementRepository(db: DatabasePort): ManagementRepository {
+  const toDispatch = (row: Row): TaskDispatchEntity => ({ taskId: text(row.task_id), status: row.status as TaskStatus, role: row.role as TaskDispatchEntity["role"], agentId: text(row.agent_id), dispatchedAt: date(row.dispatched_at) });
+  return {
+    async lockTask(taskId) { if (db.dialect === "mysql") await db.prepare("SELECT p.id FROM projects p JOIN tasks t ON t.project_id = p.id WHERE t.id = ? FOR UPDATE").get(taskId); },
+    async recordSeen(projectId, seenAt) { await db.prepare("UPDATE projects SET management_seen_at = ? WHERE id = ?").run(seenAt, projectId); },
+    async listUnfinished(phaseId) {
+      const unfinished = "t.phase_id = ? AND t.status NOT IN ('DONE', 'CANCELLED')";
+      const tasks = await hydrateTasks(db, (await db.prepare(`SELECT t.* FROM tasks t WHERE ${unfinished} ORDER BY ${startOrder}, t.number`).all(phaseId)).map(toTask));
+      const runs = (await db.prepare(`SELECT r.* FROM agent_runs r JOIN tasks t ON t.id = r.task_id WHERE ${unfinished} ORDER BY r.created_at DESC, r.id DESC`).all(phaseId)).map(toAgentRun);
+      const grants = await db.prepare(`SELECT g.task_id, COUNT(*) AS count FROM agent_cycle_grants g JOIN tasks t ON t.id = g.task_id WHERE ${unfinished} GROUP BY g.task_id`).all(phaseId);
+      const dispatches = (await db.prepare(`SELECT m.* FROM task_management m JOIN tasks t ON t.id = m.task_id WHERE ${unfinished} AND m.status = t.status AND m.agent_id = t.assignee_id`).all(phaseId)).map(toDispatch);
+      const granted = new Map(grants.map((row) => [text(row.task_id), Number(row.count)]));
+      return tasks.map((task) => ({ task, runs: runs.filter((run) => run.taskId === task.id), runLimit: BASE_RUN_LIMIT + (granted.get(task.id) ?? 0), dispatch: dispatches.find((item) => item.taskId === task.id) ?? null }));
+    },
+    async saveDispatch(input) {
+      await db.prepare("DELETE FROM task_management WHERE task_id = ?").run(input.taskId);
+      await db.prepare("INSERT INTO task_management (task_id, status, role, agent_id, dispatched_at) VALUES (?, ?, ?, ?, ?)").run(input.taskId, input.status, input.role, input.agentId, input.dispatchedAt);
+    },
+    async busyTaskCounts(agentIds) {
+      const counts = new Map(agentIds.map((id) => [id, 0]));
+      if (!agentIds.length) return counts;
+      const placeholders = agentIds.map(() => "?").join(", ");
+      // UNION drops duplicates, so a handed-over task whose run has started counts once.
+      const rows = await db.prepare(`SELECT busy.agent_id, COUNT(*) AS count FROM (SELECT executed_by_id AS agent_id, task_id FROM agent_runs WHERE status = 'RUNNING' AND executed_by_id IN (${placeholders}) UNION SELECT m.agent_id, m.task_id FROM task_management m JOIN tasks t ON t.id = m.task_id AND t.status = m.status AND t.assignee_id = m.agent_id WHERE m.agent_id IN (${placeholders})) busy GROUP BY busy.agent_id`).all(...agentIds, ...agentIds);
+      for (const row of rows) counts.set(text(row.agent_id), Number(row.count));
+      return counts;
     },
   };
 }
@@ -678,7 +714,7 @@ function createAgentRunRepository(db: DatabasePort): AgentRunRepository {
         db.prepare("SELECT event_id, created_at FROM agent_logs WHERE task_id = ? AND content LIKE ? ORDER BY created_at DESC, id DESC LIMIT 1").get(taskId, "%maximum autonomous delivery cycle limit%"),
       ]);
       const count = Number(runRow?.count ?? 0);
-      const limit = 6 + grantRows.length;
+      const limit = BASE_RUN_LIMIT + grantRows.length;
       const latestGrantAt = grantRows[0] ? date(grantRows[0].created_at) : null;
       const failureAt = failureRow ? date(failureRow.created_at) : null;
       const rawLogEventId = failureRow ? nullableText(failureRow.event_id) : null;
@@ -983,5 +1019,5 @@ function createSearchRepository(db: DatabasePort): SearchRepository {
 }
 
 export function createRepositories(db: DatabasePort): RepositorySet {
-  return { users: createUserRepository(db), projects: createProjectRepository(db), memberships: createMembershipRepository(db), phases: createPhaseRepository(db), tasks: createTaskRepository(db), tags: createTagRepository(db), dependencies: createDependencyRepository(db), updates: createUpdateRepository(db), agentLogs: createAgentLogRepository(db), attachments: createAttachmentRepository(db), automations: createAutomationRepository(db), notifications: createNotificationRepository(db), inbox: createInboxRepository(db), alerts: createAlertRepository(db), accountLinks: createAccountLinkRepository(db), activity: createActivityRepository(db), webhookDeliveries: createWebhookDeliveryRepository(db), reporting: createReportingRepository(db), tokens: createTokenRepository(db), search: createSearchRepository(db), runs: createAgentRunRepository(db), contextPacks: createAgentContextPackRepository(db), handoffs: createAgentHandoffRepository(db), plans: createAgentPlanRepository(db), gates: createTaskGateRepository(db), findings: createTaskFindingRepository(db), deliveryMonitor: createDeliveryMonitorRepository(db), agentUsage: createAgentUsageRepository(db), agentPerformance: createAgentPerformanceRepository(db), agentBudgets: createAgentBudgetRepository(db), artifacts: createAgentArtifactRepository(db) };
+  return { users: createUserRepository(db), projects: createProjectRepository(db), memberships: createMembershipRepository(db), phases: createPhaseRepository(db), tasks: createTaskRepository(db), management: createManagementRepository(db), tags: createTagRepository(db), dependencies: createDependencyRepository(db), updates: createUpdateRepository(db), agentLogs: createAgentLogRepository(db), attachments: createAttachmentRepository(db), automations: createAutomationRepository(db), notifications: createNotificationRepository(db), inbox: createInboxRepository(db), alerts: createAlertRepository(db), accountLinks: createAccountLinkRepository(db), activity: createActivityRepository(db), webhookDeliveries: createWebhookDeliveryRepository(db), reporting: createReportingRepository(db), tokens: createTokenRepository(db), search: createSearchRepository(db), runs: createAgentRunRepository(db), contextPacks: createAgentContextPackRepository(db), handoffs: createAgentHandoffRepository(db), plans: createAgentPlanRepository(db), gates: createTaskGateRepository(db), findings: createTaskFindingRepository(db), deliveryMonitor: createDeliveryMonitorRepository(db), agentUsage: createAgentUsageRepository(db), agentPerformance: createAgentPerformanceRepository(db), agentBudgets: createAgentBudgetRepository(db), artifacts: createAgentArtifactRepository(db) };
 }

@@ -1,0 +1,14 @@
+import type { FastifyInstance } from "fastify";
+import { taskManagementActionSchema } from "@taskforge/contracts";
+import { db } from "../db/database.js";
+import { createUnitOfWork } from "../infrastructure/database.js";
+import { ManagementApplicationService } from "../application/management-service.js";
+
+const service = new ManagementApplicationService(createUnitOfWork(db));
+const context = (request: { authUser: { id: string; kind: import("@taskforge/contracts").UserKind; role: "ADMIN" | "MEMBER"; name: string; tokenScopes: string[] | null } }) => ({ actor: { userId: request.authUser.id, kind: request.authUser.kind, role: request.authUser.role, name: request.authUser.name, tokenScopes: request.authUser.tokenScopes as import("../application/context.js").TokenScope[] | null } });
+
+export async function managementRoutes(app: FastifyInstance) {
+  app.addHook("preHandler", app.authenticate);
+  app.get<{ Params: { projectId: string } }>("/projects/:projectId/management", { schema: { tags: ["Management"], summary: "Read what One Above All needs to manage the active phase" } }, async (request) => ({ management: await service.snapshot({ ...context(request), projectId: request.params.projectId }) }));
+  app.post<{ Params: { id: string } }>("/tasks/:id/management", { schema: { tags: ["Management"], summary: "Hand a task's next step to its agent as the project's manager" } }, async (request) => ({ result: await service.act(context(request), request.params.id, taskManagementActionSchema.parse(request.body)) }));
+}

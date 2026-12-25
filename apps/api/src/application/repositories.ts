@@ -1,6 +1,6 @@
 import type { AgentPerformanceData } from "./agent-performance.js";
 import type { AccountLink, AlertChannelId, AlertDelivery, InboxItemType, UserRole, AgentArtifactType, AgentBudgetLimits, AgentBudgetScope, AgentUsageReport, AgentUsageTotals, AgentCapabilityProfile } from "@taskforge/contracts";
-import type { AccountLinkEntity, UserCredentials, ActivityEntity, AlertChannelEntity, AlertSubscriptionEntity, InboxEntryEntity, AgentArtifactEntity, AgentArtifactSummary, AgentBudgetEntity, AgentContextPackEntity, AgentCycleGrantEntity, AgentCycleStateEntity, AgentHandoffEntity, AgentLastActiveEntity, AgentLogEntity, AgentPlanEntity, AgentRunCredentialEntity, AgentRunEntity, AgentRunInterventionEntity, AgentUsageEventEntity, AgentWebhookConfiguration, ApiTokenEntity, AttachmentEntity, AutomationEntity, DeliveryMonitorHealthEntity, NotificationEntity, Page, PageRequest, PhaseEntity, ProjectEntity, ProjectPhaseMetricEntity, ProjectTrackedTimeEntity, ReportingTaskEntity, TaskDependencyEntity, TaskEntity, TaskFindingEntity, TaskGateEntity, TaskStatusCountEntity, TaskTagEntity, TaskUpdateEntity, UserEntity, WebhookDeliveryEntity } from "./models.js";
+import type { AccountLinkEntity, UserCredentials, ActivityEntity, AlertChannelEntity, AlertSubscriptionEntity, InboxEntryEntity, AgentArtifactEntity, AgentArtifactSummary, AgentBudgetEntity, AgentContextPackEntity, AgentCycleGrantEntity, AgentCycleStateEntity, AgentHandoffEntity, AgentLastActiveEntity, AgentLogEntity, AgentPlanEntity, AgentRunCredentialEntity, AgentRunEntity, AgentRunInterventionEntity, AgentUsageEventEntity, AgentWebhookConfiguration, ApiTokenEntity, AttachmentEntity, AutomationEntity, DeliveryMonitorHealthEntity, NotificationEntity, Page, PageRequest, PhaseEntity, ProjectEntity, ProjectPhaseMetricEntity, ProjectTrackedTimeEntity, ReportingTaskEntity, TaskDispatchEntity, TaskDependencyEntity, TaskEntity, TaskFindingEntity, TaskGateEntity, TaskStatusCountEntity, TaskTagEntity, TaskUpdateEntity, UserEntity, WebhookDeliveryEntity } from "./models.js";
 import type { TaskFilters } from "./services.js";
 
 export interface UserRepository {
@@ -90,6 +90,19 @@ export interface TaskRepository {
   activeAssignmentCounts(agentIds: string[]): Promise<Map<string, number>>;
   assignIfCapacity(taskId: string, agentId: string, maxConcurrency: number): Promise<"ASSIGNED" | "ALREADY_ASSIGNED" | "TASK_TAKEN" | "AT_CAPACITY">;
   delete(id: string): Promise<void>;
+}
+
+export interface ManagedTaskEntity { task: TaskEntity; runs: AgentRunEntity[]; runLimit: number; dispatch: TaskDispatchEntity | null }
+
+export interface ManagementRepository {
+  /** Lock the task and its project until the transaction ends. Must be the first statement, so later reads are current. */
+  lockTask(taskId: string): Promise<void>;
+  recordSeen(projectId: string, seenAt: string): Promise<void>;
+  /** Unfinished tasks of a phase with their runs, newest first, in the order they should be started. */
+  listUnfinished(phaseId: string): Promise<ManagedTaskEntity[]>;
+  saveDispatch(input: TaskDispatchEntity): Promise<void>;
+  /** Tasks each agent is running or was handed, in every project. */
+  busyTaskCounts(agentIds: string[]): Promise<Map<string, number>>;
 }
 
 export interface TaskTagRepository {
@@ -282,6 +295,7 @@ export interface RepositorySet {
   memberships: MembershipRepository;
   phases: PhaseRepository;
   tasks: TaskRepository;
+  management: ManagementRepository;
   tags: TaskTagRepository;
   dependencies: TaskDependencyRepository;
   updates: TaskUpdateRepository;

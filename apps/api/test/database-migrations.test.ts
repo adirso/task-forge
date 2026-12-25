@@ -176,7 +176,7 @@ async function assertCurrentSchema(adapter: Adapter, driver: DatabaseDriver, exp
     ? Boolean(await adapter.get("SELECT 1 FROM pragma_table_info('projects') WHERE name = 'review_policy'", []))
     : Boolean(await adapter.get("SELECT 1 FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = 'projects' AND column_name = 'review_policy'", []));
   assert.equal(hasReviewPolicyColumn, true);
-  for (const [table, column] of [["projects", "escalation_policy"], ["projects", "management_policy"], ["agent_runs", "requested_model"], ["agent_runs", "model"], ["agent_runs", "escalation_status"], ["agent_runs", "escalation_reason"]] as const) {
+  for (const [table, column] of [["projects", "escalation_policy"], ["projects", "management_policy"], ["projects", "management_seen_at"], ["task_management", "dispatched_at"], ["agent_runs", "requested_model"], ["agent_runs", "model"], ["agent_runs", "escalation_status"], ["agent_runs", "escalation_reason"]] as const) {
     const present = driver === "sqlite"
       ? await adapter.get(`SELECT 1 FROM pragma_table_info('${table}') WHERE name = '${column}'`, [])
       : await adapter.get("SELECT 1 FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = ? AND column_name = ?", [table, column]);
