@@ -1,0 +1,15 @@
+.root { position: relative; width: fit-content; max-width: 100%; margin-top: 7px; }
+.badge { display: flex; align-items: center; gap: 6px; max-width: 100%; min-height: 26px; border: 1px solid #dfe1e6; border-radius: 13px; background: #f4f5f7; color: #42526e; padding: 3px 10px; font-size: 11px; cursor: pointer; }
+.badge:hover, .badge:focus-visible { border-color: #8777d9; }
+.badge svg { width: 13px; height: 13px; flex: 0 0 auto; }
+.badge span { font-weight: 550; }
+.badge strong { white-space: nowrap; }
+.running { border-color: #abf5d1; background: #e3fcef; color: #006644; }
+.attention { border-color: #ffe380; background: #fffae6; color: #7a4b00; }
+.offline { border-color: #ffbdad; background: #ffebe6; color: #ae2a19; }
+.details { position: absolute; top: calc(100% + 6px); left: 0; z-index: 40; width: min(300px, calc(100vw - 48px)); border: 1px solid #dfe1e6; border-radius: 8px; background: #fff; box-shadow: 0 12px 28px rgba(9,30,66,.16); padding: 14px; color: #42526e; font-size: 12px; }
+.details dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 7px 14px; margin: 0; }
+.details dt { color: #6b778c; }
+.details dd { margin: 0; color: #172b4d; font-weight: 600; overflow-wrap: anywhere; }
+.hint { margin: 12px 0 0; color: #6b778c; font-size: 11px; line-height: 1.45; }
+@media (max-width: 650px) { .badge { min-height: 40px; border-radius: 20px; } }

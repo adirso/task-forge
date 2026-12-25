@@ -438,6 +438,8 @@ function createManagementRepository(db: DatabasePort): ManagementRepository {
   return {
     async lockTask(taskId) { if (db.dialect === "mysql") await db.prepare("SELECT p.id FROM projects p JOIN tasks t ON t.project_id = p.id WHERE t.id = ? FOR UPDATE").get(taskId); },
     async recordSeen(projectId, seenAt) { await db.prepare("UPDATE projects SET management_seen_at = ? WHERE id = ?").run(seenAt, projectId); },
+    async findSeen(projectId) { return nullableText((await db.prepare("SELECT management_seen_at FROM projects WHERE id = ?").get(projectId))?.management_seen_at); },
+    async listOpenHolds(phaseId) { return (await db.prepare("SELECT h.* FROM task_holds h JOIN tasks t ON t.id = h.task_id WHERE t.phase_id = ? AND t.status NOT IN ('DONE', 'CANCELLED') AND h.released_at IS NULL ORDER BY h.held_at, h.id").all(phaseId)).map(toHold); },
     async listUnfinished(phaseId) {
       const unfinished = "t.phase_id = ? AND t.status NOT IN ('DONE', 'CANCELLED')";
       const tasks = await hydrateTasks(db, (await db.prepare(`SELECT t.* FROM tasks t WHERE ${unfinished} ORDER BY ${startOrder}, t.number`).all(phaseId)).map(toTask));

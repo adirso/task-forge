@@ -1,0 +1,2 @@
+.root { display: flex; align-items: flex-start; gap: 9px; margin-bottom: 14px; border: 1px solid #c0b6f2; border-radius: 7px; background: #f3f0ff; color: #403294; padding: 10px 12px; font-size: 12px; line-height: 1.45; }
+.root > svg { width: 15px; height: 15px; flex: 0 0 auto; margin-top: 1px; }

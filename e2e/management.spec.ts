@@ -82,14 +82,79 @@ async function configure(page: Page, request: APIRequestContext, prefix: string,
   await f.finish();
 }
 
+/** A managed project with an active phase, plus a stand-in for the service. */
+async function seedManaged(page: Page, request: APIRequestContext, prefix: string) {
+  const f = await seedProject(request, await signIn(page), prefix);
+  const [boss, builder, reviewer] = [await f.addAgent("Manager", false), await f.addAgent("Builder"), await f.addAgent("Reviewer")];
+  await f.call("PATCH", `/projects/${f.project.id}`, { managementPolicy: { managerAgentId: boss.id, implementerAgentId: builder.id, reviewerAgentId: reviewer.id, maxActiveTasks: 1 } });
+  const phase = (await f.call("GET", `/projects/${f.project.id}/phases`)).phases.find((item: { isActive: boolean }) => item.isActive) as { id: string; number: number };
+  const managerToken = (await f.call("POST", `/users/${boss.id}/tokens`, { name: "Manager", permissions: ["task:orchestrate"] })).token as string;
+  const task = async (title: string, input: object = {}) => (await f.call("POST", `/projects/${f.project.id}/tasks`, { title, status: "BACKLOG", phaseId: phase.id, ...input })).task as { id: string; number: number };
+  const checkIn = () => f.call("GET", `/projects/${f.project.id}/management`, undefined, managerToken);
+  const act = (id: string, input: object) => f.call("POST", `/tasks/${id}/management`, { expectedStatus: "BACKLOG", expectedAssigneeId: null, ...input }, managerToken);
+  return { ...f, boss, builder, reviewer, phase, task, checkIn, act };
+}
+
+async function showsManaged(page: Page, request: APIRequestContext, prefix: string, shot: (name: string) => string) {
+  const f = await seedManaged(page, request, prefix);
+  const inside = await f.task("Inside the phase");
+  const outside = await f.task("Outside the phase", { phaseId: null });
+  const badge = page.getByRole("button", { name: /^Managed by One Above All/ });
+  await page.goto(`/?project=${f.key}`);
+  await expect(badge).toHaveText(/Not connected/);
+  await f.checkIn();
+  await page.reload();
+  await expect(badge).toHaveText(/Running/);
+  await badge.click();
+  const details = page.getByRole("group", { name: "One Above All details" });
+  for (const text of [f.builder.name, f.reviewer.name, `Phase ${f.phase.number}`]) await expect(details.getByText(text)).toBeVisible();
+  await expect(details.getByText(/can interrupt the work/)).toBeVisible();
+  await noOverflow(page);
+  await page.screenshot({ path: shot("management-badge") });
+  await page.keyboard.press("Escape");
+  await expect(details).toHaveCount(0);
+  await f.act(inside.id, { action: "HOLD", reason: "Needs a decision" });
+  await page.reload();
+  await expect(badge).toHaveText(/Needs attention/);
+
+  const notice = page.getByRole("note").filter({ hasText: "One Above All is managing this task" });
+  await page.goto(`/?project=${f.key}&task=${f.key}-${inside.number}`);
+  await expect(notice).toBeVisible();
+  await noOverflow(page);
+  await page.screenshot({ path: shot("management-notice") });
+  await page.goto(`/?project=${f.key}&task=${f.key}-${outside.number}`);
+  await expect(page.getByRole("dialog").getByLabel("Task name")).toHaveValue("Outside the phase");
+  await expect(notice).toHaveCount(0);
+
+  await f.call("PATCH", `/projects/${f.project.id}`, { managementPolicy: null });
+  await page.goto(`/?project=${f.key}`);
+  await expect(page.getByRole("heading", { name: f.project.name })).toBeVisible();
+  await expect(badge).toHaveCount(0);
+  return f;
+}
+
 test.describe("workspace browser smoke", () => {
   test("a project owner turns One Above All on and off", async ({ page, request }, testInfo) => {
     await configure(page, request, "MG", (name) => testInfo.outputPath(`${name}.png`));
+  });
+
+  test("a managed project and its tasks say so", async ({ page, request }, testInfo) => {
+    const f = await showsManaged(page, request, "MB", (name) => testInfo.outputPath(`${name}.png`));
+    const entry = page.getByRole("button", { name: new RegExp(`^${f.project.name}\\.`) });
+    await expect(entry).toHaveAccessibleName(`${f.project.name}. Drag to reorder`);
+    await f.call("PATCH", `/projects/${f.project.id}`, { managementPolicy: { managerAgentId: f.boss.id, implementerAgentId: f.builder.id, reviewerAgentId: f.reviewer.id, maxActiveTasks: 1 } });
+    await page.reload();
+    await expect(entry).toHaveAccessibleName(`${f.project.name}. Managed by One Above All. Drag to reorder`);
+    await f.finish();
   });
 });
 
 test.describe("mobile workspace smoke", () => {
   test("One Above All is configurable at phone width", async ({ page, request }, testInfo) => {
     await configure(page, request, "MP", (name) => testInfo.outputPath(`${name}-phone.png`));
+  });
+
+  test("a managed project is recognizable at phone width", async ({ page, request }, testInfo) => {
+    await (await showsManaged(page, request, "MN", (name) => testInfo.outputPath(`${name}-phone.png`))).finish();
   });
 });

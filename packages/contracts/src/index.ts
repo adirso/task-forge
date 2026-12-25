@@ -137,6 +137,16 @@ export interface ManagementSnapshot {
   /** Unfinished tasks of the active phase, in the order they should be started. */
   tasks: ManagementTask[];
 }
+/** How One Above All is doing in one project, for the people who can see it. */
+export interface ManagementStatus {
+  serverTime: string;
+  /** NOT_CONNECTED once the service has been silent for a minute. */
+  state: "RUNNING" | "NEEDS_ATTENTION" | "NOT_CONNECTED";
+  lastSeenAt: string | null;
+  activePhase: { id: string; number: number } | null;
+  /** Tasks of the active phase that need a person, including those the owner stopped. */
+  holds: Array<{ taskId: string; hold: ManagementHold }>;
+}
 export const agentRunModelSchema = z.object({
   model: z.string().trim().min(1).max(120).nullable(),
   controlVersion: z.number().int().nonnegative(),

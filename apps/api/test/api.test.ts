@@ -3059,6 +3059,29 @@ test("letting a task continue starts it again even if nobody ever picked it up",
   assert.equal((await f.deliveries(id)).at(-1)!.payload.runId, runId);
 });
 
+test("project members can see whether One Above All is running", async () => {
+  const f = await managedFixture("MGTSTA");
+  const status = async (token = f.ownerToken) => (await f.call(token, "GET", `/projects/${f.project.id}/management/status`)).status;
+  const { id } = await f.createTask("Stuck", { status: "BACKLOG" });
+  await db.prepare("UPDATE projects SET management_seen_at = NULL WHERE id = ?").run(f.project.id);
+  // People looking at the status do not count as contact from the service.
+  for (let index = 0; index < 2; index += 1) assert.deepEqual([(await status()).state, (await status()).lastSeenAt], ["NOT_CONNECTED", null]);
+  await f.snapshot();
+  const running = await status(f.implementer.token);
+  assert.deepEqual([running.state, running.holds], ["RUNNING", []]);
+  assert.ok(running.lastSeenAt && running.activePhase.id);
+  await f.act(id, { action: "HOLD", expectedStatus: "BACKLOG", expectedAssigneeId: null, reason: "Help" });
+  const attention = await status();
+  assert.deepEqual([attention.state, attention.holds.map((item: { taskId: string; hold: { reason: string } }) => [item.taskId, item.hold.reason])], ["NEEDS_ATTENTION", [[id, "Help"]]]);
+  await db.prepare("UPDATE projects SET management_seen_at = ? WHERE id = ?").run(new Date(Date.now() - 61_000).toISOString(), f.project.id);
+  assert.equal((await status()).state, "NOT_CONNECTED");
+  const read = (token: string) => app.inject({ method: "GET", url: `/api/projects/${f.project.id}/management/status`, headers: { authorization: `Bearer ${token}` } });
+  // The manager of another project is not a member of this one.
+  assert.equal((await read((await managedFixture("MGTSTB")).managerToken)).statusCode, 403);
+  await f.call(f.ownerToken, "PATCH", `/projects/${f.project.id}`, { managementPolicy: null });
+  assert.equal((await read(f.ownerToken)).statusCode, 409);
+});
+
 test("waiting for an agent alerts the owner without stopping the task", async () => {
   const f = await managedFixture("MGTAWY");
   const { id } = await f.createTask("Agent away", { status: "BACKLOG" });

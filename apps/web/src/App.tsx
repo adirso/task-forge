@@ -19,6 +19,8 @@ import { PhasesPage } from "./pages/PhasesPage";
 import { ProjectDeleteModal } from "./components/ProjectDeleteModal";
 import { ProjectArchiveModal } from "./components/ProjectArchiveModal";
 import { ProjectMembersModal } from "./components/ProjectMembersModal";
+import { ManagementBadge } from "./components/ManagementBadge";
+import { useManagementStatus } from "./lib/useManagementStatus";
 import { ProjectHeaderActions } from "./components/ProjectHeaderActions";
 import { LogoutConfirmModal } from "./components/LogoutConfirmModal";
 import { AutomationsPage } from "./pages/AutomationsPage";
@@ -136,6 +138,7 @@ export default function App() {
     return () => { window.removeEventListener("hashchange", openLink); window.removeEventListener(SIGNED_OUT_EVENT, logout); };
   }, []);
 
+  const { status: managementStatus } = useManagementStatus(currentProject);
   const userId = user?.id;
   useEffect(() => {
     if (!userId) return;
@@ -408,7 +411,7 @@ export default function App() {
           <header className="project-header">
             <div className="breadcrumbs"><span>{currentProject.archivedAt ? "Archived projects" : "Projects"}</span><span>/</span><strong>{currentProject.name}</strong>{currentProject.archivedAt && <span className="project-archived-badge" title={`Archived ${new Date(currentProject.archivedAt).toLocaleDateString()}`}><Archive /> Archived</span>}</div>
             <div className="project-title-row">
-              <div><span className="project-logo" style={{ background: currentProject.color }}>{currentProject.key.slice(0, 1)}</span><div><h1>{currentProject.name}</h1><p>{currentProject.description}</p></div></div>
+              <div><span className="project-logo" style={{ background: currentProject.color }}>{currentProject.key.slice(0, 1)}</span><div><h1>{currentProject.name}</h1><p>{currentProject.description}</p>{currentProject.managementPolicy && !currentProject.archivedAt && <ManagementBadge key={currentProject.id} policy={currentProject.managementPolicy} status={managementStatus} members={members} />}</div></div>
               <div className="header-actions">
                 <button className="mobile-settings-button" onClick={() => { setSelectedTask(null); setShowSettings(true); }} aria-label="Settings"><Settings /></button>
                 <button className="mobile-search-button" onClick={() => setShowSearch(true)} aria-label="Search all tasks"><Search /></button>

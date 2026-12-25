@@ -22,6 +22,7 @@
 :global(.project-nav button.active) { color: white; background: #293449; box-shadow: inset 3px 0 #8777d9; }
 :global(.project-nav button > span:nth-child(2)) { flex: 1; min-width: 0; font-size: 14px; font-weight: 550; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 :global(.project-nav-empty) { margin: 4px 10px; color: #738097; font-size: 12px; }
+.count svg { width: 13px; height: 13px; margin-right: 6px; vertical-align: -2px; color: #a99be8; }
 :global(.project-nav small) { flex: 0 0 auto; font-size: 10px; color: #738097; font-variant-numeric: tabular-nums; }
 :global(.project-glyph) { flex: 0 0 23px; width: 23px; height: 23px; display: grid; place-items: center; border-radius: 5px; color: white; font-weight: 750; font-size: 11px; }
 :global(.sidebar-bottom) { margin-top: auto; display: grid; gap: 2px; border-top: 1px solid #293449; padding-top: 10px; }
