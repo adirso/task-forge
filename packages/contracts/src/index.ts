@@ -63,6 +63,15 @@ export const projectEscalationPolicySchema = z.object({
   afterFixRequests: z.number().int().min(1).max(10),
 }).refine((policy) => policy.agentId !== null || policy.model !== null, { message: "Choose an escalation agent, a model, or both" });
 export type ProjectEscalationPolicy = z.infer<typeof projectEscalationPolicySchema>;
+/** Opt-in: the One Above All service hands this project's active phase to these agents. Fixes return to the implementer and re-reviews to the reviewer. */
+export const projectManagementPolicySchema = z.object({
+  /** The agent identity the service signs in with; it assigns work but never does it. */
+  managerAgentId: z.string().uuid(),
+  implementerAgentId: z.string().uuid(),
+  reviewerAgentId: z.string().uuid(),
+  maxActiveTasks: z.number().int().min(1).max(10).default(1),
+}).refine((policy) => new Set([policy.managerAgentId, policy.implementerAgentId, policy.reviewerAgentId]).size === 3, { message: "The manager, implementer, and reviewer must be three different agents" });
+export type ProjectManagementPolicy = z.infer<typeof projectManagementPolicySchema>;
 export const agentRunModelSchema = z.object({
   model: z.string().trim().min(1).max(120).nullable(),
   controlVersion: z.number().int().nonnegative(),
@@ -418,6 +427,7 @@ export const projectUpdateSchema = projectCreateSchema.omit({ key: true, sourceP
   dependencyResolutionStatuses: dependencyResolutionStatusesSchema.optional(),
   reviewPolicy: projectReviewPolicySchema.optional(),
   escalationPolicy: projectEscalationPolicySchema.nullable().optional(),
+  managementPolicy: projectManagementPolicySchema.nullable().optional(),
 });
 export const projectOrderSchema = z.object({ projectIds: z.array(z.string().uuid()).min(1).max(500) });
 export const PROJECT_ARCHIVE_FILTERS = ["active", "archived", "all"] as const;
@@ -731,6 +741,8 @@ export interface Project {
   reviewPolicy: ProjectReviewPolicy;
   /** Null while escalation is off (the default). */
   escalationPolicy?: ProjectEscalationPolicy | null;
+  /** Null while the project is not managed by One Above All (the default). */
+  managementPolicy?: ProjectManagementPolicy | null;
   ownerId: string;
   /** ISO timestamp when the project was archived; null while active. */
   archivedAt?: string | null;

@@ -1,4 +1,4 @@
-import { DEFAULT_DEPENDENCY_RESOLUTION_STATUSES, DEFAULT_PROJECT_REVIEW_POLICY, DEFAULT_PROJECT_STATUSES, TASK_STATUSES, agentWorkflowSchema, dependencyResolutionStatusesSchema, projectEscalationPolicySchema, projectReviewPolicySchema, type Project, type Tag, type Task, type TaskDependency, type User } from "@taskforge/contracts";
+import { DEFAULT_DEPENDENCY_RESOLUTION_STATUSES, DEFAULT_PROJECT_REVIEW_POLICY, DEFAULT_PROJECT_STATUSES, TASK_STATUSES, agentWorkflowSchema, dependencyResolutionStatusesSchema, projectEscalationPolicySchema, projectManagementPolicySchema, projectReviewPolicySchema, type Project, type Tag, type Task, type TaskDependency, type User } from "@taskforge/contracts";
 import { db } from "../db/database.js";
 
 type Row = Record<string, unknown>;
@@ -35,6 +35,8 @@ export function toProject(row: Row): Project {
   try { const parsed = projectReviewPolicySchema.safeParse(JSON.parse(String(row.review_policy ?? "null"))); if (parsed.success) reviewPolicy = parsed.data; } catch { /* Legacy projects opt in explicitly. */ }
   let escalationPolicy: Project["escalationPolicy"] = null;
   try { const parsed = projectEscalationPolicySchema.safeParse(JSON.parse(String(row.escalation_policy ?? "null"))); if (parsed.success) escalationPolicy = parsed.data; } catch { /* Escalation stays off. */ }
+  let managementPolicy: Project["managementPolicy"] = null;
+  try { const parsed = projectManagementPolicySchema.safeParse(JSON.parse(String(row.management_policy ?? "null"))); if (parsed.success) managementPolicy = parsed.data; } catch { /* Management stays off. */ }
   return {
     id: String(row.id),
     key: String(row.key),
@@ -52,6 +54,7 @@ export function toProject(row: Row): Project {
     dependencyResolutionStatuses,
     reviewPolicy,
     escalationPolicy,
+    managementPolicy,
     ownerId: String(row.owner_id),
     createdAt: String(row.created_at),
     updatedAt: String(row.updated_at),

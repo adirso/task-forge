@@ -919,6 +919,13 @@ export const migrations: readonly Migration[] = [
       if (dialect === "sqlite") await adapter.run("PRAGMA foreign_keys = ON", []);
     },
   },
+  {
+    version: "0040_project_management",
+    async up(executor, dialect) {
+      // Null keeps management off for every existing project. MySQL auto-commits the ALTER, so a retry must tolerate the column.
+      if (!(await hasColumn(executor, dialect, "projects", "management_policy"))) await executor.run("ALTER TABLE projects ADD COLUMN management_policy TEXT NULL", []);
+    },
+  },
 ];
 
 async function validateMigrationLedger(adapter: Adapter, registry: readonly Migration[]) {
