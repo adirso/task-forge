@@ -2,16 +2,21 @@ import { createHash, randomUUID } from "node:crypto";
 import type { AgentRunIntervention } from "@taskforge/contracts";
 import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from "./errors.js";
 import type { RequestContext } from "./context.js";
-import type { AgentRunEntity, TaskEntity } from "./models.js";
+import type { AgentRunEntity, ProjectEntity, TaskEntity } from "./models.js";
 import type { RepositorySet, UnitOfWork } from "./repositories.js";
 import { persistInitialContextPack } from "./context-pack-service.js";
 import { assertAgentBudgetAllows } from "./agent-usage-service.js";
 import { postTaskNote, type FixEscalation } from "./fix-escalation.js";
 
 /** Queue a fix run for a review that requested changes, honouring any escalation decision. */
-export async function createFixRun(r: RepositorySet, context: RequestContext, task: TaskEntity, escalation: FixEscalation | null, now: string, newId: () => string): Promise<AgentRunEntity> {
+export function createFixRun(r: RepositorySet, context: RequestContext, task: TaskEntity, escalation: FixEscalation | null, now: string, newId: () => string) {
+  return createQueuedRun(r, context, task, "FIX", escalation, now, newId);
+}
+
+/** Queue a run for the task's assignee to claim. */
+export async function createQueuedRun(r: RepositorySet, context: RequestContext, task: TaskEntity, kind: AgentRunEntity["kind"], escalation: FixEscalation | null, now: string, newId: () => string): Promise<AgentRunEntity> {
   const assignee = task.assigneeId ? await r.users.findById(task.assigneeId) : null;
-  const run = await r.runs.create({ id: newId(), taskId: task.id, projectId: task.projectId, requestedById: context.actor.userId, executedById: null, kind: "FIX", status: "PENDING", controlState: "ACTIVE", controlVersion: 0, assignedAgentId: escalation?.agentId ?? (assignee?.kind === "AGENT" ? assignee.id : null), inputRequest: null, inputResponse: null, inputRequestedAt: null, inputAnsweredAt: null, takeoverById: null, attemptCount: 0, maxAttempts: 3, leaseOwner: null, leaseExpiresAt: null, heartbeatAt: null, timeoutAt: null, lastError: null, createdAt: now, updatedAt: now, completedAt: null, contextPackVersion: 0, contextPackFingerprint: null, requestedModel: escalation?.model ?? null, model: null, escalationStatus: escalation?.outcome ?? null, escalationReason: escalation?.reason ?? null });
+  const run = await r.runs.create({ id: newId(), taskId: task.id, projectId: task.projectId, requestedById: context.actor.userId, executedById: null, kind, status: "PENDING", controlState: "ACTIVE", controlVersion: 0, assignedAgentId: escalation?.agentId ?? (assignee?.kind === "AGENT" ? assignee.id : null), inputRequest: null, inputResponse: null, inputRequestedAt: null, inputAnsweredAt: null, takeoverById: null, attemptCount: 0, maxAttempts: 3, leaseOwner: null, leaseExpiresAt: null, heartbeatAt: null, timeoutAt: null, lastError: null, createdAt: now, updatedAt: now, completedAt: null, contextPackVersion: 0, contextPackFingerprint: null, requestedModel: escalation?.model ?? null, model: null, escalationStatus: escalation?.outcome ?? null, escalationReason: escalation?.reason ?? null });
   await persistInitialContextPack(r, run, context.actor.userId, now, newId);
   return run;
 }
@@ -119,57 +124,69 @@ export class AgentRunApplicationService {
       } else if (context.actor.kind !== "HUMAN" || (context.actor.role !== "ADMIN" && context.actor.userId !== project.ownerId)) {
         throw new ForbiddenError("Only a project owner or administrator can control an agent run");
       }
-      if (run.controlVersion !== input.controlVersion) throw new ConflictError("Agent run changed; refresh it before applying this intervention");
-
-      const now = this.now();
-      const update: Parameters<typeof r.runs.applyIntervention>[2] = {};
-      let dispatchAgentId: string | null = null;
-      let grantedAttempts = 0;
-      if (input.action === "PAUSE") {
-        if (run.controlState !== "ACTIVE" || !["PENDING", "RUNNING"].includes(run.status)) throw new ValidationError("Only an active run can be paused");
-        Object.assign(update, { controlState: "PAUSED" });
-      } else if (input.action === "RESUME") {
-        if (run.controlState !== "PAUSED") throw new ValidationError("Only a paused run can be resumed");
-        dispatchAgentId = await this.requireAgent(r, run.assignedAgentId ?? run.executedById, run.projectId);
-        Object.assign(update, { status: "PENDING", controlState: "ACTIVE", completedAt: null, lastError: null });
-      } else if (input.action === "CANCEL") {
-        if (["SUCCEEDED", "CANCELLED"].includes(run.status)) throw new ValidationError("Agent run is already terminal");
-        Object.assign(update, { status: "CANCELLED", controlState: "ACTIVE", completedAt: now, lastError: "Cancelled by operator" });
-      } else if (input.action === "RETRY") {
-        if (run.status !== "FAILED") throw new ValidationError("Only a failed run can be retried");
-        if (run.attemptCount >= run.maxAttempts) throw new ValidationError("Agent run has exhausted its retry budget");
-        dispatchAgentId = await this.requireAgent(r, run.assignedAgentId ?? run.executedById, run.projectId);
-        Object.assign(update, { status: "PENDING", controlState: "ACTIVE", completedAt: null, lastError: null });
-      } else if (input.action === "REASSIGN") {
-        if (["SUCCEEDED", "CANCELLED"].includes(run.status)) throw new ValidationError("A terminal run cannot be reassigned");
-        dispatchAgentId = await this.requireAgent(r, input.agentId ?? null, run.projectId);
-        Object.assign(update, { status: "PENDING", controlState: "ACTIVE", assignedAgentId: dispatchAgentId, completedAt: null, lastError: null });
-      } else if (input.action === "REQUEST_INPUT") {
-        Object.assign(update, { controlState: "WAITING_FOR_INPUT", inputRequest: redact(input.input!), inputResponse: null, inputRequestedAt: now, inputAnsweredAt: null });
-      } else if (input.action === "ANSWER") {
-        if (run.controlState !== "WAITING_FOR_INPUT") throw new ValidationError("This run is not waiting for input");
-        dispatchAgentId = await this.requireAgent(r, run.assignedAgentId ?? run.executedById, run.projectId);
-        // The next claim uses an attempt, so grant one: a question must not eat into the failure budget.
-        grantedAttempts = 1;
-        Object.assign(update, { status: "PENDING", controlState: "ACTIVE", maxAttempts: run.maxAttempts + grantedAttempts, inputResponse: redact(input.input!), inputAnsweredAt: now, completedAt: null, lastError: null });
-      } else if (input.action === "TAKEOVER") {
-        if (["SUCCEEDED", "CANCELLED"].includes(run.status)) throw new ValidationError("Agent run is already terminal");
-        Object.assign(update, { status: "CANCELLED", controlState: "HUMAN_TAKEOVER", takeoverById: context.actor.userId, completedAt: now, lastError: "Human takeover" });
-      }
-
-      if (!(await r.runs.applyIntervention(runId, input.controlVersion, update, now))) throw new ConflictError("Agent run changed; refresh it before applying this intervention");
-      const resultVersion = input.controlVersion + 1;
-      await r.runs.recordIntervention({ requestId, runId, actorId: context.actor.userId, action: input.action, payloadHash, resultVersion, createdAt: now });
-      await r.tokens.revokeRunCredential(runId, now);
-      const task = await r.tasks.findById(run.taskId);
-      if (!task) throw new NotFoundError("Task");
-      if (input.action === "REASSIGN" && dispatchAgentId) await r.tasks.update(task.id, { assigneeId: dispatchAgentId, updatedAt: now });
-      if (input.action === "TAKEOVER") await r.tasks.update(task.id, { assigneeId: context.actor.userId, updatedAt: now });
-      await r.activity.record({ projectId: run.projectId, taskId: run.taskId, actorId: context.actor.userId, action: "agent_run.intervention", metadata: { runId, intervention: input.action, controlVersion: resultVersion, targetAgentId: dispatchAgentId, ...(grantedAttempts ? { grantedAttempts } : {}) } });
-      if (isRequest) await r.notifications.notify({ userId: project.ownerId, projectId: run.projectId, taskId: run.taskId, type: "AGENT_INPUT_REQUESTED", title: "An agent needs your answer", message: `${context.actor.name ?? "An agent"} asked about “${task.title}”: ${update.inputRequest}` });
-      if (dispatchAgentId) await this.enqueueRun(r, task, project.key, run, dispatchAgentId, input.action, input.action === "ANSWER" ? redact(input.input!) : null, now);
-      return { run: await r.runs.findById(runId), duplicate: false };
+      return this.applyIntervention(r, context, project, run, requestId, input, payloadHash);
     });
+  }
+
+  /** Restart a failed run within its attempt limit for the project's manager, which has already been authorized. */
+  async retry(r: RepositorySet, context: RequestContext, project: ProjectEntity, run: AgentRunEntity) {
+    const input = { action: "RETRY", controlVersion: run.controlVersion } as const;
+    return this.applyIntervention(r, context, project, run, `manager:${run.id}:${run.controlVersion}`, input, createHash("sha256").update(JSON.stringify({ runId: run.id, ...input })).digest("hex"));
+  }
+
+  private async applyIntervention(r: RepositorySet, context: RequestContext, project: ProjectEntity, run: AgentRunEntity, requestId: string, input: AgentRunIntervention, payloadHash: string) {
+    const runId = run.id;
+    const isRequest = input.action === "REQUEST_INPUT";
+    if (run.controlVersion !== input.controlVersion) throw new ConflictError("Agent run changed; refresh it before applying this intervention");
+
+    const now = this.now();
+    const update: Parameters<typeof r.runs.applyIntervention>[2] = {};
+    let dispatchAgentId: string | null = null;
+    let grantedAttempts = 0;
+    if (input.action === "PAUSE") {
+      if (run.controlState !== "ACTIVE" || !["PENDING", "RUNNING"].includes(run.status)) throw new ValidationError("Only an active run can be paused");
+      Object.assign(update, { controlState: "PAUSED" });
+    } else if (input.action === "RESUME") {
+      if (run.controlState !== "PAUSED") throw new ValidationError("Only a paused run can be resumed");
+      dispatchAgentId = await this.requireAgent(r, run.assignedAgentId ?? run.executedById, run.projectId);
+      Object.assign(update, { status: "PENDING", controlState: "ACTIVE", completedAt: null, lastError: null });
+    } else if (input.action === "CANCEL") {
+      if (["SUCCEEDED", "CANCELLED"].includes(run.status)) throw new ValidationError("Agent run is already terminal");
+      Object.assign(update, { status: "CANCELLED", controlState: "ACTIVE", completedAt: now, lastError: "Cancelled by operator" });
+    } else if (input.action === "RETRY") {
+      if (run.status !== "FAILED") throw new ValidationError("Only a failed run can be retried");
+      if (run.attemptCount >= run.maxAttempts) throw new ValidationError("Agent run has exhausted its retry budget");
+      dispatchAgentId = await this.requireAgent(r, run.assignedAgentId ?? run.executedById, run.projectId);
+      Object.assign(update, { status: "PENDING", controlState: "ACTIVE", completedAt: null, lastError: null });
+    } else if (input.action === "REASSIGN") {
+      if (["SUCCEEDED", "CANCELLED"].includes(run.status)) throw new ValidationError("A terminal run cannot be reassigned");
+      dispatchAgentId = await this.requireAgent(r, input.agentId ?? null, run.projectId);
+      Object.assign(update, { status: "PENDING", controlState: "ACTIVE", assignedAgentId: dispatchAgentId, completedAt: null, lastError: null });
+    } else if (input.action === "REQUEST_INPUT") {
+      Object.assign(update, { controlState: "WAITING_FOR_INPUT", inputRequest: redact(input.input!), inputResponse: null, inputRequestedAt: now, inputAnsweredAt: null });
+    } else if (input.action === "ANSWER") {
+      if (run.controlState !== "WAITING_FOR_INPUT") throw new ValidationError("This run is not waiting for input");
+      dispatchAgentId = await this.requireAgent(r, run.assignedAgentId ?? run.executedById, run.projectId);
+      // The next claim uses an attempt, so grant one: a question must not eat into the failure budget.
+      grantedAttempts = 1;
+      Object.assign(update, { status: "PENDING", controlState: "ACTIVE", maxAttempts: run.maxAttempts + grantedAttempts, inputResponse: redact(input.input!), inputAnsweredAt: now, completedAt: null, lastError: null });
+    } else if (input.action === "TAKEOVER") {
+      if (["SUCCEEDED", "CANCELLED"].includes(run.status)) throw new ValidationError("Agent run is already terminal");
+      Object.assign(update, { status: "CANCELLED", controlState: "HUMAN_TAKEOVER", takeoverById: context.actor.userId, completedAt: now, lastError: "Human takeover" });
+    }
+
+    if (!(await r.runs.applyIntervention(runId, input.controlVersion, update, now))) throw new ConflictError("Agent run changed; refresh it before applying this intervention");
+    const resultVersion = input.controlVersion + 1;
+    await r.runs.recordIntervention({ requestId, runId, actorId: context.actor.userId, action: input.action, payloadHash, resultVersion, createdAt: now });
+    await r.tokens.revokeRunCredential(runId, now);
+    const task = await r.tasks.findById(run.taskId);
+    if (!task) throw new NotFoundError("Task");
+    if (input.action === "REASSIGN" && dispatchAgentId) await r.tasks.update(task.id, { assigneeId: dispatchAgentId, updatedAt: now });
+    if (input.action === "TAKEOVER") await r.tasks.update(task.id, { assigneeId: context.actor.userId, updatedAt: now });
+    await r.activity.record({ projectId: run.projectId, taskId: run.taskId, actorId: context.actor.userId, action: "agent_run.intervention", metadata: { runId, intervention: input.action, controlVersion: resultVersion, targetAgentId: dispatchAgentId, ...(grantedAttempts ? { grantedAttempts } : {}) } });
+    if (isRequest) await r.notifications.notify({ userId: project.ownerId, projectId: run.projectId, taskId: run.taskId, type: "AGENT_INPUT_REQUESTED", title: "An agent needs your answer", message: `${context.actor.name ?? "An agent"} asked about “${task.title}”: ${update.inputRequest}` });
+    if (dispatchAgentId) await this.enqueueRun(r, task, project.key, run, dispatchAgentId, input.action, input.action === "ANSWER" ? redact(input.input!) : null, now);
+    return { run: await r.runs.findById(runId), duplicate: false };
   }
 
   private async requireAgent(r: RepositorySet, agentId: string | null, projectId: string) {
@@ -190,6 +207,6 @@ export class AgentRunApplicationService {
   private async authorize(r: RepositorySet, context: RequestContext, projectId: string) { const project = await r.projects.findById(projectId); if (!project) throw new NotFoundError("Project"); if (context.actor.role !== "ADMIN" && !(await r.memberships.isMember(projectId, context.actor.userId))) throw new ForbiddenError("You are not a member of this project"); return project; }
 }
 
-function redact(value: string) {
+export function redact(value: string) {
   return value.replace(/(authorization\s*:\s*bearer\s+|\b(?:token|password|secret|api[_-]?key)\s*[=:]\s*)([^\s,;]+)/gi, "$1[REDACTED]").replace(/\btfr?_[A-Za-z0-9_-]+\b/g, "tf_[REDACTED]").replace(/\b(?:sk|whsec)_[A-Za-z0-9_-]+\b/g, "[REDACTED]");
 }

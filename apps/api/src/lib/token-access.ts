@@ -43,6 +43,7 @@ export const WRITE_PERMISSIONS: Record<string, Requirement> = {
   "POST /api/tasks/:id/route": "task:update:meta",
   "DELETE /api/tasks/:id": "task:delete",
   "POST /api/tasks/:id/management": "task:orchestrate",
+  "DELETE /api/tasks/:id/management/hold": "UNRESTRICTED_ONLY",
   "POST /api/tasks/:id/updates": "task:update:notes",
   "POST /api/tasks/:id/agent-logs": "task:update:notes",
   "POST /api/tasks/:id/attachments": "task:attachment",

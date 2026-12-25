@@ -73,14 +73,20 @@ export const projectManagementPolicySchema = z.object({
 }).refine((policy) => new Set([policy.managerAgentId, policy.implementerAgentId, policy.reviewerAgentId]).size === 3, { message: "The manager, implementer, and reviewer must be three different agents" });
 export type ProjectManagementPolicy = z.infer<typeof projectManagementPolicySchema>;
 /** What the manager saw when it decided, so an edit made since then wins. */
+const managementExpectation = { expectedStatus: taskStatusSchema, expectedAssigneeId: z.string().uuid().nullable() };
 export const taskManagementActionSchema = z.discriminatedUnion("action", [
-  z.object({ action: z.literal("DISPATCH"), expectedStatus: taskStatusSchema, expectedAssigneeId: z.string().uuid().nullable() }),
+  z.object({ action: z.literal("DISPATCH"), ...managementExpectation }),
+  /** Restart the task's latest run, which must have failed with attempts left. */
+  z.object({ action: z.literal("RETRY"), ...managementExpectation, runId: z.string().uuid() }),
+  /** Stop managing the task until a person lets it continue or moves it. */
+  z.object({ action: z.literal("HOLD"), ...managementExpectation, reason: z.string().trim().min(1).max(500) }),
 ]);
 export type TaskManagementAction = z.infer<typeof taskManagementActionSchema>;
 export type ManagementRole = "IMPLEMENTER" | "REVIEWER";
 /** The hand-over a task is waiting for, already resolved to an agent. */
 export interface ManagementStep { role: ManagementRole; kind: "IMPLEMENTATION" | "REVIEW" | "FIX" | "RE_REVIEW"; agentId: string }
 export interface ManagementDispatch { role: ManagementRole; agentId: string; dispatchedAt: string }
+export interface ManagementHold { id: string; reason: string; heldAt: string }
 export interface ManagementTask {
   id: string;
   number: number;
@@ -99,6 +105,8 @@ export interface ManagementTask {
   next: ManagementStep | null;
   /** The hand-over already made for the current status and assignee. */
   dispatch: ManagementDispatch | null;
+  /** Set while the task waits for a person; the manager leaves it alone. */
+  hold: ManagementHold | null;
   latestRun: { id: string; kind: ManagementStep["kind"]; status: "PENDING" | "RUNNING" | "SUCCEEDED" | "FAILED" | "CANCELLED"; controlState: AgentRunControlState; agentId: string | null; attemptCount: number; maxAttempts: number; createdAt: string; updatedAt: string; completedAt: string | null } | null;
 }
 export interface ManagementAgent { id: string; name: string; unavailableReason: string | null; busyTasks: number; maxConcurrency: number | null }
@@ -988,7 +996,7 @@ export interface AlertDelivery {
   updatedAt: string;
 }
 
-export type InboxItemType = "AGENT_QUESTION" | "PLAN_APPROVAL" | "MERGE_DECISION" | "PENDING_DECISION" | "FAILED_RUN";
+export type InboxItemType = "AGENT_QUESTION" | "PLAN_APPROVAL" | "MERGE_DECISION" | "PENDING_DECISION" | "TASK_STUCK" | "FAILED_RUN";
 
 export interface InboxItem {
   id: string;
