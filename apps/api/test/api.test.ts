@@ -2987,6 +2987,51 @@ test("a stuck task waits in the owner's inbox until a person lets it continue", 
   assert.equal(person.statusCode, 409, person.body);
 });
 
+test("the owner decides whether a task may use more agent runs", async () => {
+  const f = await managedFixture("MGTRUN");
+  const { id } = await f.createTask("Many fixes", { status: "TODO" });
+  await f.dispatch(id);
+  await f.finishRun(id, "IMPLEMENTATION", f.implementer.token);
+  // A grant from before this feature stored no amount and allowed one run.
+  await db.prepare("INSERT INTO agent_cycle_grants (task_id, prior_count, new_limit, request_id, smithy_event_id, actor_id, created_at) VALUES (?, 0, 7, ?, 'old', ?, ?)").run(id, randomUUID(), f.ownerId, new Date().toISOString());
+  await f.patchTask(id, { status: "FIX_NEEDED" });
+  const ask = async () => { const { status, assigneeId } = await f.find(id); return f.act(id, { action: "REQUEST_RUNS", expectedStatus: status, expectedAssigneeId: assigneeId }); };
+  assert.equal((await f.find(id)).runLimit, 7);
+  assert.equal((await ask()).statusCode, 409, "there are runs left");
+  for (let index = 0; index < 6; index += 1) await f.finishRun(id, "FIX", f.implementer.token);
+  await f.call(f.ownerToken, "POST", `/tasks/${id}/findings`, { severity: "P1", title: "Crash with token=supersecret", body: "Broken" });
+
+  const [first, second] = [await ask(), await ask()];
+  assert.equal(first.statusCode, 200, first.body);
+  const { hold } = first.json().result;
+  assert.equal(second.json().result.hold.id, hold.id);
+  assert.deepEqual(hold.request, { runCount: 7, runLimit: 7, fixRounds: 6, nextKind: "FIX", findings: ["P1: Crash with token=[REDACTED]"] });
+  const inbox = async () => (await f.call(f.ownerToken, "GET", "/inbox")).items.filter((item: { taskId: string }) => item.taskId === id);
+  assert.deepEqual((await inbox()).map((item: { type: string; runLimitRequest: { holdId: string; runCount: number } }) => [item.type, item.runLimitRequest.holdId, item.runLimitRequest.runCount]), [["RUN_LIMIT_REQUEST", hold.id, 7]]);
+
+  const answer = (payload: object, token = f.ownerToken) => app.inject({ method: "POST", url: `/api/tasks/${id}/management/run-limit`, headers: { authorization: `Bearer ${token}` }, payload: { holdId: hold.id, ...payload } });
+  for (const token of [f.managerToken, f.implementer.token, f.outsiderToken]) assert.equal((await answer({ approve: true }, token)).statusCode, 403);
+  for (const additionalRuns of [0, 11]) assert.equal((await answer({ approve: true, additionalRuns })).statusCode, 400);
+  assert.equal((await answer({ approve: true, holdId: randomUUID() })).statusCode, 409);
+
+  // Stopping keeps the task on hold without asking again, and the owner can still change their mind.
+  for (let index = 0; index < 2; index += 1) assert.deepEqual((await answer({ approve: false })).json(), { approved: false, runLimit: 7 });
+  assert.deepEqual(await inbox(), []);
+  assert.equal((await ask()).json().result.hold.id, hold.id);
+  assert.deepEqual(await inbox(), []);
+  await f.refuses(id, /on hold/);
+
+  const approvals = await Promise.all([answer({ approve: true }), answer({ approve: true })]);
+  for (const response of approvals) assert.deepEqual(response.json(), { approved: true, runLimit: 9 }, response.body);
+  assert.deepEqual((await answer({ approve: true })).json(), { approved: true, runLimit: 9 });
+  assert.equal((await answer({ approve: false })).statusCode, 409);
+  const item = await f.find(id);
+  assert.deepEqual([item.runLimit, item.hold, item.next.kind], [9, null, "FIX"]);
+  assert.equal((await f.dispatch(id)).statusCode, 200, "the waiting step continues");
+  const actions = (await db.prepare("SELECT action FROM activity WHERE task_id = ? AND action LIKE 'task.agent_runs_%'").all(id)).map((row) => row.action).sort();
+  assert.deepEqual(actions, ["task.agent_runs_declined", "task.agent_runs_granted"]);
+});
+
 test("only the configured manager with the orchestrate permission can hand over work", async () => {
   const f = await managedFixture("MGTSEC");
   const { id } = await f.createTask("Guarded", { status: "BACKLOG" });

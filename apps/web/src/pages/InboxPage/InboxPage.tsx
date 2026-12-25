@@ -1,5 +1,5 @@
 import { useState, type FormEvent, type ReactNode } from "react";
-import { CircleAlert, CircleHelp, CirclePause, GitMerge, Inbox, ListChecks, Scale } from "lucide-react";
+import { CircleAlert, CircleHelp, CirclePause, Gauge, GitMerge, Inbox, ListChecks, Scale } from "lucide-react";
 import type { InboxItem, InboxItemType } from "@taskforge/contracts";
 import { api, ApiError } from "../../lib/api";
 import { taskHref } from "../../lib/dashboardNav";
@@ -13,6 +13,7 @@ const typeMeta: Record<InboxItemType, { label: string; icon: ReactNode; tone: st
   PLAN_APPROVAL: { label: "Plan", icon: <ListChecks />, tone: styles.plan },
   MERGE_DECISION: { label: "Merge", icon: <GitMerge />, tone: styles.merge },
   PENDING_DECISION: { label: "Decision", icon: <Scale />, tone: styles.decision },
+  RUN_LIMIT_REQUEST: { label: "Run limit", icon: <Gauge />, tone: styles.decision },
   TASK_STUCK: { label: "Stuck", icon: <CirclePause />, tone: styles.failed },
   FAILED_RUN: { label: "Failed run", icon: <CircleAlert />, tone: styles.failed },
 };

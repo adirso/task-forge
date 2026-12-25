@@ -1,4 +1,4 @@
-import type { AccountLinkKind, AgentArtifactMetadata, AgentArtifactType, AgentBudget, AgentCapabilityProfile, AgentContextPack, AgentPlanItem, AgentPlanStatus, AgentRunControlState, AgentRunEscalationStatus, AgentRunInterventionAction, AgentUsageEventInput, AgentWorkflow, DependencyResolutionStatus, ManagementRole, ProjectEscalationPolicy, ProjectManagementPolicy, ProjectMergeTarget, ProjectReviewPolicy, PullRequestState, TaskPriority, TaskStatus, TaskType, UserKind, UserRole, WebhookDeliveryStatus, WebhookEventType, AlertChannelId, InboxItem } from "@taskforge/contracts";
+import type { AccountLinkKind, AgentArtifactMetadata, AgentArtifactType, AgentBudget, AgentCapabilityProfile, AgentContextPack, AgentPlanItem, AgentPlanStatus, AgentRunControlState, AgentRunEscalationStatus, AgentRunInterventionAction, AgentUsageEventInput, AgentWorkflow, DependencyResolutionStatus, ManagementHold, ManagementRole, RunLimitRequest, ProjectEscalationPolicy, ProjectManagementPolicy, ProjectMergeTarget, ProjectReviewPolicy, PullRequestState, TaskPriority, TaskStatus, TaskType, UserKind, UserRole, WebhookDeliveryStatus, WebhookEventType, AlertChannelId, InboxItem } from "@taskforge/contracts";
 
 export interface UserEntity {
   id: string;
@@ -155,6 +155,7 @@ export interface AgentCycleGrantEntity {
   taskId: string;
   priorCount: number;
   newLimit: number;
+  additionalRuns: number;
   requestId: string;
   smithyEventId: string;
   actorId: string;
@@ -387,8 +388,12 @@ export interface TaskDispatchEntity {
 export interface TaskHoldEntity {
   taskId: string;
   id: string;
+  kind: ManagementHold["kind"];
   reason: string;
+  request: RunLimitRequest | null;
   heldAt: string;
+  /** When the owner declined more runs. The task stays on hold. */
+  stoppedAt: string | null;
   /** When a person let the manager continue. */
   releasedAt: string | null;
 }

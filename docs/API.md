@@ -123,7 +123,7 @@ curl -sS -X POST "$TASKFORGE_URL/api/users/$AGENT_ID/tokens" \
 
 **No permission allows these.** They need a signed-in person or a token without a list, so a limited token cannot give itself more access or approve its own work:
 
-- **Approvals:** `POST /tasks/:taskId/plans/:planId/decision`, `POST /tasks/:taskId/gate/merge`, `DELETE /tasks/:id/management/hold`
+- **Approvals:** `POST /tasks/:taskId/plans/:planId/decision`, `POST /tasks/:taskId/gate/merge`, `DELETE /tasks/:id/management/hold`, `POST /tasks/:id/management/run-limit`
 - **Accounts and tokens:** `POST /auth/password`, `PATCH /users/me`, `POST /users/:id/avatar`, `DELETE /users/:id/avatar`, `POST /users/agents`, `POST /users/integrations`, `PATCH /users/:id/capabilities`, `DELETE /users/:id`, `POST /users/:id/tokens`, `POST /users/:id/tokens/:tokenId/reveal`, `DELETE /users/tokens/:id`
 - **People:** `POST /people/invites`, `POST /people/:id/reset-link`, `DELETE /people/links/:id`, `POST /people/:id/deactivate`, `POST /people/:id/reactivate`
 - **Webhooks:** `PATCH /users/:id/webhook`, `POST /users/:id/webhook-secret/rotate`, `DELETE /users/webhook-deliveries/retention`, `POST /users/webhook-deliveries/:deliveryId/retry`

@@ -947,6 +947,20 @@ export const migrations: readonly Migration[] = [
       await executor.run(`CREATE TABLE IF NOT EXISTS task_holds (task_id ${id} NOT NULL PRIMARY KEY, id ${id} NOT NULL, reason TEXT NOT NULL, held_at ${date} NOT NULL, released_at ${date} NULL, FOREIGN KEY (task_id) REFERENCES tasks(id) ON DELETE CASCADE)${mysql ? " ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci" : ""}`, []);
     },
   },
+  {
+    version: "0043_run_limit_requests",
+    async up(executor, dialect) {
+      const mysql = dialect === "mysql";
+      // MySQL auto-commits each ALTER, so a retry must tolerate columns that already exist. Every existing grant allowed one run.
+      const columns = [
+        ["agent_cycle_grants", "additional_runs", "INTEGER NOT NULL DEFAULT 1"],
+        ["task_holds", "kind", `${mysql ? "VARCHAR(16)" : "TEXT"} NOT NULL DEFAULT 'STUCK'`],
+        ["task_holds", "request", "TEXT NULL"],
+        ["task_holds", "stopped_at", `${mysql ? "VARCHAR(30)" : "TEXT"} NULL`],
+      ] as const;
+      for (const [table, column, type] of columns) if (!(await hasColumn(executor, dialect, table, column))) await executor.run(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`, []);
+    },
+  },
 ];
 
 async function validateMigrationLedger(adapter: Adapter, registry: readonly Migration[]) {
