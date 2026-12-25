@@ -560,6 +560,7 @@ function createInboxRepository(db: DatabasePort): InboxRepository {
     taskId: text(row.task_id), taskNumber: Number(row.task_number), taskTitle: text(row.task_title), assigneeId: nullableText(row.assignee_id),
     runId: nullableText(row.run_id), controlVersion: row.control_version == null ? null : Number(row.control_version),
     ...(type === "RUN_LIMIT_REQUEST" && row.request ? { runLimitRequest: { ...runLimitRequest(row.request)!, holdId: text(row.source_id) } } : {}),
+    ...(type === "TASK_STUCK" && row.hold_kind === "AGENT_WAIT" ? { waitsForAgent: true as const } : {}),
   });
   const task = "t.id AS task_id, t.number AS task_number, t.title AS task_title, t.assignee_id, p.id AS project_id, p.`key` AS project_key, p.name AS project_name";
   const run = "r.id AS source_id, r.id AS run_id, r.control_version";
@@ -581,7 +582,7 @@ function createInboxRepository(db: DatabasePort): InboxRepository {
         list("PLAN_APPROVAL", `pl.id AS source_id, ${noRun}, pl.summary AS detail, pl.created_at AS waiting_since`, "JOIN agent_plans pl ON pl.task_id = t.id", `pl.status = 'PROPOSED' AND ${open}`),
         list("MERGE_DECISION", `t.id AS source_id, ${noRun}, NULL AS detail, CASE WHEN t.status = 'APPROVED' THEN ${statusSince} ELSE g.approved_at END AS waiting_since`, "LEFT JOIN task_gate_evidence g ON g.task_id = t.id", "(t.status = 'APPROVED' OR (t.status IN ('READY_FOR_REVIEW', 'IN_REVIEW', 'RE_REVIEW') AND g.approved_head_sha = g.head_sha)) AND g.merged_head_sha IS NULL AND COALESCE(t.pull_request_state, '') NOT IN ('MERGED', 'CLOSED')"),
         list("PENDING_DECISION", `t.id AS source_id, ${noRun}, NULL AS detail, ${statusSince} AS waiting_since`, "", "t.status = 'PENDING_DECISION'"),
-        ...([["TASK_STUCK", "<> 'RUN_LIMIT'"], ["RUN_LIMIT_REQUEST", "= 'RUN_LIMIT'"]] as const).map(([type, kind]) => list(type, `h.id AS source_id, ${noRun}, h.reason AS detail, h.request, h.held_at AS waiting_since`, "JOIN task_holds h ON h.task_id = t.id", `h.kind ${kind} AND h.stopped_at IS NULL AND h.released_at IS NULL AND ${managed} AND ${open}`)),
+        ...([["TASK_STUCK", "<> 'RUN_LIMIT'"], ["RUN_LIMIT_REQUEST", "= 'RUN_LIMIT'"]] as const).map(([type, kind]) => list(type, `h.id AS source_id, ${noRun}, h.reason AS detail, h.request, h.kind AS hold_kind, h.held_at AS waiting_since`, "JOIN task_holds h ON h.task_id = t.id", `h.kind ${kind} AND h.stopped_at IS NULL AND h.released_at IS NULL AND ${managed} AND ${open}`)),
         // A newer run on the same task supersedes an older failure. The manager retries failures itself and holds the task when it cannot.
         list("FAILED_RUN", `${run}, r.last_error AS detail, COALESCE(r.completed_at, r.updated_at) AS waiting_since`, "JOIN agent_runs r ON r.task_id = t.id", `r.status = 'FAILED' AND r.control_state = 'ACTIVE' AND ${open} AND NOT (${managed} AND ${agentOwned} AND p.management_seen_at IS NOT NULL AND p.management_seen_at > '${managerSeenSince}') AND NOT EXISTS (SELECT 1 FROM agent_runs newer WHERE newer.task_id = r.task_id AND (newer.created_at > r.created_at OR (newer.created_at = r.created_at AND newer.id > r.id)))`),
       ])).flat();

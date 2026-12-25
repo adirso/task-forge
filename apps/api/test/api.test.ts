@@ -3091,6 +3091,7 @@ test("waiting for an agent alerts the owner without stopping the task", async ()
   assert.equal(second.json().result.hold.id, first.json().result.hold.id);
   const inbox = async () => (await f.call(f.ownerToken, "GET", "/inbox")).items.filter((item: { taskId: string }) => item.taskId === id).map((item: { type: string }) => item.type);
   assert.deepEqual(await inbox(), ["TASK_STUCK"]);
+  assert.equal((await f.call(f.ownerToken, "GET", "/inbox")).items.find((entry: { taskId: string }) => entry.taskId === id).waitsForAgent, true);
   const item = await f.find(id);
   assert.deepEqual([item.hold.kind, item.next.agentId], ["AGENT_WAIT", f.implementer.id]);
   assert.equal((await f.dispatch(id)).statusCode, 200, "it continues without a person");
