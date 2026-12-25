@@ -14,8 +14,8 @@ async function signIn(page: Page) {
 async function seedProject(request: APIRequestContext, token: string, prefix: string) {
   const suffix = String(Date.now() % 1000000);
   const key = `${prefix}${suffix}`;
-  const call = async (method: string, url: string, data?: unknown, auth = token) => {
-    const response = await request.fetch(`/api${url}`, { method, data, headers: { authorization: `Bearer ${auth}` } });
+  const call = async (method: string, url: string, data?: unknown, auth = token, idempotencyKey?: string) => {
+    const response = await request.fetch(`/api${url}`, { method, data, headers: { authorization: `Bearer ${auth}`, ...(idempotencyKey ? { "idempotency-key": idempotencyKey } : {}) } });
     expect(response.ok(), `${method} ${url}: ${await response.text()}`).toBe(true);
     return response.status() === 204 ? null : response.json();
   };
@@ -119,6 +119,10 @@ async function showsManaged(page: Page, request: APIRequestContext, prefix: stri
 
   const notice = page.getByRole("note").filter({ hasText: "One Above All is managing this task" });
   await page.goto(`/?project=${f.key}&task=${f.key}-${inside.number}`);
+  await expect(notice).toHaveCount(0);
+  await expect(page.getByRole("note").filter({ hasText: "Needs a decision" })).toBeVisible();
+  await f.call("DELETE", `/tasks/${inside.id}/management/hold`);
+  await page.reload();
   await expect(notice).toBeVisible();
   await noOverflow(page);
   await page.screenshot({ path: shot("management-notice") });
@@ -133,9 +137,63 @@ async function showsManaged(page: Page, request: APIRequestContext, prefix: stri
   return f;
 }
 
+/** Answer the service's requests, first in the inbox and then on the task page. */
+async function answersRequests(page: Page, request: APIRequestContext, prefix: string, shot: (name: string) => string) {
+  const f = await seedManaged(page, request, prefix);
+  const stuck = await f.task("Stuck task");
+  const full = await f.task("Many fixes");
+  await f.checkIn();
+  const holdStuck = () => f.act(stuck.id, { action: "HOLD", reason: "The agent run failed 3 times and has no attempts left." });
+  const useAllRuns = async (count: number) => { for (let index = 0; index < count; index += 1) { const { run } = await f.call("POST", `/tasks/${full.id}/runs`, { kind: "FIX" }); await f.call("POST", `/runs/${run.id}/interventions`, { action: "CANCEL", controlVersion: run.controlVersion }, undefined, `cancel-${run.id}`); } };
+  await holdStuck();
+  await useAllRuns(6);
+  await f.act(full.id, { action: "REQUEST_RUNS" });
+
+  await page.goto("/?view=inbox");
+  const card = (title: string) => page.getByRole("article").filter({ hasText: f.key }).filter({ hasText: title });
+  await expect(card("Stuck task")).toContainText("no attempts left");
+  await expect(card("Many fixes")).toContainText("6 of 6");
+  await card("Many fixes").scrollIntoViewIfNeeded();
+  await noOverflow(page);
+  await page.screenshot({ path: shot("management-inbox") });
+  await card("Stuck task").getByRole("button", { name: "Let One Above All continue" }).click();
+  await expect(card("Stuck task")).toHaveCount(0);
+  await card("Many fixes").getByLabel("More runs").selectOption("3");
+  await card("Many fixes").getByRole("button", { name: "Allow more runs" }).click();
+  await expect(card("Many fixes")).toHaveCount(0);
+  const limit = async () => (await f.checkIn()).management.tasks.find((item: { id: string }) => item.id === full.id).runLimit;
+  expect(await limit()).toBe(9);
+
+  await holdStuck();
+  await page.goto(`/?project=${f.key}&task=${f.key}-${stuck.number}`);
+  const notice = page.getByRole("dialog").getByRole("note");
+  await expect(notice).toContainText("no attempts left");
+  await page.screenshot({ path: shot("management-task-stuck") });
+  await notice.getByRole("button", { name: "Let One Above All continue" }).click();
+  await expect(notice).toContainText("One Above All is managing this task");
+
+  await useAllRuns(3);
+  await f.act(full.id, { action: "REQUEST_RUNS" });
+  await page.goto(`/?project=${f.key}&task=${f.key}-${full.number}`);
+  await notice.getByRole("button", { name: "Stop here" }).click();
+  await expect(notice).toContainText("You stopped here");
+  await noOverflow(page);
+  await page.screenshot({ path: shot("management-task-stopped") });
+  // The owner can still change their mind.
+  await expect(notice.getByRole("button", { name: "Stop here" })).toHaveCount(0);
+  await notice.getByRole("button", { name: "Allow more runs" }).click();
+  await expect(notice).toContainText("One Above All is managing this task");
+  expect(await limit()).toBe(11);
+  await f.finish();
+}
+
 test.describe("workspace browser smoke", () => {
   test("a project owner turns One Above All on and off", async ({ page, request }, testInfo) => {
     await configure(page, request, "MG", (name) => testInfo.outputPath(`${name}.png`));
+  });
+
+  test("the owner answers One Above All in the inbox and on the task", async ({ page, request }, testInfo) => {
+    await answersRequests(page, request, "MA", (name) => testInfo.outputPath(`${name}.png`));
   });
 
   test("a managed project and its tasks say so", async ({ page, request }, testInfo) => {
@@ -152,6 +210,10 @@ test.describe("workspace browser smoke", () => {
 test.describe("mobile workspace smoke", () => {
   test("One Above All is configurable at phone width", async ({ page, request }, testInfo) => {
     await configure(page, request, "MP", (name) => testInfo.outputPath(`${name}-phone.png`));
+  });
+
+  test("One Above All requests can be answered at phone width", async ({ page, request }, testInfo) => {
+    await answersRequests(page, request, "MR", (name) => testInfo.outputPath(`${name}-phone.png`));
   });
 
   test("a managed project is recognizable at phone width", async ({ page, request }, testInfo) => {

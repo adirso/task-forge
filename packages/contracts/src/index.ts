@@ -1043,6 +1043,8 @@ export interface InboxItem {
   controlVersion: number | null;
   /** Set for RUN_LIMIT_REQUEST. */
   runLimitRequest?: RunLimitRequest & { holdId: string };
+  /** Set for a TASK_STUCK alert that ends by itself once an agent is available again. */
+  waitsForAgent?: true;
 }
 
 export interface TaskSearchResult extends Task {
