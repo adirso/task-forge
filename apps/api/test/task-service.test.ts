@@ -14,7 +14,7 @@ function repositories(overrides: Partial<RepositorySet> = {}): RepositorySet {
     activity: { record: async () => undefined } as never,
     notifications: { notify: async () => undefined } as never,
     webhookDeliveries: { create: async (delivery: unknown) => delivery } as never,
-    reporting: {} as never, runs: { findById: async () => null } as never,
+    reporting: {} as never, runs: { findById: async () => null, listForTask: async () => [] } as never,
     users: { findById: async () => null } as never, updates: {} as never, tokens: {} as never, search: {} as never,
     ...overrides,
   };

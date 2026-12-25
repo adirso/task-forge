@@ -8,7 +8,7 @@ import type { TaskCreateInput, TaskFilters, TaskService, TaskUpdateInput } from 
 import { AutomationEngine, AutomationFailureError } from "./automation-service.js";
 import { decideFixEscalation, recordFixEscalation } from "./fix-escalation.js";
 import { createFixRun } from "./run-service.js";
-import { assertVisualProofForTask, withVisualProofRequest } from "./visual-proof.js";
+import { assertHandoffProof, assertVisualProofForTask, withVisualProofRequest } from "./visual-proof.js";
 import { enqueueTaskStatusWebhook } from "./transition-effects.js";
 
 export class TaskApplicationService implements TaskService {
@@ -71,9 +71,13 @@ export class TaskApplicationService implements TaskService {
         }
         const reviewHandoff = project.agentWorkflow?.reviewHandoff ?? "READY_FOR_REVIEW";
         if (input.status === reviewHandoff && context.actor.kind === "AGENT") {
-          if (input.runId) {
-            const handoff = await repositories.handoffs.findByRun(input.runId);
-            if (!handoff || handoff.taskId !== existing.id || handoff.status !== "PUBLISHED" || !handoff.branch || !handoff.headSha || !handoff.branchPublished || !handoff.pullRequestUrl || !handoff.pullRequestState) throw new ValidationError("Review handoff requires published branch, head SHA, and pull request evidence");
+          // The agent's own active run counts even when the request leaves it out or names another one.
+          const activeRun = (await repositories.runs.listForTask(existing.id)).find((run) => run.status === "RUNNING" && run.leaseOwner === context.actor.userId && ["IMPLEMENTATION", "FIX"].includes(run.kind));
+          const handoffRunId = activeRun?.id ?? input.runId;
+          if (handoffRunId) {
+            const handoff = await repositories.handoffs.findByRun(handoffRunId);
+            if (!handoff || handoff.taskId !== existing.id || handoff.status !== "PUBLISHED" || !handoff.branch || !handoff.headSha || !handoff.branchPublished || !handoff.pullRequestUrl || !handoff.pullRequestState) throw new ValidationError(`Review handoff requires published branch, head SHA, and pull request evidence. Save a PUBLISHED handoff with PUT /api/runs/${handoffRunId}/handoff first.`);
+            await assertHandoffProof(repositories, handoffRunId, handoff.headSha);
           } else {
             // Non-Smithy API clients may hand off an already-published task without a run.
             // Require the durable task fields so an agent cannot bypass publication checks.
