@@ -2693,6 +2693,178 @@ test("One Above All settings are validated, owner-only, and protect their agents
   assert.ok((await send("DELETE", `/projects/${f.project.id}/members/${managerId}`)).statusCode < 300);
 });
 
+async function managedFixture(label: string, options: { maxActiveTasks?: number; escalationPolicy?: object } = {}) {
+  const f = await escalationFixture(label, null);
+  const managerId = randomUUID();
+  const now = new Date().toISOString();
+  await db.prepare("INSERT INTO users (id, email, name, kind, role, created_at) VALUES (?, ?, 'One Above All', 'AGENT', 'MEMBER', ?)").run(managerId, `${managerId}@example.com`, now);
+  await db.prepare("INSERT INTO project_members (project_id, user_id, role, created_at) VALUES (?, ?, 'MEMBER', ?)").run(f.project.id, managerId, now);
+  const managerToken = (await f.call(f.adminToken, "POST", `/users/${managerId}/tokens`, { name: "Manager", permissions: ["task:orchestrate"] })).token as string;
+  const implementer = { id: f.inboxAgentId as string, token: f.inboxAgentToken as string };
+  const { project } = await f.call(f.ownerToken, "PATCH", `/projects/${f.project.id}`, {
+    availableStatuses: ["BACKLOG", "REFINING", ...f.project.availableStatuses],
+    managementPolicy: { managerAgentId: managerId, implementerAgentId: implementer.id, reviewerAgentId: f.reviewer.id, maxActiveTasks: options.maxActiveTasks ?? 1 },
+    ...(options.escalationPolicy ? { escalationPolicy: options.escalationPolicy } : {}),
+  });
+  // The task the shared fixture starts with would take an active place.
+  await f.call(f.ownerToken, "PATCH", `/tasks/${f.task.id}`, { status: "DONE" });
+  const snapshot = async (token = managerToken) => (await f.call(token, "GET", `/projects/${project.id}/management`)).management;
+  const find = async (id: string) => (await snapshot()).tasks.find((item: { id: string }) => item.id === id);
+  const act = (id: string, payload: object, token = managerToken) => app.inject({ method: "POST", url: `/api/tasks/${id}/management`, headers: { authorization: `Bearer ${token}` }, payload });
+  const dispatch = async (id: string, token = managerToken) => { const task = (await f.call(f.ownerToken, "GET", `/tasks/${id}`)).task; return act(id, { action: "DISPATCH", expectedStatus: task.status, expectedAssigneeId: task.assigneeId }, token); };
+  const refuses = async (id: string, message: RegExp, code = 409) => { const response = await dispatch(id); assert.equal(response.statusCode, code, response.body); assert.match(response.json().error, message); };
+  const deliveries = async (id: string) => (await db.prepare("SELECT agent_id, event_type, payload FROM webhook_deliveries WHERE task_id = ? ORDER BY created_at, id").all(id) as Array<{ agent_id: string; event_type: string; payload: string | object }>)
+    .map((row) => ({ agentId: row.agent_id, event: row.event_type, payload: (typeof row.payload === "string" ? JSON.parse(row.payload) : row.payload) as { runId?: string; runKind?: string; task: { status: string } } }));
+  /** Stands in for the runner: the agent finishes one run of the given kind. */
+  const finishRun = async (id: string, kind: string, token: string, status = "SUCCEEDED") => {
+    const run = (await f.call(f.ownerToken, "POST", `/tasks/${id}/runs`, { kind })).run;
+    const { controlVersion } = (await f.call(token, "POST", `/runs/${run.id}/claim`, { leaseMs: 60_000 })).run;
+    await f.call(token, "POST", `/runs/${run.id}/complete`, { status, controlVersion });
+    return run.id as string;
+  };
+  const patchTask = async (id: string, payload: object) => (await f.call(f.ownerToken, "PATCH", `/tasks/${id}`, payload)).task;
+  return { ...f, project, managerId, managerToken, implementer, snapshot, find, act, dispatch, refuses, deliveries, finishRun, patchTask };
+}
+
+test("One Above All starts a Backlog task once, in one step", async () => {
+  const f = await managedFixture("MGTGO");
+  const low = await f.createTask("Low", { status: "BACKLOG", priority: "LOW" });
+  const high = await f.createTask("High", { status: "BACKLOG", priority: "HIGH" });
+  const snapshot = await f.snapshot();
+  assert.deepEqual(snapshot.tasks.map((task: { id: string }) => task.id), [high.id, low.id]);
+  assert.deepEqual(snapshot.tasks[0].next, { role: "IMPLEMENTER", kind: "IMPLEMENTATION", agentId: f.implementer.id });
+  assert.equal(snapshot.tasks[0].runLimit, 6);
+
+  // Two copies of the service act on the same snapshot.
+  const request = { action: "DISPATCH", expectedStatus: "BACKLOG", expectedAssigneeId: null };
+  const responses = await Promise.all([f.act(high.id, request), f.act(high.id, request)]);
+  assert.deepEqual(responses.map((response) => response.statusCode).sort(), [200, 409]);
+  const task = (await f.call(f.ownerToken, "GET", `/tasks/${high.id}`)).task;
+  assert.deepEqual([task.status, task.assigneeId], ["TODO", f.implementer.id]);
+  const sent = await f.deliveries(high.id);
+  assert.deepEqual(sent.map((item) => [item.agentId, item.event, item.payload.task.status]), [[f.implementer.id, "task.assigned", "TODO"]]);
+  const item = await f.find(high.id);
+  assert.deepEqual([item.active, item.next, item.dispatch.agentId, item.dispatch.role], [true, null, f.implementer.id, "IMPLEMENTER"]);
+  assert.equal((await f.snapshot()).agents.find((agent: { id: string }) => agent.id === f.implementer.id).busyTasks, 1);
+  assert.equal((await db.prepare("SELECT COUNT(*) AS count FROM activity WHERE task_id = ? AND action = 'task.managed_dispatch'").get(high.id))?.count, 1);
+
+  await f.refuses(low.id, /already has 1 active task/);
+  await f.patchTask(high.id, { status: "APPROVED" });
+  assert.equal((await f.dispatch(low.id)).statusCode, 200, "a task awaiting merge frees its place");
+});
+
+test("One Above All leaves alone tasks that are not its to start", async () => {
+  const f = await managedFixture("MGTNO", { maxActiveTasks: 5 });
+  const waiting = await f.createTask("Waiting", { status: "BACKLOG" });
+  const blocked = await f.createTask("Blocked", { status: "BACKLOG", dependencyIds: [waiting.id] });
+  const refining = await f.createTask("Refining", { status: "REFINING" });
+  const personal = await f.createTask("Personal", { status: "BACKLOG", assigneeId: f.ownerId });
+  const given = await f.createTask("Given", { status: "READY_FOR_REVIEW", assigneeId: f.strong.id });
+  const noPhase = await f.createTask("No phase", { status: "BACKLOG", phaseId: null });
+  await f.refuses(blocked.id, /blocked by incomplete dependencies: MGTNO-/);
+  assert.equal((await f.find(blocked.id)).blockedBy.length, 1);
+  for (const task of [refining, personal, given]) await f.refuses(task.id, /not waiting for a hand-over/);
+  await f.refuses(noPhase.id, /not in the active phase/);
+  assert.equal(await f.find(noPhase.id), undefined);
+
+  const stale = await f.act(waiting.id, { action: "DISPATCH", expectedStatus: "TODO", expectedAssigneeId: null });
+  assert.equal(stale.statusCode, 409, stale.body);
+  assert.match(stale.json().error, /task changed/);
+
+  // Another phase becomes active between reading and acting.
+  await f.call(f.ownerToken, "POST", `/projects/${f.project.id}/phases`, { number: 2, goal: "Next phase", isActive: true });
+  await f.refuses(waiting.id, /not in the active phase/);
+  assert.deepEqual((await f.snapshot()).tasks, []);
+  assert.deepEqual(await f.deliveries(waiting.id), []);
+});
+
+test("reviews, fixes, and re-reviews go to the agents that worked on the task", async () => {
+  const f = await managedFixture("MGTLOOP");
+  const { id } = await f.createTask("Loop", { status: "TODO" });
+  const step = async () => { const { next } = await f.find(id); return next && [next.role, next.kind, next.agentId]; };
+  assert.equal((await f.dispatch(id)).statusCode, 200);
+  await f.finishRun(id, "IMPLEMENTATION", f.implementer.token);
+  await f.patchTask(id, { status: "READY_FOR_REVIEW" });
+  assert.deepEqual(await step(), ["REVIEWER", "REVIEW", f.reviewer.id]);
+
+  const open = (await f.call(f.ownerToken, "POST", `/tasks/${id}/runs`, { kind: "REVIEW" })).run;
+  assert.equal(await step(), null);
+  await f.refuses(id, /open agent run/);
+  await f.call(f.ownerToken, "POST", `/runs/${open.id}/interventions`, { action: "CANCEL", controlVersion: 0 }, randomUUID());
+  assert.equal((await f.dispatch(id)).statusCode, 200);
+  await f.refuses(id, /already handed over/);
+  await f.finishRun(id, "REVIEW", f.reviewer.token);
+
+  // The defaults change while the task is in flight; it stays with the agents that know it.
+  const other = f.strong.id;
+  await f.call(f.ownerToken, "PATCH", `/projects/${f.project.id}`, { managementPolicy: { ...f.project.managementPolicy, implementerAgentId: other } });
+  await f.patchTask(id, { status: "FIX_NEEDED" });
+  assert.deepEqual(await step(), ["IMPLEMENTER", "FIX", f.implementer.id]);
+  assert.equal((await f.dispatch(id)).statusCode, 200);
+  await f.finishRun(id, "FIX", f.implementer.token);
+  await f.patchTask(id, { status: "RE_REVIEW" });
+  assert.deepEqual(await step(), ["REVIEWER", "RE_REVIEW", f.reviewer.id]);
+
+  // The implementer that knows the task becomes unavailable, so the default one takes the next fix.
+  await f.patchTask(id, { status: "FIX_NEEDED" });
+  await db.prepare("UPDATE users SET webhook_url = NULL WHERE id = ?").run(f.implementer.id);
+  assert.deepEqual(await step(), ["IMPLEMENTER", "FIX", other]);
+});
+
+test("a hand-over respects agent availability, capacity, and the task's run limit", async () => {
+  const f = await managedFixture("MGTCAP", { maxActiveTasks: 5 });
+  const profile = (input: object) => f.call(f.adminToken, "PATCH", `/users/${f.implementer.id}/capabilities`, { provider: "custom", model: "model", repositories: ["*"], skills: [], taskTypes: ["FEATURE"], maxConcurrency: 1, availability: "AVAILABLE", health: "HEALTHY", ...input });
+  const [first, second] = [await f.createTask("First", { status: "BACKLOG" }), await f.createTask("Second", { status: "BACKLOG" })];
+  await profile({ availability: "PAUSED" });
+  assert.match((await f.snapshot()).agents.find((agent: { id: string }) => agent.id === f.implementer.id).unavailableReason, /paused/);
+  await f.refuses(first.id, /cannot take this task because it is paused/);
+  await profile({});
+  assert.equal((await f.dispatch(first.id)).statusCode, 200);
+  await f.refuses(second.id, /at capacity/);
+
+  for (let index = 0; index < 6; index += 1) await f.finishRun(first.id, "IMPLEMENTATION", f.implementer.token);
+  await f.patchTask(first.id, { status: "FIX_NEEDED" });
+  assert.equal((await f.find(first.id)).runCount, 6);
+  await f.refuses(first.id, /used all 6 of its agent runs/);
+});
+
+test("a model-only escalation upgrades the implementer's fix run", async () => {
+  const f = await managedFixture("MGTMOD", { escalationPolicy: { agentId: null, model: "strong-1", afterFixRequests: 1 } });
+  const { id } = await f.createTask("Escalated", { status: "TODO" });
+  await f.dispatch(id);
+  await f.finishRun(id, "IMPLEMENTATION", f.implementer.token);
+  // Moved by the assigned reviewer itself, as after a real review.
+  await f.patchTask(id, { status: "IN_REVIEW", assigneeId: f.reviewer.id });
+  await f.call(f.reviewer.token, "PATCH", `/tasks/${id}`, { status: "FIX_NEEDED" });
+  const response = await f.dispatch(id);
+  assert.equal(response.statusCode, 200, response.body);
+  const sent = (await f.deliveries(id)).at(-1)!;
+  const { runs } = await f.call(f.ownerToken, "GET", `/tasks/${id}/runs`);
+  assert.deepEqual([runs[0].kind, runs[0].requestedModel, runs[0].assignedAgentId], ["FIX", "strong-1", f.implementer.id]);
+  assert.deepEqual([sent.agentId, sent.event, sent.payload.runId, sent.payload.runKind], [f.implementer.id, "task.assigned", runs[0].id, "FIX"]);
+});
+
+test("only the configured manager with the orchestrate permission can hand over work", async () => {
+  const f = await managedFixture("MGTSEC");
+  const { id } = await f.createTask("Guarded", { status: "BACKLOG" });
+  for (const token of [f.ownerToken, f.adminToken, f.implementer.token]) assert.equal((await f.dispatch(id, token)).statusCode, 403);
+  const limited = (await f.call(f.adminToken, "POST", `/users/${f.managerId}/tokens`, { name: "Read", permissions: ["task:read"] })).token;
+  const refused = await f.dispatch(id, limited);
+  assert.equal(refused.statusCode, 403);
+  assert.match(refused.json().error, /task:orchestrate/);
+  const edit = await app.inject({ method: "PATCH", url: `/api/tasks/${id}`, headers: { authorization: `Bearer ${f.managerToken}` }, payload: { status: "DONE" } });
+  assert.equal(edit.statusCode, 403, "the manager's token cannot edit tasks");
+
+  const seen = async () => (await db.prepare("SELECT management_seen_at FROM projects WHERE id = ?").get(f.project.id))?.management_seen_at;
+  await f.snapshot(f.ownerToken);
+  assert.equal(await seen(), null, "only the manager's own requests show that it is connected");
+  await f.snapshot();
+  assert.ok(await seen());
+
+  await f.call(f.ownerToken, "PATCH", `/projects/${f.project.id}`, { managementPolicy: null });
+  await f.refuses(id, /not managed by One Above All/);
+});
+
 async function proofFixture(label: string) {
   const f = await escalationFixture(label, null);
   const statuses = [...f.project.availableStatuses, "PENDING_DECISION"];

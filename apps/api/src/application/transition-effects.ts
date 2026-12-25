@@ -28,3 +28,36 @@ export async function enqueueTaskStatusWebhook(
   };
   await repositories.webhookDeliveries.create({ id, agentId: assignee.id, taskId: task.id, eventType: "task.status_changed", payload: JSON.stringify(payload), status: "PENDING", attemptCount: 0, nextAttemptAt: timestamp, lockedUntil: null, lastAttemptAt: null, deliveredAt: null, failedAt: null, lastError: null, httpStatus: null, createdAt: timestamp, updatedAt: timestamp });
 }
+
+export async function enqueueTaskAssignedWebhook(
+  repositories: RepositorySet,
+  task: TaskEntity,
+  context: RequestContext,
+  newId: () => string = randomUUID,
+  now = () => new Date().toISOString(),
+  /** A run that was already created for this assignment, for the runner to claim. */
+  run: Pick<AgentRunEntity, "id" | "kind"> | null = null,
+) {
+  if (!task.assigneeId) return;
+  const assignee = await repositories.users.findById(task.assigneeId);
+  if (!assignee || assignee.kind !== "AGENT" || !assignee.webhookUrl) return;
+  const project = await repositories.projects.findById(task.projectId);
+  const id = newId();
+  const timestamp = now();
+  const payload = {
+    id,
+    event: "task.assigned",
+    task: {
+      id: task.id, number: task.number, title: task.title,
+      description: task.description, definitionOfDone: task.definitionOfDone,
+      status: task.status, priority: task.priority, type: task.type,
+      branch: task.branch, projectId: task.projectId,
+      projectKey: project?.key, projectName: project?.name,
+      assigneeId: task.assigneeId,
+    },
+    ...(run ? { runId: run.id, runKind: run.kind } : {}),
+    assignedBy: { id: context.actor.userId, name: context.actor.name },
+    timestamp,
+  };
+  await repositories.webhookDeliveries.create({ id, agentId: assignee.id, taskId: task.id, eventType: "task.assigned", payload: JSON.stringify(payload), status: "PENDING", attemptCount: 0, nextAttemptAt: timestamp, lockedUntil: null, lastAttemptAt: null, deliveredAt: null, failedAt: null, lastError: null, httpStatus: null, createdAt: timestamp, updatedAt: timestamp });
+}

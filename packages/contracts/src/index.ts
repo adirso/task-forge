@@ -72,6 +72,47 @@ export const projectManagementPolicySchema = z.object({
   maxActiveTasks: z.number().int().min(1).max(10).default(1),
 }).refine((policy) => new Set([policy.managerAgentId, policy.implementerAgentId, policy.reviewerAgentId]).size === 3, { message: "The manager, implementer, and reviewer must be three different agents" });
 export type ProjectManagementPolicy = z.infer<typeof projectManagementPolicySchema>;
+/** What the manager saw when it decided, so an edit made since then wins. */
+export const taskManagementActionSchema = z.discriminatedUnion("action", [
+  z.object({ action: z.literal("DISPATCH"), expectedStatus: taskStatusSchema, expectedAssigneeId: z.string().uuid().nullable() }),
+]);
+export type TaskManagementAction = z.infer<typeof taskManagementActionSchema>;
+export type ManagementRole = "IMPLEMENTER" | "REVIEWER";
+/** The hand-over a task is waiting for, already resolved to an agent. */
+export interface ManagementStep { role: ManagementRole; kind: "IMPLEMENTATION" | "REVIEW" | "FIX" | "RE_REVIEW"; agentId: string }
+export interface ManagementDispatch { role: ManagementRole; agentId: string; dispatchedAt: string }
+export interface ManagementTask {
+  id: string;
+  number: number;
+  title: string;
+  status: z.infer<typeof taskStatusSchema>;
+  priority: z.infer<typeof taskPrioritySchema>;
+  position: number;
+  assigneeId: string | null;
+  assigneeKind: UserKind | null;
+  /** Uses one of the project's active-task places. */
+  active: boolean;
+  blockedBy: string[];
+  runCount: number;
+  runLimit: number;
+  /** Null while an agent is working, a person has the task, or the status needs no hand-over. */
+  next: ManagementStep | null;
+  /** The hand-over already made for the current status and assignee. */
+  dispatch: ManagementDispatch | null;
+  latestRun: { id: string; kind: ManagementStep["kind"]; status: "PENDING" | "RUNNING" | "SUCCEEDED" | "FAILED" | "CANCELLED"; controlState: AgentRunControlState; agentId: string | null; attemptCount: number; maxAttempts: number; createdAt: string; updatedAt: string; completedAt: string | null } | null;
+}
+export interface ManagementAgent { id: string; name: string; unavailableReason: string | null; busyTasks: number; maxConcurrency: number | null }
+/** Everything the One Above All service needs to decide its next actions for one project. */
+export interface ManagementSnapshot {
+  serverTime: string;
+  project: { id: string; key: string; name: string };
+  policy: ProjectManagementPolicy;
+  workflow: AgentWorkflow;
+  activePhase: { id: string; number: number } | null;
+  agents: ManagementAgent[];
+  /** Unfinished tasks of the active phase, in the order they should be started. */
+  tasks: ManagementTask[];
+}
 export const agentRunModelSchema = z.object({
   model: z.string().trim().min(1).max(120).nullable(),
   controlVersion: z.number().int().nonnegative(),
@@ -587,6 +628,7 @@ export const TOKEN_SCOPES = [
   "phase:manage",
   "automation:manage",
   "notification:manage",
+  "task:orchestrate",
 ] as const;
 export type TokenScope = typeof TOKEN_SCOPES[number];
 

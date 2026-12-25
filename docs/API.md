@@ -113,6 +113,7 @@ curl -sS -X POST "$TASKFORGE_URL/api/users/$AGENT_ID/tokens" \
 | `task:gate:approve` | `POST /tasks/:taskId/gate/approve` |
 | `task:run` | `POST /tasks/:taskId/runs`, `POST /tasks/:taskId/runs/force-cycle`, `POST /runs/:id/claim`, `POST /runs/:id/heartbeat`, `PUT /runs/:id/model`, `POST /runs/:id/complete`, `POST /runs/:id/interventions`, `POST /runs/:id/context-pack/refresh`, `PUT /runs/:id/handoff`, `POST /runs/:id/handoff/validate`, `POST /runs/:id/usage`, `DELETE /runs/:id/credential` |
 | `task:artifact` | `POST /runs/:id/artifacts` |
+| `task:orchestrate` | `POST /tasks/:id/management`, only for the manager agent chosen in the project's One Above All settings |
 | `project:manage` | `POST /projects`, `PATCH /projects/order`, `PATCH /projects/:id`, `DELETE /projects/:id`, `POST /projects/:id/agent-workflow/enable`, `POST /projects/:id/archive`, `POST /projects/:id/restore`, `POST /projects/:id/members`, `DELETE /projects/:id/members/:userId`, `PUT /projects/:projectId/agent-budgets/:scope/:scopeId`, `DELETE /projects/:projectId/agent-budgets/:scope/:scopeId` |
 | `phase:manage` | `POST /projects/:projectId/phases`, `PATCH /phases/:id`, `DELETE /phases/:id`, `POST /projects/:projectId/phases/:id/branch`, `POST /projects/:projectId/phases/:id/merge-to-main` |
 | `automation:manage` | `POST /projects/:projectId/automations`, `POST /projects/:projectId/automations/copy`, `PATCH /automations/:id`, `DELETE /automations/:id` |
