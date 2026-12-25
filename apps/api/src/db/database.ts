@@ -322,6 +322,37 @@ async function allowIntegrationUsers(executor: Executor, dialect: DatabaseDriver
   if (violation) throw new Error(`User kind migration left a foreign key violation: table=${violation.table}, rowid=${violation.rowid}, parent=${violation.parent}`);
 }
 
+async function allowAllAgentRunKinds(executor: Executor, dialect: DatabaseDriver) {
+  // 0010_agent_runs was edited after release, so databases that had already applied it only accept the first two kinds.
+  const allowsAllKinds = (check: string) => check.includes("RE_REVIEW") && check.includes("FIX");
+  const kinds = "'IMPLEMENTATION', 'REVIEW', 'RE_REVIEW', 'FIX'";
+  if (dialect === "mysql") {
+    const checks = await executor.all<{ constraint_name: string; check_clause: string }>(`SELECT tc.CONSTRAINT_NAME AS constraint_name, cc.CHECK_CLAUSE AS check_clause FROM information_schema.TABLE_CONSTRAINTS tc JOIN information_schema.CHECK_CONSTRAINTS cc ON cc.CONSTRAINT_SCHEMA = tc.CONSTRAINT_SCHEMA AND cc.CONSTRAINT_NAME = tc.CONSTRAINT_NAME WHERE tc.CONSTRAINT_SCHEMA = DATABASE() AND tc.TABLE_NAME = 'agent_runs' AND tc.CONSTRAINT_TYPE = 'CHECK'`, []);
+    const kindChecks = checks.filter((check) => /\bkind\b/i.test(check.check_clause));
+    if (kindChecks.some((check) => allowsAllKinds(check.check_clause))) return;
+    for (const check of kindChecks) {
+      if (!/^[A-Za-z0-9_$]+$/.test(check.constraint_name)) throw new Error("Unsafe MySQL agent run kind constraint name");
+    }
+    // One statement, so the table is never left without a kind constraint.
+    const changes = [...kindChecks.map((check) => `DROP CHECK \`${check.constraint_name}\``), `ADD CONSTRAINT chk_agent_runs_kind CHECK (kind IN (${kinds}))`];
+    await executor.run(`ALTER TABLE agent_runs ${changes.join(", ")}`, []);
+    return;
+  }
+  // SQLite cannot alter a CHECK, so rebuild the table from its own definition to keep every column.
+  const table = await executor.get<{ sql: string }>("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'agent_runs'", []);
+  const oldCheck = table?.sql.match(/CHECK\s*\(\s*kind\s+IN\s*\([^)]*\)\s*\)/i)?.[0];
+  if (!table || !oldCheck || allowsAllKinds(oldCheck)) return;
+  const indexes = await executor.all<{ sql: string }>("SELECT sql FROM sqlite_master WHERE type = 'index' AND tbl_name = 'agent_runs' AND sql IS NOT NULL", []);
+  const definition = table.sql.replace(oldCheck, `CHECK (kind IN (${kinds}))`).replace(/^CREATE TABLE\s+["`]?agent_runs["`]?/i, "CREATE TABLE agent_runs_kind_migration");
+  await executor.run(definition, []);
+  await executor.run("INSERT INTO agent_runs_kind_migration SELECT * FROM agent_runs", []);
+  await executor.run("DROP TABLE agent_runs", []);
+  await executor.run("ALTER TABLE agent_runs_kind_migration RENAME TO agent_runs", []);
+  await runStatements(executor, indexes.map((index) => index.sql));
+  const violation = await executor.get<{ table: string; rowid: number; parent: string }>("PRAGMA foreign_key_check", []);
+  if (violation) throw new Error(`Agent run kind migration left a foreign key violation: table=${violation.table}, rowid=${violation.rowid}, parent=${violation.parent}`);
+}
+
 async function tableExists(executor: Executor, dialect: DatabaseDriver, table: string) {
   if (dialect === "sqlite") return Boolean(await executor.get("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", [table]));
   return Number((await executor.get<{ count: number }>("SELECT COUNT(*) AS count FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = ?", [table]))?.count) > 0;
@@ -874,6 +905,18 @@ export const migrations: readonly Migration[] = [
       if (!(await hasColumn(executor, dialect, "users", "session_version"))) await executor.run("ALTER TABLE users ADD COLUMN session_version INTEGER NOT NULL DEFAULT 0", []);
       if (!(await hasColumn(executor, dialect, "users", "deactivated_at"))) await executor.run(`ALTER TABLE users ADD COLUMN deactivated_at ${at} NULL`, []);
       await executor.run(`CREATE TABLE IF NOT EXISTS account_links (id ${id} PRIMARY KEY, kind ${string(16)} NOT NULL CHECK (kind IN ('INVITE', 'RESET')), token_hash ${string(64)} NOT NULL UNIQUE, email ${string(320)} NOT NULL, user_id ${id} NULL, role ${string(16)} NULL, created_by_id ${id} NOT NULL, expires_at ${at} NOT NULL, used_at ${at} NULL, revoked_at ${at} NULL, created_at ${at} NOT NULL, FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE, FOREIGN KEY (created_by_id) REFERENCES users(id) ON DELETE CASCADE${mysql ? ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci" : ")"}`, []);
+    },
+  },
+  {
+    version: "0039_agent_run_kinds",
+    before: async (adapter, dialect) => {
+      if (dialect === "sqlite") await adapter.run("PRAGMA foreign_keys = OFF", []);
+    },
+    async up(executor, dialect) {
+      await allowAllAgentRunKinds(executor, dialect);
+    },
+    after: async (adapter, dialect) => {
+      if (dialect === "sqlite") await adapter.run("PRAGMA foreign_keys = ON", []);
     },
   },
 ];
