@@ -29,6 +29,7 @@ let integration = { authorization: "" };
 let projectId = "";
 let hiddenProjectId = "";
 let taskId = "";
+let hiddenTaskId = "";
 
 type Method = "GET" | "POST" | "PATCH" | "PUT" | "DELETE" | "HEAD";
 const call = (method: Method, url: string, headers: Record<string, string>, payload?: Record<string, unknown>) => app.inject({ method, url, headers, ...(payload ? { payload } : {}) });
@@ -51,6 +52,10 @@ before(async () => {
   assert.equal(task.statusCode, 201, task.body);
   taskId = task.json().task.id;
   await call("POST", `/api/tasks/${taskId}/updates`, admin, { body: "internal-note" });
+  const hiddenTask = await call("POST", `/api/projects/${hiddenProjectId}/tasks`, admin, { title: "Hidden task" });
+  assert.equal(hiddenTask.statusCode, 201, hiddenTask.body);
+  hiddenTaskId = hiddenTask.json().task.id;
+  await call("POST", `/api/tasks/${hiddenTaskId}/updates`, admin, { body: "hidden-note" });
   const upload = await call("POST", `/api/tasks/${taskId}/attachments`, admin, { fileName: "secret-plan.txt", mimeType: "text/plain", data: Buffer.from("x").toString("base64") });
   assert.equal(upload.statusCode, 201, upload.body);
 });
@@ -117,8 +122,39 @@ test("integration responses leave out private details", async () => {
   assert.ok(adminView.body.includes("secret-plan.txt"), "other callers still get the full response");
 });
 
+test("an integration can page through task updates without private details", async () => {
+  const second = await call("POST", `/api/tasks/${taskId}/updates`, admin, { body: "second-note" });
+  assert.equal(second.statusCode, 201, second.body);
+  const url = `/api/tasks/${taskId}/updates?limit=1`;
+  const first = await call("GET", url, integration);
+  assert.equal(first.statusCode, 200, first.body);
+  assert.equal(first.json().page.hasMore, true);
+  const next = await call("GET", `${url}&cursor=${encodeURIComponent(first.json().page.nextCursor)}`, integration);
+  assert.equal(next.statusCode, 200, next.body);
+  assert.equal(next.json().page.hasMore, false);
+  const updates = [...first.json().updates, ...next.json().updates] as Array<Record<string, unknown> & { author: Record<string, unknown> }>;
+  assert.deepEqual(updates.map((update) => update.body).sort(), ["internal-note", "second-note"]);
+  for (const update of updates) {
+    assert.deepEqual(Object.keys(update).sort(), ["author", "authorId", "body", "createdAt", "id", "taskId", "updatedAt"]);
+    assert.deepEqual(Object.keys(update.author).sort(), ["avatarUrl", "id", "kind", "name"]);
+    assert.equal(update.author.name, "Admin");
+  }
+});
+
+test("an integration cannot read updates in other projects, post updates, or read attachments and agent logs", async () => {
+  const hidden = await call("GET", `/api/tasks/${hiddenTaskId}/updates`, integration);
+  assert.equal(hidden.statusCode, 403, hidden.body);
+  assert.equal(hidden.body.includes("hidden-note"), false);
+  const posted = await call("POST", `/api/tasks/${taskId}/updates`, integration, { body: "from integration" });
+  assert.equal(posted.statusCode, 403, posted.body);
+  assert.match(posted.json().error, /task updates/);
+  for (const suffix of ["attachments", "agent-logs"]) {
+    assert.equal((await call("GET", `/api/tasks/${taskId}/${suffix}`, integration)).statusCode, 403, suffix);
+  }
+});
+
 test("every other API route rejects an integration", async () => {
-  const readable = new Set(["/api/auth/me", "/api/projects/", "/api/projects", "/api/projects/{id}", "/api/projects/{projectId}/phases", "/api/projects/{projectId}/tasks", "/api/projects/{projectId}/tags", "/api/tasks/{id}", "/api/context/", "/api/context"]);
+  const readable = new Set(["/api/auth/me", "/api/projects/", "/api/projects", "/api/projects/{id}", "/api/projects/{projectId}/phases", "/api/projects/{projectId}/tasks", "/api/projects/{projectId}/tags", "/api/tasks/{id}", "/api/tasks/{id}/updates", "/api/context/", "/api/context"]);
   const paths = (app as unknown as { swagger(): { paths: Record<string, Record<string, unknown>> } }).swagger().paths;
   // Signing in and using an invite or reset link need no identity, so there is none to reject.
   const open = new Set(["/api/auth/login", "/api/auth/links/check", "/api/auth/links/accept"]);
