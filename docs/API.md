@@ -149,6 +149,9 @@ An integration token works only on these endpoints. Everything else, including e
 - `GET /api/projects` and `GET /api/projects/:id`
 - `GET /api/projects/:id/phases`, `/tasks`, and `/tags`
 - `GET /api/tasks/:id`
+- `GET /api/tasks/:id/updates`
 - `GET /api/context`
 
-Responses to integrations leave out emails, webhook settings, local repository paths, comments, attachments, and workflow policies. Integrations cannot be assigned tasks. Both the endpoints and the fields are allow-lists in `apps/api/src/lib/integration-access.ts`, so anything new stays hidden until it is added there.
+Responses to integrations leave out emails, webhook settings, local repository paths, attachments, agent logs, and workflow policies. Integrations cannot be assigned tasks. Both the endpoints and the fields are allow-lists in `apps/api/src/lib/integration-access.ts`, so anything new stays hidden until it is added there.
+
+Task updates are free text written by people and agents. An integration, including one with a token issued earlier, can read every update in the projects it was added to. Read them from `GET /api/tasks/:id/updates`, which is paginated; they are not included in the task or context responses.

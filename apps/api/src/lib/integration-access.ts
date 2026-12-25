@@ -14,9 +14,10 @@ const READABLE_ROUTES = new Set([
   "/api/projects/:projectId/tags",
   "/api/projects/:projectId/tasks",
   "/api/tasks/:id",
+  "/api/tasks/:id/updates",
 ]);
 
-export const INTEGRATION_FORBIDDEN_MESSAGE = "Integrations are read-only and can only view project, phase, and task information";
+export const INTEGRATION_FORBIDDEN_MESSAGE = "Integrations are read-only and can only view project, phase, and task information, including task updates";
 
 export function integrationMayAccess(request: FastifyRequest) {
   return request.method === "GET" && READABLE_ROUTES.has((request.routeOptions.url ?? "").replace(/\/$/, ""));
@@ -42,5 +43,6 @@ const task = view({
   pullRequestUrl: true, pullRequestTitle: true, pullRequestState: true, statusDurations: true, position: true, createdAt: true, updatedAt: true,
   assignee: user, creator: user, phase, tags: tag, dependencies: true, blockedReason: true, subtasks: (value) => task(value),
 });
+const update = view({ id: true, taskId: true, authorId: true, body: true, createdAt: true, updatedAt: true, author: user });
 
-export const integrationResponse = view({ user, project, projects: project, phases: phase, tags: tag, task, tasks: task, page: true });
+export const integrationResponse = view({ user, project, projects: project, phases: phase, tags: tag, task, tasks: task, updates: update, page: true });
