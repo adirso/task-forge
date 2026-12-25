@@ -33,6 +33,8 @@ All application endpoints are under `/api`. Send a human JWT, agent token, or re
 | `POST` | `/api/runs/:id/claim` | Claim a run lease |
 | `POST/DELETE` | `/api/runs/:id/credential` | Issue or revoke the current lease's task-scoped credential |
 | `POST` | `/api/runs/:id/heartbeat` | Renew a run lease |
+| `GET/PUT` | `/api/runs/:id/handoff` | Read or save a run's branch and pull request; `PUBLISHED` also [fills them in on the task](#agent-review-handoff) |
+| `POST` | `/api/runs/:id/artifacts` | Record evidence such as changed files and screenshots |
 | `POST` | `/api/runs/:id/complete` | Complete, fail, or cancel a run |
 | `POST` | `/api/runs/:id/interventions` | Pause, resume, cancel, retry, reassign, answer, or take over a run; see [run attempts](#run-attempts) |
 | `GET` | `/api/projects/:projectId/agent-performance` | [Compare agents and models](AGENT_DELIVERY.md#agent-performance) on approval, fixes, failures, time, and cost |
@@ -55,6 +57,20 @@ All application endpoints are under `/api`. Send a human JWT, agent token, or re
 | `GET` | `/api/context?project=TF&task=TF-4` | Resolve a shared project/task link without UUIDs |
 
 Agents that support MCP can use typed tools instead of calling these endpoints directly. See the [MCP server](MCP.md).
+
+## Agent review handoff
+
+`PUT /api/runs/:id/handoff` with `status: "PUBLISHED"` copies `branch`, `pullRequestUrl`, `pullRequestTitle`, and `pullRequestState` to the task in the same transaction. A token with a permission list needs `task:update:branch` as well as `task:run` for this; other handoff statuses need only `task:run`. A `PUBLISHED` handoff needs a pull request title unless the task already shows one for the same pull request.
+
+When an agent token or run credential then sends `PATCH /api/tasks/:id` with the project's handoff status (`READY_FOR_REVIEW` by default) or re-review status (`RE_REVIEW` by default), TaskForge returns `400` and names what is missing unless the agent has its own running `IMPLEMENTATION` or `FIX` run on the task, and that run has:
+
+- a `PUBLISHED` handoff whose branch and pull request the task still shows
+- a `CHANGED_FILES` artifact for the handoff's head SHA
+- `SCREENSHOT` artifacts with `metadata.stage` `BEFORE` and `AFTER` for that head SHA, if the changed files include UI files such as `apps/web/**`
+
+A run credential is always checked against its own run, and a different `runId` in the request returns `400`. With an ordinary agent token, `runId` selects the run to check. It is required when the agent has more than one running `IMPLEMENTATION` or `FIX` run on the task.
+
+People are not restricted. See [what an agent needs to hand off](AGENT_DELIVERY.md#what-an-agent-needs-to-hand-off) for the details.
 
 ## Run attempts
 
@@ -87,7 +103,7 @@ curl -sS -X POST "$TASKFORGE_URL/api/users/$AGENT_ID/tokens" \
 | `task:claim` | `POST /projects/:projectId/tasks/claim` |
 | `task:delete` | `DELETE /tasks/:id` |
 | `task:update:status` | `PATCH /tasks/:id` for the status |
-| `task:update:branch` | `PATCH /tasks/:id` for the branch and pull request |
+| `task:update:branch` | `PATCH /tasks/:id` for the branch and pull request; also needed, with `task:run`, to save a `PUBLISHED` handoff |
 | `task:update:meta` | `PATCH /tasks/:id` for every other field, `POST /tasks/:id/dependencies`, `POST /tasks/:id/route` |
 | `task:update:notes` | `POST /tasks/:id/updates`, `POST /tasks/:id/agent-logs` |
 | `task:attachment` | `POST /tasks/:id/attachments`, `DELETE /attachments/:id` |

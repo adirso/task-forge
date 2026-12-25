@@ -1,4 +1,5 @@
 import type { TokenScope, UserKind, UserRole } from "@taskforge/contracts";
+import { ForbiddenError } from "./errors.js";
 
 /**
  * Token scopes that restrict what an API token can do.
@@ -17,6 +18,8 @@ export interface ActorContext {
   role: UserRole;
   /** null = unrestricted; string[] = explicit allow-list of scopes */
   tokenScopes: TokenScope[] | null;
+  /** The run a run credential was issued for. Unset for every other kind of token. */
+  credentialRunId?: string | null;
 }
 
 export interface RequestContext {
@@ -26,4 +29,8 @@ export interface RequestContext {
 
 export interface ProjectContext extends RequestContext {
   projectId: string;
+}
+
+export function assertTokenScope({ actor }: RequestContext, scope: TokenScope) {
+  if (actor.tokenScopes && !actor.tokenScopes.includes(scope)) throw new ForbiddenError(`This token does not have the '${scope}' permission. Required to perform this action.`);
 }

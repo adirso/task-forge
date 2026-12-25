@@ -1,27 +1,20 @@
 import { randomUUID } from "node:crypto";
-import { DEFAULT_DEPENDENCY_RESOLUTION_STATUSES, TASK_CLAIM_SOURCE_STATUSES, TASK_CLAIM_TARGET_STATUS, TASK_REVIEW_STATUSES, type AgentRoutingRequest, type TaskStatus } from "@taskforge/contracts";
+import { DEFAULT_AGENT_WORKFLOW, DEFAULT_DEPENDENCY_RESOLUTION_STATUSES, TASK_CLAIM_SOURCE_STATUSES, TASK_CLAIM_TARGET_STATUS, TASK_REVIEW_STATUSES, type AgentRoutingRequest, type TaskStatus } from "@taskforge/contracts";
 import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from "./errors.js";
-import type { ProjectContext, RequestContext, TokenScope } from "./context.js";
-import type { PageRequest, TaskDependencyEntity, TaskEntity, TaskUpdateEntity } from "./models.js";
+import { assertTokenScope, type ProjectContext, type RequestContext } from "./context.js";
+import type { PageRequest, ProjectEntity, TaskDependencyEntity, TaskEntity, TaskUpdateEntity } from "./models.js";
 import type { RepositorySet, UnitOfWork } from "./repositories.js";
 import type { TaskCreateInput, TaskFilters, TaskService, TaskUpdateInput } from "./services.js";
 import { AutomationEngine, AutomationFailureError } from "./automation-service.js";
 import { decideFixEscalation, recordFixEscalation } from "./fix-escalation.js";
 import { createFixRun } from "./run-service.js";
-import { assertVisualProofForTask, withVisualProofRequest } from "./visual-proof.js";
+import { assertHandoffProof, assertVisualProofForTask, withVisualProofRequest } from "./visual-proof.js";
 import { enqueueTaskStatusWebhook } from "./transition-effects.js";
 
 export class TaskApplicationService implements TaskService {
   constructor(private readonly unitOfWork: UnitOfWork, private readonly now: () => string = () => new Date().toISOString(), private readonly newId: () => string = randomUUID, private readonly automationEngine = new AutomationEngine()) {}
 
   async list(context: ProjectContext, filters: TaskFilters | undefined, page: PageRequest) { return this.unitOfWork.run(async (repositories) => { await this.assertProjectAccess(repositories, context); return repositories.tasks.listByProject(context.projectId, filters, page); }); }
-
-  private assertScope(context: RequestContext, scope: TokenScope) {
-    const { tokenScopes } = context.actor;
-    if (tokenScopes !== null && tokenScopes !== undefined && !tokenScopes.includes(scope)) {
-      throw new ForbiddenError(`This token does not have the '${scope}' permission. Required to perform this action.`);
-    }
-  }
 
   private BRANCH_FIELDS = new Set(["branch", "pullRequestUrl", "pullRequestTitle", "pullRequestState"] as const);
   private META_FIELDS = new Set(["title", "description", "definitionOfDone", "priority", "type", "assigneeId", "parentId", "dueDate", "estimatePoints", "phaseId", "tags", "dependencyIds"] as const);
@@ -31,7 +24,7 @@ export class TaskApplicationService implements TaskService {
 
   async create(context: ProjectContext, input: TaskCreateInput) {
     return this.unitOfWork.run(async (repositories) => {
-      this.assertScope(context, "task:create");
+      assertTokenScope(context, "task:create");
       const project = await this.assertProjectAccess(repositories, context);
       const phaseId = input.phaseId === undefined ? (await repositories.phases.findActive(context.projectId))?.id ?? null : input.phaseId;
       const normalized = { ...input, description: input.description ?? "", definitionOfDone: input.definitionOfDone ?? "", status: input.status ?? project.defaultStatus, priority: input.priority ?? "MEDIUM", type: input.type ?? "FEATURE", assigneeId: input.assigneeId ?? null, parentId: input.parentId ?? null, branch: input.branch ?? null, dueDate: input.dueDate ?? null, estimatePoints: input.estimatePoints ?? null, phaseId, pullRequestUrl: input.pullRequestUrl ?? null, pullRequestTitle: input.pullRequestTitle ?? null, pullRequestState: input.pullRequestState ?? null };
@@ -57,9 +50,9 @@ export class TaskApplicationService implements TaskService {
       await this.assertProjectAccess(repositories, context, existing.projectId);
       // Check field-level scopes when token has an explicit scope list
       const hasField = (keys: ReadonlySet<string>) => Object.keys(input).some((k) => keys.has(k));
-      if ("status" in input) this.assertScope(context, "task:update:status");
-      if (hasField(this.BRANCH_FIELDS)) this.assertScope(context, "task:update:branch");
-      if (hasField(this.META_FIELDS)) this.assertScope(context, "task:update:meta");
+      if ("status" in input) assertTokenScope(context, "task:update:status");
+      if (hasField(this.BRANCH_FIELDS)) assertTokenScope(context, "task:update:branch");
+      if (hasField(this.META_FIELDS)) assertTokenScope(context, "task:update:meta");
       if (input.status) {
         const project = await repositories.projects.findById(existing.projectId);
         if (!project) throw new NotFoundError("Project");
@@ -69,20 +62,7 @@ export class TaskApplicationService implements TaskService {
           const blockers = (await repositories.dependencies.listForTask(existing.id)).filter((dependency) => !resolutionStatuses.includes(dependency.status as (typeof resolutionStatuses)[number]));
           if (blockers.length) throw new ValidationError(`Task is blocked by incomplete dependencies: ${blockers.map((dependency) => `${dependency.projectKey}-${dependency.number} (${dependency.status})`).join(", ")}`);
         }
-        const reviewHandoff = project.agentWorkflow?.reviewHandoff ?? "READY_FOR_REVIEW";
-        if (input.status === reviewHandoff && context.actor.kind === "AGENT") {
-          if (input.runId) {
-            const handoff = await repositories.handoffs.findByRun(input.runId);
-            if (!handoff || handoff.taskId !== existing.id || handoff.status !== "PUBLISHED" || !handoff.branch || !handoff.headSha || !handoff.branchPublished || !handoff.pullRequestUrl || !handoff.pullRequestState) throw new ValidationError("Review handoff requires published branch, head SHA, and pull request evidence");
-          } else {
-            // Non-Smithy API clients may hand off an already-published task without a run.
-            // Require the durable task fields so an agent cannot bypass publication checks.
-            const branch = input.branch ?? existing.branch;
-            const pullRequestUrl = input.pullRequestUrl ?? existing.pullRequestUrl;
-            const pullRequestState = input.pullRequestState ?? existing.pullRequestState;
-            if (!branch || !pullRequestUrl || !pullRequestState) throw new ValidationError("Review handoff requires published branch, head SHA, and pull request evidence");
-          }
-        }
+        if (context.actor.kind === "AGENT") await this.assertAgentHandoff(repositories, context, project, existing, input);
       }
       await this.validateRelations(repositories, existing.projectId, taskId, input, existing.assigneeId);
       const { tags, dependencyIds, runId, ...fields } = input;
@@ -114,7 +94,7 @@ export class TaskApplicationService implements TaskService {
 
   async claimTask(context: ProjectContext, options?: { phaseId?: string | null; priority?: string; runId?: string | null }) {
     return this.unitOfWork.run(async (repositories) => {
-      this.assertScope(context, "task:claim");
+      assertTokenScope(context, "task:claim");
       const project = await this.assertProjectAccess(repositories, context);
       if (options?.runId && !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(options.runId)) throw new ValidationError("runId must be a valid UUID");
       const run = options?.runId ? await repositories.runs.findById(options.runId) : null;
@@ -201,7 +181,7 @@ export class TaskApplicationService implements TaskService {
 
   async delete(context: RequestContext, taskId: string) {
     return this.unitOfWork.run(async (repositories) => {
-      this.assertScope(context, "task:delete");
+      assertTokenScope(context, "task:delete");
       const task = await this.requireTask(repositories, taskId);
       await this.assertProjectAccess(repositories, context, task.projectId);
       await repositories.tasks.delete(taskId);
@@ -210,7 +190,7 @@ export class TaskApplicationService implements TaskService {
 
   async addUpdate(context: RequestContext, taskId: string, body: string): Promise<TaskUpdateEntity> {
     return this.unitOfWork.run(async (repositories) => {
-      this.assertScope(context, "task:update:notes");
+      assertTokenScope(context, "task:update:notes");
       const task = await this.requireTask(repositories, taskId);
       await this.assertProjectAccess(repositories, context, task.projectId);
       const now = this.now();
@@ -242,6 +222,28 @@ export class TaskApplicationService implements TaskService {
 
   private assertStatusAvailable(availableStatuses: TaskStatus[], status: TaskStatus) {
     if (!availableStatuses.includes(status)) throw new ValidationError(`Status ${status} is not available in this project`);
+  }
+
+  /** An agent handing work to review, or a fix to re-review, must prove it with its own running run. */
+  private async assertAgentHandoff(repositories: RepositorySet, context: RequestContext, project: ProjectEntity, existing: TaskEntity, input: TaskUpdateInput) {
+    const { reviewHandoff, reviewStart, reReview } = project.agentWorkflow ?? DEFAULT_AGENT_WORKFLOW;
+    if (input.status !== reviewHandoff && input.status !== reReview) return;
+    // Reviewers repeat the current status to start a re-review, and may start a review in a status that doubles as the re-review one.
+    if (input.status === existing.status || (input.status === reviewStart && existing.status === reviewHandoff)) return;
+    // Only the requesting run's evidence counts, so never fall back to another run of the same agent.
+    const boundRunId = context.actor.credentialRunId;
+    if (boundRunId && input.runId && input.runId.toLowerCase() !== boundRunId) throw new ValidationError(`Review handoff names run ${input.runId}, but this credential belongs to run ${boundRunId}. Use the credential's own runId, or leave it out.`);
+    const requestedRunId = boundRunId ?? input.runId?.toLowerCase();
+    const candidates = (await repositories.runs.listForTask(existing.id)).filter((item) => item.status === "RUNNING" && item.leaseOwner === context.actor.userId && ["IMPLEMENTATION", "FIX"].includes(item.kind) && (!requestedRunId || item.id === requestedRunId));
+    if (candidates.length > 1) throw new ValidationError(`Review handoff requires a runId because you have ${candidates.length} running runs on this task: ${candidates.map((item) => `${item.id} (${item.kind})`).join(", ")}. Send the runId of the run that did this work.`);
+    const run = candidates[0];
+    const required = "Review handoff requires published branch, head SHA, and pull request evidence";
+    if (!run) throw new ValidationError(`${required} from your own running IMPLEMENTATION or FIX run on this task. Create one with POST /api/tasks/${existing.id}/runs, claim it with POST /api/runs/:id/claim, and save a PUBLISHED handoff first.`);
+    const handoff = await repositories.handoffs.findByRun(run.id);
+    if (!handoff || handoff.status !== "PUBLISHED" || !handoff.branch || !handoff.headSha || !handoff.branchPublished || !handoff.pullRequestUrl || !handoff.pullRequestState) throw new ValidationError(`${required}. Save a PUBLISHED handoff with PUT /api/runs/${run.id}/handoff first.`);
+    const shown = { ...existing, ...input };
+    if (shown.branch !== handoff.branch || shown.pullRequestUrl !== handoff.pullRequestUrl || !shown.pullRequestTitle?.trim() || !shown.pullRequestState) throw new ValidationError(`Review handoff requires the task to show the branch and pull request URL, title, and state from the run's handoff. Save it again with PUT /api/runs/${run.id}/handoff, and do not change those fields in this request.`);
+    await assertHandoffProof(repositories, run.id, handoff.headSha);
   }
 
   private async requireTask(repositories: RepositorySet, taskId: string) { const task = await repositories.tasks.findById(taskId); if (!task) throw new NotFoundError("Task"); return task; }
