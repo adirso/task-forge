@@ -500,7 +500,7 @@ test("runner leaves task transitions to the assigned agent and explains the work
   assert.match(prompt, /PATCH \/api\/tasks\/00000000-0000-4000-8000-000000000064 with \{"status":"READY_FOR_REVIEW","runId":"run-backlog"\}/);
   assert.match(prompt, /commit all changes, push the existing task branch/);
   assert.match(prompt, /PUT \/api\/runs\/run-backlog\/handoff/);
-  assert.match(prompt, /Pull request details must be on the task before handoff/);
+  assert.match(prompt, /Pull request details must be on the task before handoff.*refuses the handoff for review or re-review without one\. Always include the pull-request title/);
   assert.match(prompt, /POST a CHANGED_FILES artifact for the pushed head SHA to \/api\/runs\/run-backlog\/artifacts/);
   assert.match(prompt, /cannot be handed off or approved without visual proof/);
   assert.match(prompt, /If you cannot capture a screenshot, do not hand off\. Request input .* leave the task in progress/);

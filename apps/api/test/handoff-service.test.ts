@@ -19,7 +19,7 @@ function setup(initial: Record<string, unknown> = {}) {
     activity: { record: async (event: any) => { state.activity.push(event); } },
   } as unknown as RepositorySet;
   const unit: UnitOfWork = { run: async (work) => work(repositories) };
-  return { state, service: new AgentHandoffApplicationService(unit, () => "2026-08-26T00:00:00.000Z") };
+  return { state, saved: () => saved, service: new AgentHandoffApplicationService(unit, () => "2026-08-26T00:00:00.000Z") };
 }
 
 test("a published handoff fills the task's pull request once", async () => {
@@ -33,16 +33,39 @@ test("a published handoff fills the task's pull request once", async () => {
   assert.deepEqual(state.activity, [{ projectId: "project-1", taskId: "task-1", actorId: "agent-1", action: "task.pull_request_recorded", metadata: { runId: "run-1", ...details } }]);
 });
 
-test("a published handoff without a title keeps it only for the same pull request, and never reopens a merge", async () => {
+test("a published handoff may leave the title out only for the same pull request, and never reopens a merge", async () => {
   const same = setup({ branch: "agent/task", pullRequestUrl: published.pullRequestUrl, pullRequestTitle: "Current title", pullRequestState: "MERGED" });
   await same.service.save(context, "run-1", { ...published, pullRequestTitle: null });
   assert.equal(same.state.task.pullRequestTitle, "Current title");
   assert.equal(same.state.task.pullRequestState, "MERGED");
   assert.equal(same.state.activity.length, 0);
-  const other = setup({ pullRequestUrl: "https://github.com/example/repo/pull/9", pullRequestTitle: "Old title", pullRequestState: "MERGED" });
-  await other.service.save(context, "run-1", { ...published, pullRequestTitle: null });
-  assert.equal(other.state.task.pullRequestTitle, null);
-  assert.equal(other.state.task.pullRequestState, "OPEN");
+  const other = { pullRequestUrl: "https://github.com/example/repo/pull/9", pullRequestTitle: "Old title", pullRequestState: "MERGED" };
+  for (const initial of [{}, other, { pullRequestUrl: published.pullRequestUrl, pullRequestTitle: " " }]) {
+    for (const pullRequestTitle of [null, "", "  "]) {
+      const { service, state, saved } = setup(initial);
+      const before = { ...state.task };
+      await assert.rejects(() => service.save(context, "run-1", { ...published, pullRequestTitle }), /requires pullRequestTitle/);
+      assert.equal(saved(), null);
+      assert.deepEqual(state.task, before);
+    }
+  }
+  const replaced = setup(other);
+  await replaced.service.save(context, "run-1", published);
+  assert.equal(replaced.state.task.pullRequestTitle, "Implement task");
+  assert.equal(replaced.state.task.pullRequestState, "OPEN");
+});
+
+test("publishing needs the branch permission, and a refusal changes neither record", async () => {
+  const limited = (...tokenScopes: string[]) => ({ actor: { userId: "agent-1", kind: "AGENT", role: "MEMBER", tokenScopes } }) as never;
+  const { service, state, saved } = setup();
+  const before = { ...state.task };
+  const pending = await service.save(limited("task:run"), "run-1", { ...published, status: "PENDING" });
+  await assert.rejects(() => service.save(limited("task:run"), "run-1", published), /'task:update:branch'/);
+  assert.equal(saved(), pending);
+  assert.deepEqual(state.task, before);
+  assert.equal(state.activity.length, 0);
+  await service.save(limited("task:run", "task:update:branch"), "run-1", published);
+  assert.equal(state.task.pullRequestUrl, published.pullRequestUrl);
 });
 
 test("handoff checkpoints are idempotent and validate publication evidence", async () => {

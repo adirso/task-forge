@@ -1266,7 +1266,7 @@ test("FIX_NEEDED invalidates same-head approvals and requires a fresh eligible q
   const configured = await app.inject({ method: "PATCH", url: `/api/projects/${invalidationProjectId}`, headers: { authorization: `Bearer ${jwtToken}` }, payload: { reviewPolicy: { requireIndependentReview: true, requiredReviewerCount: 2, allowedReviewerAgentIds: [reviewerOneId, reviewerTwoId] } } });
   assert.equal(configured.statusCode, 200, configured.body);
   const issueToken = async (userId: string, name: string) => {
-    const issued = await app.inject({ method: "POST", url: `/api/users/${userId}/tokens`, headers: { authorization: `Bearer ${jwtToken}` }, payload: { name, permissions: ["task:gate:approve", "task:run"] } });
+    const issued = await app.inject({ method: "POST", url: `/api/users/${userId}/tokens`, headers: { authorization: `Bearer ${jwtToken}` }, payload: { name, permissions: ["task:gate:approve", "task:run", "task:update:branch"] } });
     assert.equal(issued.statusCode, 201, issued.body);
     return issued.json().token as string;
   };
@@ -1824,70 +1824,116 @@ test("handoff checkpoints survive repeated API access and gate agent review read
   assert.equal(retainedEvidence.json().handoff.headSha, "a".repeat(40));
   const artifact = (type: string, metadata: object, mediaType = "application/json") => app.inject({ method: "POST", url: `/api/runs/${runId}/artifacts`, headers: { authorization: `Bearer ${jwtToken}` }, payload: { type, name: type, headSha: "a".repeat(40), mediaType, data: Buffer.from(JSON.stringify(metadata)).toString("base64"), metadata } });
   assert.equal((await artifact("CHANGED_FILES", { files: ["apps/api/src/app.ts"] })).statusCode, 201);
+  const claimed = await app.inject({ method: "POST", url: `/api/runs/${runId}/claim`, headers: { authorization: `Bearer ${agentToken}` }, payload: { leaseMs: 60_000 } });
+  assert.equal(claimed.statusCode, 200, claimed.body);
   const ready = await app.inject({ method: "PATCH", url: `/api/tasks/${id}`, headers: { authorization: `Bearer ${agentToken}` }, payload: { status: "READY_FOR_REVIEW", runId } });
   assert.equal(ready.statusCode, 200, ready.body);
 });
 
+async function startHandoffRun(title: string, { project = projectId, status = "IN_PROGRESS", kind = "IMPLEMENTATION", handoffStatus = "READY_FOR_REVIEW" } = {}) {
+  const created = await app.inject({ method: "POST", url: `/api/projects/${project}/tasks`, headers: { authorization: `Bearer ${jwtToken}` }, payload: { title, status, assigneeId: agentId } });
+  assert.equal(created.statusCode, 201, created.body);
+  const id = created.json().task.id as string;
+  const started = await app.inject({ method: "POST", url: `/api/tasks/${id}/runs`, headers: { authorization: `Bearer ${jwtToken}` }, payload: { kind } });
+  const runId = started.json().run.id as string;
+  const claimed = await app.inject({ method: "POST", url: `/api/runs/${runId}/claim`, headers: { authorization: `Bearer ${agentToken}` }, payload: { leaseMs: 60_000 } });
+  assert.equal(claimed.statusCode, 200, claimed.body);
+  const issued = await app.inject({ method: "POST", url: `/api/runs/${runId}/credential`, headers: { authorization: `Bearer ${agentToken}` } });
+  const token = issued.json().credential?.token ?? issued.json().token;
+  const as = (method: "GET" | "PUT" | "POST" | "PATCH", url: string, payload?: object) => app.inject({ method, url, headers: { authorization: `Bearer ${token}` }, ...(payload ? { payload } : {}) });
+  return {
+    id, runId, as,
+    publish: (headSha: string) => as("PUT", `/api/runs/${runId}/handoff`, { branch: "agent/proof", headSha, branchPublished: true, pullRequestUrl: "https://github.com/example/repo/pull/153", pullRequestTitle: "Proof", pullRequestState: "OPEN", status: "PUBLISHED" }),
+    files: async (headSha: string, files: string[]) => { const response = await as("POST", `/api/runs/${runId}/artifacts`, { type: "CHANGED_FILES", name: "Changed files", headSha, mediaType: "application/json", data: Buffer.from(JSON.stringify(files)).toString("base64"), metadata: { files } }); assert.equal(response.statusCode, 201, response.body); },
+    capture: async (headSha: string, stage: string) => { const response = await as("POST", `/api/runs/${runId}/artifacts`, { type: "SCREENSHOT", name: "Settings", headSha, mediaType: "image/png", data: Buffer.from(stage).toString("base64"), metadata: { stage } }); assert.equal(response.statusCode, 201, response.body); },
+    handOff: (named: string | null = runId) => as("PATCH", `/api/tasks/${id}`, { status: handoffStatus, ...(named ? { runId: named } : {}) }),
+  }
+}
+
+async function assertRefused(response: Promise<{ statusCode: number; json: () => { error: string } }>, ...reasons: RegExp[]) { const result = await response; assert.equal(result.statusCode, 400); for (const reason of reasons) assert.match(result.json().error, reason); }
+
 test("agents need a pull request and, for UI changes, screenshots to hand off", async () => {
-  const start = async (title: string) => {
-    const created = await app.inject({ method: "POST", url: `/api/projects/${projectId}/tasks`, headers: { authorization: `Bearer ${jwtToken}` }, payload: { title, status: "IN_PROGRESS", assigneeId: agentId } });
-    assert.equal(created.statusCode, 201, created.body);
-    const id = created.json().task.id as string;
-    const started = await app.inject({ method: "POST", url: `/api/tasks/${id}/runs`, headers: { authorization: `Bearer ${jwtToken}` }, payload: { kind: "IMPLEMENTATION" } });
-    const runId = started.json().run.id as string;
-    const claimed = await app.inject({ method: "POST", url: `/api/runs/${runId}/claim`, headers: { authorization: `Bearer ${agentToken}` }, payload: { leaseMs: 60_000 } });
-    assert.equal(claimed.statusCode, 200, claimed.body);
-    const issued = await app.inject({ method: "POST", url: `/api/runs/${runId}/credential`, headers: { authorization: `Bearer ${agentToken}` } });
-    const token = issued.json().credential?.token ?? issued.json().token;
-    const as = (method: "GET" | "PUT" | "POST" | "PATCH", url: string, payload?: object) => app.inject({ method, url, headers: { authorization: `Bearer ${token}` }, ...(payload ? { payload } : {}) });
-    return {
-      id, runId, as,
-      publish: (headSha: string) => as("PUT", `/api/runs/${runId}/handoff`, { branch: "agent/proof", headSha, branchPublished: true, pullRequestUrl: "https://github.com/example/repo/pull/153", pullRequestTitle: "Proof", pullRequestState: "OPEN", status: "PUBLISHED" }),
-      files: async (headSha: string, files: string[]) => { const response = await as("POST", `/api/runs/${runId}/artifacts`, { type: "CHANGED_FILES", name: "Changed files", headSha, mediaType: "application/json", data: Buffer.from(JSON.stringify(files)).toString("base64"), metadata: { files } }); assert.equal(response.statusCode, 201, response.body); },
-      capture: async (headSha: string, stage: string) => { const response = await as("POST", `/api/runs/${runId}/artifacts`, { type: "SCREENSHOT", name: "Settings", headSha, mediaType: "image/png", data: Buffer.from(stage).toString("base64"), metadata: { stage } }); assert.equal(response.statusCode, 201, response.body); },
-      handOff: (named: string | null = runId) => as("PATCH", `/api/tasks/${id}`, { status: "READY_FOR_REVIEW", ...(named ? { runId: named } : {}) }),
-    };
-  };
-  const refused = async (response: Promise<{ statusCode: number; json: () => { error: string } }>, ...reasons: RegExp[]) => { const result = await response; assert.equal(result.statusCode, 400); for (const reason of reasons) assert.match(result.json().error, reason); };
   const [first, second] = ["1".repeat(40), "2".repeat(40)] as const;
 
-  const ui = await start("UI handoff");
-  await refused(ui.handOff(), /pull request evidence/, /PUBLISHED handoff/);
+  const ui = await startHandoffRun("UI handoff");
+  await assertRefused(ui.handOff(), /pull request evidence/, /PUBLISHED handoff/);
   // Typing the pull request onto the task does not stand in for the run's handoff.
   assert.equal((await ui.as("PATCH", `/api/tasks/${ui.id}`, { branch: "agent/proof", pullRequestUrl: "https://github.com/example/repo/pull/1", pullRequestState: "OPEN" })).statusCode, 200);
-  await refused(ui.handOff(null), /PUBLISHED handoff/);
+  await assertRefused(ui.handOff(null), /PUBLISHED handoff/);
   assert.equal((await ui.publish(first)).statusCode, 200);
   assert.equal((await ui.publish(first)).statusCode, 200);
   const shown = (await ui.as("GET", `/api/tasks/${ui.id}`)).json().task;
   assert.deepEqual([shown.branch, shown.pullRequestUrl, shown.pullRequestTitle, shown.pullRequestState], ["agent/proof", "https://github.com/example/repo/pull/153", "Proof", "OPEN"]);
   assert.equal((await db.prepare("SELECT id FROM activity WHERE task_id = ? AND action = 'task.pull_request_recorded'").all(ui.id)).length, 1);
 
-  await refused(ui.handOff(), /CHANGED_FILES artifact/);
+  await assertRefused(ui.handOff(), /CHANGED_FILES artifact/);
   await ui.files(first, ["apps/web/src/lib/api.ts"]);
-  await refused(ui.handOff(), /"before" capture/, /"after" capture/);
+  await assertRefused(ui.handOff(), /"before" capture/, /"after" capture/);
   await ui.capture(first, "AFTER");
-  await refused(ui.handOff(), /Missing: a "before" capture of the original UI\./);
+  await assertRefused(ui.handOff(), /Missing: a "before" capture of the original UI\./);
   await ui.capture(first, "BEFORE");
   // A new commit needs its own evidence.
   assert.equal((await ui.publish(second)).statusCode, 200);
-  await refused(ui.handOff(), /CHANGED_FILES artifact/);
+  await assertRefused(ui.handOff(), /CHANGED_FILES artifact/);
   await ui.files(second, ["apps/web/src/lib/api.ts"]);
-  await refused(ui.handOff(), /"before" capture/);
+  await assertRefused(ui.handOff(), /"before" capture/);
   await ui.capture(second, "BEFORE");
   await ui.capture(second, "AFTER");
   const accepted = await ui.handOff();
   assert.equal(accepted.statusCode, 200, accepted.body);
 
-  const backend = await start("Backend handoff");
+  const backend = await startHandoffRun("Backend handoff");
   assert.equal((await backend.publish(first)).statusCode, 200);
   await backend.files(first, ["apps/api/src/app.ts", "docs/API.md"]);
   // Leaving the run out still checks the agent's active run.
   assert.equal((await backend.handOff(null)).statusCode, 200);
 
-  const byHand = await start("Moved by a person");
-  await refused(byHand.handOff(ui.runId), /PUBLISHED handoff/);
+  const byHand = await startHandoffRun("Moved by a person");
+  await assertRefused(byHand.handOff(ui.runId), /PUBLISHED handoff/);
   const moved = await app.inject({ method: "PATCH", url: `/api/tasks/${byHand.id}`, headers: { authorization: `Bearer ${jwtToken}` }, payload: { status: "READY_FOR_REVIEW" } });
   assert.equal(moved.statusCode, 200, moved.body);
+});
+
+test("an agent without its own running run cannot hand off by naming a pull request", async () => {
+  const work = await startHandoffRun("Handed off without a run");
+  assert.equal((await work.publish("3".repeat(40))).statusCode, 200);
+  await work.files("3".repeat(40), ["apps/api/src/app.ts"]);
+  // Changing the task's pull request in the handoff request would undo what the run published.
+  await assertRefused(work.as("PATCH", `/api/tasks/${work.id}`, { status: "READY_FOR_REVIEW", pullRequestTitle: null }), /branch and pull request URL, title, and state/);
+  await db.prepare("UPDATE agent_runs SET status = 'SUCCEEDED', lease_owner = NULL WHERE id = ?").run(work.runId);
+  const patch = (token: string, payload: object) => app.inject({ method: "PATCH", url: `/api/tasks/${work.id}`, headers: { authorization: `Bearer ${token}` }, payload });
+  const supplied = { branch: "agent/proof", pullRequestUrl: "https://github.com/example/repo/pull/153", pullRequestTitle: "Proof", pullRequestState: "OPEN" };
+  for (const status of ["READY_FOR_REVIEW", "RE_REVIEW"]) {
+    for (const extra of [{}, supplied, { runId: work.runId }]) await assertRefused(patch(agentToken, { status, ...extra }), /your own running IMPLEMENTATION or FIX run/);
+  }
+  assert.equal((await patch(jwtToken, { status: "RE_REVIEW" })).statusCode, 200);
+  // A reviewer starts a re-review by repeating the current status.
+  assert.equal((await patch(agentToken, { status: "RE_REVIEW" })).statusCode, 200);
+  assert.equal((await patch(jwtToken, { status: "DONE" })).statusCode, 200);
+});
+
+test("a fix needs the same proof before re-review, in the project's own workflow too", async () => {
+  const created = await app.inject({ method: "POST", url: "/api/projects", headers: { authorization: `Bearer ${jwtToken}` }, payload: { key: `RR${randomUUID().slice(0, 4)}`, name: "Custom re-review", description: "" } });
+  assert.equal(created.statusCode, 201, created.body);
+  const project = created.json().project.id as string;
+  assert.equal((await app.inject({ method: "POST", url: `/api/projects/${project}/members`, headers: { authorization: `Bearer ${jwtToken}` }, payload: { userId: agentId, role: "MEMBER" } })).statusCode, 204);
+  const configured = await app.inject({ method: "PATCH", url: `/api/projects/${project}`, headers: { authorization: `Bearer ${jwtToken}` }, payload: { agentWorkflow: { implementationQueue: "TODO", implementationStart: "IN_PROGRESS", reviewHandoff: "READY_FOR_REVIEW", reviewStart: "IN_REVIEW", approved: "APPROVED", fixNeeded: "FIX_NEEDED", fixStart: "FIX_IN_PROGRESS", reReview: "PENDING_DECISION" } } });
+  assert.equal(configured.statusCode, 200, configured.body);
+  const headSha = "4".repeat(40);
+  for (const options of [{ handoffStatus: "RE_REVIEW" }, { project, handoffStatus: "PENDING_DECISION" }]) {
+    const fix = await startHandoffRun("Fix handoff", { status: "FIX_IN_PROGRESS", kind: "FIX", ...options });
+    await assertRefused(fix.handOff(), /PUBLISHED handoff/);
+    assert.equal((await fix.publish(headSha)).statusCode, 200);
+    await assertRefused(fix.handOff(), /CHANGED_FILES artifact/);
+    await fix.files(headSha, ["apps/web/src/lib/api.ts"]);
+    await assertRefused(fix.handOff(), /"before" capture/, /"after" capture/);
+    await fix.capture(headSha, "BEFORE");
+    await fix.capture(headSha, "AFTER");
+    const accepted = await fix.handOff();
+    assert.equal(accepted.statusCode, 200, accepted.body);
+    assert.equal(accepted.json().task.status, options.handoffStatus);
+    assert.equal((await app.inject({ method: "PATCH", url: `/api/tasks/${fix.id}`, headers: { authorization: `Bearer ${jwtToken}` }, payload: { status: "DONE" } })).statusCode, 200);
+  }
 });
 
 test("delivery monitor task checkpoint is project-authorized and observable", async () => {

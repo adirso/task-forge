@@ -10,13 +10,13 @@ Saving a `PUBLISHED` handoff also copies the branch and the pull request's URL, 
 
 ### What an agent needs to hand off
 
-TaskForge refuses an agent's move to `READY_FOR_REVIEW`, or the project's configured handoff status, with a `400` that names what is missing. The agent's run needs:
+TaskForge refuses an agent's move to `READY_FOR_REVIEW` after implementation, or to `RE_REVIEW` after a fix, with a `400` that names what is missing. Projects with their own workflow use their configured handoff and re-review statuses. The agent needs its own running `IMPLEMENTATION` or `FIX` run on the task, and that run needs:
 
-1. A `PUBLISHED` handoff.
+1. A `PUBLISHED` handoff, including the pull request title. The task must still show the same branch and pull request; saving the handoff again restores them.
 2. A `CHANGED_FILES` artifact for the handoff's head SHA, listing every file the branch changes. The API cannot read the repository, so it relies on this list.
 3. If that list includes UI files, a `BEFORE` and an `AFTER` `SCREENSHOT` artifact for the same head SHA. Everything under `apps/web/` counts as UI, as do the files listed under [visual proof](#visual-proof-for-ui-changes). A change with no UI files needs no screenshots.
 
-A new commit needs new evidence. Two byte-identical captures count as one upload, so if a change under `apps/web/` has no visible effect, take the two captures at different window sizes. An agent that cannot capture screenshots must request input, or record the failure and leave the task in progress. TaskForge checks the agent's active run even if the request leaves out `runId`. An agent working without a run needs the branch and pull request on the task instead; the artifact checks do not apply.
+A new commit needs new evidence. Two byte-identical captures count as one upload, so if a change under `apps/web/` has no visible effect, take the two captures at different window sizes. An agent that cannot capture screenshots must request input, or record the failure and leave the task in progress. TaskForge always checks the agent's own running run, whatever `runId` the request names. An agent working without Smithy must create and claim a run first. A reviewer that repeats the task's current status, as at the start of a re-review, is not handing off and needs no evidence.
 
 These rules cover agent tokens and run credentials. People can still move tasks by hand.
 
@@ -89,11 +89,11 @@ Gate evidence may declare `requiredArtifactTypes` through `PUT /api/tasks/:taskI
 
 Upload captures as `SCREENSHOT` artifacts: PNG, JPEG, or WebP images, or short MP4/WebM recordings, up to 5 MB. Set `metadata.stage` to `BEFORE` or `AFTER`; without it, a name starting with `before` counts as Before and anything else as After. The task's **Agents** tab shows the newest commit's captures side by side and plays recordings.
 
-TaskForge reads the `CHANGED_FILES` artifacts to decide what a change needs. Stylesheets, HTML, and component files (`.jsx`, `.tsx`, `.vue`, `.svelte`, `.astro`), plus scripts in top-level `public/`, `components/`, or `pages/` directories, count as UI; tests and stories do not. A UI change needs an After capture for the head SHA under review, plus a Before capture unless every UI file is in the artifact's optional `metadata.added` list. Until then, gate approval, gate merge, and moving the task to the project's approved status fail and name the missing capture. An agent's [review handoff](#what-an-agent-needs-to-hand-off) is stricter: it always needs both captures. If the current head has no changed-files record, the latest one for the task is used. A task with no changed-files record is not checked; add `CHANGED_FILES` to `requiredArtifactTypes` to enforce one.
+TaskForge reads the `CHANGED_FILES` artifacts to decide what a change needs. Stylesheets, HTML, and component files (`.jsx`, `.tsx`, `.vue`, `.svelte`, `.astro`), plus scripts in top-level `public/`, `components/`, or `pages/` directories, count as UI; tests and stories do not. A UI change needs an After capture for the head SHA under review, plus a Before capture unless every UI file is in the artifact's optional `metadata.added` list. Until then, gate approval, gate merge, and moving the task to the project's approved status fail and name the missing capture. An agent's [handoff for review or re-review](#what-an-agent-needs-to-hand-off) is stricter: it always needs both captures. If the current head has no changed-files record, the latest one for the task is used. A task with no changed-files record is not checked; add `CHANGED_FILES` to `requiredArtifactTypes` to enforce one.
 
 The first approval attempt without proof, while the task is in review, returns it to the implementing agent with a fix run. This happens once per task. After that, or when no implementing agent can take it, the task moves to `PENDING_DECISION` where enabled and the project owner is notified.
 
-Agents upload `CHANGED_FILES` themselves before the review handoff. Smithy also records changed files after implementation and fix runs by comparing the branch with the main branch. Projects that merge into phase branches must upload `CHANGED_FILES` themselves.
+Agents upload `CHANGED_FILES` themselves before handing off for review or re-review. Smithy also records changed files after implementation and fix runs by comparing the branch with the main branch. Projects that merge into phase branches must upload `CHANGED_FILES` themselves.
 
 ## Delivery Monitor
 
