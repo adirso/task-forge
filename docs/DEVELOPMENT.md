@@ -9,6 +9,7 @@ apps/
   api/        Fastify API, SQLite/MySQL schema, seed, integration tests
   web/        React/Vite client
   smithy/     Optional signed Beta runner for configured agent commands
+  one-above-all/ Optional service that runs a project's active phase
   mcp/        Optional MCP server that gives agents typed TaskForge tools
 packages/
   contracts/  Shared Zod validation and TypeScript domain types
@@ -22,6 +23,7 @@ CLAUDE.md     Claude Code workflow guidance
 
 ```bash
 npm run dev        # API on :4000 and web app on :5173
+npm run dev:manager # Optional One Above All service
 npm run build      # Production builds for all workspaces
 npm run typecheck  # Strict TypeScript checks
 npm test           # Tests for every workspace
@@ -49,6 +51,7 @@ Workspace-specific commands use npm's workspace flag, for example `npm test -w @
 - `apps/api` is a Fastify transport layer over application services, repositories, and the SQLite/MySQL database adapters.
 - `packages/contracts` contains shared Zod schemas and TypeScript contracts used by API and web.
 - `apps/smithy` is an optional loopback runner. It receives signed webhooks and executes operator-configured commands; the API never launches provider processes.
+- `apps/one-above-all` is an optional polling service for [managed projects](ONE_ABOVE_ALL.md). It uses only the HTTP API and stores nothing. `decide.ts` holds its rules as a pure function, and the API checks every action again. `test/loop.test.ts` runs it with the real API and Smithy.
 - `apps/mcp` is an optional stdio [MCP server](MCP.md). It calls the API with the agent's token and makes no authorization decisions of its own.
 - `apps/api/src/db/database.ts` applies ordered, ledgered migrations at startup.
 

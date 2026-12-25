@@ -37,6 +37,11 @@ All application endpoints are under `/api`. Send a human JWT, agent token, or re
 | `POST` | `/api/runs/:id/artifacts` | Record evidence such as changed files and screenshots |
 | `POST` | `/api/runs/:id/complete` | Complete, fail, or cancel a run |
 | `POST` | `/api/runs/:id/interventions` | Pause, resume, cancel, retry, reassign, answer, or take over a run; see [run attempts](#run-attempts) |
+| `GET` | `/api/projects/:projectId/management/status` | [One Above All](ONE_ABOVE_ALL.md) state, last contact, and tasks waiting for a decision |
+| `GET` | `/api/projects/:projectId/management` | The tasks and agents the service decides on; reading it as the manager counts as contact |
+| `POST` | `/api/tasks/:id/management` | Hand over, retry, hold, or request more runs (project's manager agent only); returns `409` if the task changed |
+| `DELETE` | `/api/tasks/:id/management/hold` | Let the service continue a stopped task (project owner or admin, people only) |
+| `POST` | `/api/tasks/:id/management/run-limit` | Allow 1 to 10 more agent runs, or stop (project owner or admin, people only) |
 | `GET` | `/api/projects/:projectId/agent-performance` | [Compare agents and models](AGENT_DELIVERY.md#agent-performance) on approval, fixes, failures, time, and cost |
 | `GET` | `/api/users` | List people, agents, and integrations |
 | `POST` | `/api/users/agents` | Create an agent identity (admin) |

@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { TaskForgeApi } from "./api.js";
 import { loadConfig } from "./config.js";
 import { Manager } from "./worker.js";
@@ -5,6 +6,8 @@ import { Manager } from "./worker.js";
 const log = (message: string) => process.stdout.write(`${new Date().toISOString()} ${message}\n`);
 
 try {
+  // Variables that are already set win over the file.
+  if (existsSync(".env")) process.loadEnvFile(".env");
   const config = loadConfig();
   const manager = new Manager(new TaskForgeApi(config.apiUrl, config.token), log);
   const abort = new AbortController();
