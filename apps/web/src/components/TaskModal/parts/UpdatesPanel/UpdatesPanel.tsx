@@ -89,6 +89,8 @@ function activityLabel(action: string, metadata: Record<string, unknown>): strin
     case "task.fix_escalated": return "triggered an escalated fix run";
     case "task.fix_escalation_fallback": return "requested a fix that could not be escalated";
     case "task.note_added": return "posted an update";
+    case "task.agent_runs_granted": return `allowed ${String(metadata.additionalRuns)} more agent ${Number(metadata.additionalRuns) === 1 ? "run" : "runs"} (limit ${String(metadata.newLimit)})`;
+    case "task.agent_runs_declined": return "declined more agent runs";
     case "task.agent_cycle_forced": return `authorized one additional agent cycle (${String(metadata.priorCount)} → limit ${String(metadata.newLimit)})`;
     case "agent_plan.proposed": return `proposed implementation plan v${String(metadata.version)}`;
     case "agent_plan.approved": return `approved implementation plan v${String(metadata.version)}`;

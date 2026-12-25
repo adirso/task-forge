@@ -63,6 +63,90 @@ export const projectEscalationPolicySchema = z.object({
   afterFixRequests: z.number().int().min(1).max(10),
 }).refine((policy) => policy.agentId !== null || policy.model !== null, { message: "Choose an escalation agent, a model, or both" });
 export type ProjectEscalationPolicy = z.infer<typeof projectEscalationPolicySchema>;
+/** Opt-in: the One Above All service hands this project's active phase to these agents. Fixes return to the implementer and re-reviews to the reviewer. */
+export const projectManagementPolicySchema = z.object({
+  /** The agent identity the service signs in with; it assigns work but never does it. */
+  managerAgentId: z.string().uuid(),
+  implementerAgentId: z.string().uuid(),
+  reviewerAgentId: z.string().uuid(),
+  maxActiveTasks: z.number().int().min(1).max(10).default(1),
+}).refine((policy) => new Set([policy.managerAgentId, policy.implementerAgentId, policy.reviewerAgentId]).size === 3, { message: "The manager, implementer, and reviewer must be three different agents" });
+export type ProjectManagementPolicy = z.infer<typeof projectManagementPolicySchema>;
+/** What the manager saw when it decided, so an edit made since then wins. */
+const managementExpectation = { expectedStatus: taskStatusSchema, expectedAssigneeId: z.string().uuid().nullable() };
+export const taskManagementActionSchema = z.discriminatedUnion("action", [
+  z.object({ action: z.literal("DISPATCH"), ...managementExpectation }),
+  /** Restart the task's latest run, which must have failed with attempts left. */
+  z.object({ action: z.literal("RETRY"), ...managementExpectation, runId: z.string().uuid() }),
+  /** Stop managing the task until a person lets it continue or moves it. With `waitForAgent` it only alerts, and work continues once the agent is back. */
+  z.object({ action: z.literal("HOLD"), ...managementExpectation, reason: z.string().trim().min(1).max(500), waitForAgent: z.boolean().optional() }),
+  /** Hold a task that has used all its agent runs and ask the owner for more. */
+  z.object({ action: z.literal("REQUEST_RUNS"), ...managementExpectation }),
+]);
+/** The owner's answer to a request for more runs. The hold id makes repeating it harmless. */
+export const runLimitDecisionSchema = z.object({ holdId: z.string().uuid(), approve: z.boolean(), additionalRuns: z.number().int().min(1).max(10).default(2) });
+export type RunLimitDecision = z.infer<typeof runLimitDecisionSchema>;
+export type TaskManagementAction = z.infer<typeof taskManagementActionSchema>;
+export type ManagementRole = "IMPLEMENTER" | "REVIEWER";
+/** The hand-over a task is waiting for, already resolved to an agent. */
+export interface ManagementStep { role: ManagementRole; kind: "IMPLEMENTATION" | "REVIEW" | "FIX" | "RE_REVIEW"; agentId: string }
+export interface ManagementDispatch { role: ManagementRole; agentId: string; dispatchedAt: string }
+/** Why a task needs more agent runs than its limit allows. */
+export interface RunLimitRequest { runCount: number; runLimit: number; fixRounds: number; nextKind: ManagementStep["kind"]; findings: string[] }
+export interface ManagementHold {
+  id: string;
+  /** AGENT_WAIT is only an alert: the task continues by itself when its agent is available again. */
+  kind: "STUCK" | "AGENT_WAIT" | "RUN_LIMIT";
+  reason: string;
+  heldAt: string;
+  /** Set once the owner declined more runs. */
+  stoppedAt: string | null;
+  request: RunLimitRequest | null;
+}
+export interface ManagementTask {
+  id: string;
+  number: number;
+  title: string;
+  status: z.infer<typeof taskStatusSchema>;
+  priority: z.infer<typeof taskPrioritySchema>;
+  position: number;
+  assigneeId: string | null;
+  assigneeKind: UserKind | null;
+  /** Uses one of the project's active-task places. */
+  active: boolean;
+  blockedBy: string[];
+  runCount: number;
+  runLimit: number;
+  /** Null while an agent is working, a person has the task, or the status needs no hand-over. */
+  next: ManagementStep | null;
+  /** The hand-over already made for the current status and assignee. */
+  dispatch: ManagementDispatch | null;
+  /** Set while the task needs a person. The manager leaves it alone, unless it only waits for an agent. */
+  hold: ManagementHold | null;
+  latestRun: { id: string; kind: ManagementStep["kind"]; status: "PENDING" | "RUNNING" | "SUCCEEDED" | "FAILED" | "CANCELLED"; controlState: AgentRunControlState; agentId: string | null; attemptCount: number; maxAttempts: number; createdAt: string; updatedAt: string; completedAt: string | null } | null;
+}
+export interface ManagementAgent { id: string; name: string; unavailableReason: string | null; busyTasks: number; maxConcurrency: number | null }
+/** Everything the One Above All service needs to decide its next actions for one project. */
+export interface ManagementSnapshot {
+  serverTime: string;
+  project: { id: string; key: string; name: string };
+  policy: ProjectManagementPolicy;
+  workflow: AgentWorkflow;
+  activePhase: { id: string; number: number } | null;
+  agents: ManagementAgent[];
+  /** Unfinished tasks of the active phase, in the order they should be started. */
+  tasks: ManagementTask[];
+}
+/** How One Above All is doing in one project, for the people who can see it. */
+export interface ManagementStatus {
+  serverTime: string;
+  /** NOT_CONNECTED once the service has been silent for a minute. */
+  state: "RUNNING" | "NEEDS_ATTENTION" | "NOT_CONNECTED";
+  lastSeenAt: string | null;
+  activePhase: { id: string; number: number } | null;
+  /** Tasks of the active phase that need a person, including those the owner stopped. */
+  holds: Array<{ taskId: string; hold: ManagementHold }>;
+}
 export const agentRunModelSchema = z.object({
   model: z.string().trim().min(1).max(120).nullable(),
   controlVersion: z.number().int().nonnegative(),
@@ -418,6 +502,7 @@ export const projectUpdateSchema = projectCreateSchema.omit({ key: true, sourceP
   dependencyResolutionStatuses: dependencyResolutionStatusesSchema.optional(),
   reviewPolicy: projectReviewPolicySchema.optional(),
   escalationPolicy: projectEscalationPolicySchema.nullable().optional(),
+  managementPolicy: projectManagementPolicySchema.nullable().optional(),
 });
 export const projectOrderSchema = z.object({ projectIds: z.array(z.string().uuid()).min(1).max(500) });
 export const PROJECT_ARCHIVE_FILTERS = ["active", "archived", "all"] as const;
@@ -577,6 +662,7 @@ export const TOKEN_SCOPES = [
   "phase:manage",
   "automation:manage",
   "notification:manage",
+  "task:orchestrate",
 ] as const;
 export type TokenScope = typeof TOKEN_SCOPES[number];
 
@@ -731,6 +817,8 @@ export interface Project {
   reviewPolicy: ProjectReviewPolicy;
   /** Null while escalation is off (the default). */
   escalationPolicy?: ProjectEscalationPolicy | null;
+  /** Null while the project is not managed by One Above All (the default). */
+  managementPolicy?: ProjectManagementPolicy | null;
   ownerId: string;
   /** ISO timestamp when the project was archived; null while active. */
   archivedAt?: string | null;
@@ -934,7 +1022,7 @@ export interface AlertDelivery {
   updatedAt: string;
 }
 
-export type InboxItemType = "AGENT_QUESTION" | "PLAN_APPROVAL" | "MERGE_DECISION" | "PENDING_DECISION" | "FAILED_RUN";
+export type InboxItemType = "AGENT_QUESTION" | "PLAN_APPROVAL" | "MERGE_DECISION" | "PENDING_DECISION" | "RUN_LIMIT_REQUEST" | "TASK_STUCK" | "FAILED_RUN";
 
 export interface InboxItem {
   id: string;
@@ -953,6 +1041,10 @@ export interface InboxItem {
   /** Set for run-backed items, so a question can be answered in place. */
   runId: string | null;
   controlVersion: number | null;
+  /** Set for RUN_LIMIT_REQUEST. */
+  runLimitRequest?: RunLimitRequest & { holdId: string };
+  /** Set for a TASK_STUCK alert that ends by itself once an agent is available again. */
+  waitsForAgent?: true;
 }
 
 export interface TaskSearchResult extends Task {

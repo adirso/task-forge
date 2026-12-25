@@ -9,7 +9,8 @@ import { AutomationEngine, AutomationFailureError } from "./automation-service.j
 import { decideFixEscalation, recordFixEscalation } from "./fix-escalation.js";
 import { createFixRun } from "./run-service.js";
 import { assertHandoffProof, assertVisualProofForTask, withVisualProofRequest } from "./visual-proof.js";
-import { enqueueTaskStatusWebhook } from "./transition-effects.js";
+import { managedHandOverRole, recordHandOver } from "./managed-hand-over.js";
+import { enqueueTaskAssignedWebhook, enqueueTaskStatusWebhook } from "./transition-effects.js";
 
 export class TaskApplicationService implements TaskService {
   constructor(private readonly unitOfWork: UnitOfWork, private readonly now: () => string = () => new Date().toISOString(), private readonly newId: () => string = randomUUID, private readonly automationEngine = new AutomationEngine()) {}
@@ -39,7 +40,7 @@ export class TaskApplicationService implements TaskService {
       await repositories.activity.record({ projectId: task.projectId, taskId: task.id, actorId: context.actor.userId, action: "task.created", metadata: { title: task.title } });
       if (task.assigneeId && task.assigneeId !== context.actor.userId) await this.notify(repositories, task.assigneeId, task, context, "TASK_ASSIGNED", "Task assigned to you");
       const automated = await this.automationEngine.apply(repositories, context, null, task, "TASK_CREATED");
-      if (automated.assigneeId && automated.assigneeId !== context.actor.userId) await this.enqueueAssignmentWebhook(repositories, automated, context);
+      if (automated.assigneeId && automated.assigneeId !== context.actor.userId) await enqueueTaskAssignedWebhook(repositories, automated, context, this.newId, this.now);
       return repositories.tasks.findById ? await repositories.tasks.findById(automated.id) ?? automated : automated;
     }, (error) => this.persistAutomationFailure(error));
   }
@@ -86,7 +87,11 @@ export class TaskApplicationService implements TaskService {
         await enqueueTaskStatusWebhook(repositories, escalated.task, existing.status, context, escalated.runId, this.newId, this.now);
         return await repositories.tasks.findById(automated.id) ?? escalated.task;
       }
-      if (assigneeChanged && input.assigneeId && input.assigneeId !== context.actor.userId) await this.enqueueAssignmentWebhook(repositories, { ...task, assigneeId: input.assigneeId }, context);
+      const reassigned = automated.assigneeId !== existing.assigneeId;
+      const managedRole = automated.status !== existing.status || reassigned ? await managedHandOverRole(repositories, await repositories.projects.findById(existing.projectId), automated) : null;
+      if (managedRole && !reassigned) return await repositories.tasks.findById(automated.id) ?? automated;
+      if (managedRole && automated.assigneeId !== context.actor.userId) await recordHandOver(repositories, automated, managedRole, this.now());
+      if (assigneeChanged && input.assigneeId && input.assigneeId !== context.actor.userId) await enqueueTaskAssignedWebhook(repositories, { ...task, assigneeId: input.assigneeId }, context, this.newId, this.now);
       if (automated.status !== existing.status && automated.assigneeId !== context.actor.userId) await enqueueTaskStatusWebhook(repositories, automated, existing.status, context, runId ?? null, this.newId, this.now);
       return repositories.tasks.findById ? await repositories.tasks.findById(automated.id) ?? automated : automated;
     }, (error) => this.persistAutomationFailure(error)), this.now, this.newId);
@@ -129,7 +134,7 @@ export class TaskApplicationService implements TaskService {
         if (!duplicate) {
           await repositories.activity.record({ projectId: project.id, taskId, actorId: context.actor.userId, action: "task.routing_overridden", metadata: { selectedAgentId: agent.id } });
           await this.notify(repositories, agent.id, task, context, "TASK_ASSIGNED", "Task routed to you");
-          await this.enqueueAssignmentWebhook(repositories, task, context);
+          await enqueueTaskAssignedWebhook(repositories, task, context, this.newId, this.now);
         }
         return { task, selectedAgentId: agent.id, override: true, duplicate };
       }
@@ -171,7 +176,7 @@ export class TaskApplicationService implements TaskService {
         if (!duplicate) {
           await repositories.activity.record({ projectId: project.id, taskId, actorId: context.actor.userId, action: "task.auto_routed", metadata: { selectedAgentId: candidate.id, candidateCount: candidates.length, requiredSkills, repository, workload: counts.get(candidate.id) ?? 0, maxConcurrency: candidate.capabilityProfile!.maxConcurrency, policy: "workload,name,id" } });
           await this.notify(repositories, candidate.id, task, context, "TASK_ASSIGNED", "Task routed to you");
-          await this.enqueueAssignmentWebhook(repositories, task, context);
+          await enqueueTaskAssignedWebhook(repositories, task, context, this.newId, this.now);
         }
         return { task, selectedAgentId: candidate.id, override: false, duplicate };
       }
@@ -274,6 +279,8 @@ export class TaskApplicationService implements TaskService {
     const fixStatus = workflow?.fixNeeded ?? "FIX_NEEDED";
     // A workflow that reuses its implementation statuses for fixes cannot tell the two apart here.
     if (task.status !== fixStatus || fixStatus === workflow?.implementationQueue || fixStatus === workflow?.implementationStart) return null;
+    // The manager upgrades the model once it has given the fix to the implementer; the reviewer may still be assigned here.
+    if (!project.escalationPolicy.agentId && await managedHandOverRole(repositories, project, task)) return null;
     // Normal routing never webhooks the actor, so a model-only policy has no run to upgrade.
     if (!project.escalationPolicy.agentId && task.assigneeId === context.actor.userId) return null;
     const escalation = await decideFixEscalation(repositories, project, task, await repositories.tasks.countStatusEntries(task.id, task.status), operatorChoseAssignee);
@@ -294,30 +301,6 @@ export class TaskApplicationService implements TaskService {
     await this.unitOfWork.run(async (repositories) => {
       await repositories.activity.record(error.auditEvent);
     }).catch(() => undefined);
-  }
-
-  private async enqueueAssignmentWebhook(repositories: RepositorySet, task: TaskEntity, context: RequestContext) {
-    if (!task.assigneeId) return;
-    const assignee = await repositories.users.findById(task.assigneeId);
-    if (!assignee || assignee.kind !== "AGENT" || !assignee.webhookUrl) return;
-    const project = await repositories.projects.findById(task.projectId);
-    const id = this.newId();
-    const timestamp = this.now();
-    const payload = {
-      id,
-      event: "task.assigned",
-      task: {
-        id: task.id, number: task.number, title: task.title,
-        description: task.description, definitionOfDone: task.definitionOfDone,
-        status: task.status, priority: task.priority, type: task.type,
-        branch: task.branch, projectId: task.projectId,
-        projectKey: project?.key, projectName: project?.name,
-        assigneeId: task.assigneeId,
-      },
-      assignedBy: { id: context.actor.userId, name: context.actor.name },
-      timestamp,
-    };
-    await repositories.webhookDeliveries.create({ id, agentId: assignee.id, taskId: task.id, eventType: "task.assigned", payload: JSON.stringify(payload), status: "PENDING", attemptCount: 0, nextAttemptAt: timestamp, lockedUntil: null, lastAttemptAt: null, deliveredAt: null, failedAt: null, lastError: null, httpStatus: null, createdAt: timestamp, updatedAt: timestamp });
   }
 
   private async enqueueUpdateWebhook(repositories: RepositorySet, task: TaskEntity, update: TaskUpdateEntity, context: RequestContext) {

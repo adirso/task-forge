@@ -1,9 +1,10 @@
 import { useState, type FormEvent } from "react";
 import { Archive, ArchiveRestore, X } from "lucide-react";
-import { DEFAULT_AGENT_WORKFLOW, DEFAULT_DEPENDENCY_RESOLUTION_STATUSES, DEFAULT_PROJECT_REVIEW_POLICY, TASK_STATUSES, type AgentWorkflow, type DependencyResolutionStatus, type Project, type ProjectEscalationPolicy, type ProjectReviewPolicy, type TaskStatus } from "@taskforge/contracts";
+import { DEFAULT_AGENT_WORKFLOW, DEFAULT_DEPENDENCY_RESOLUTION_STATUSES, DEFAULT_PROJECT_REVIEW_POLICY, TASK_STATUSES, type AgentWorkflow, type DependencyResolutionStatus, type Project, type ProjectEscalationPolicy, type ProjectManagementPolicy, type ProjectReviewPolicy, type TaskStatus } from "@taskforge/contracts";
 import { statusMeta } from "../../lib/ui";
 
 import type { ProjectFormInput, ProjectModalProps } from "./types";
+import { ManagementSettings } from "./parts/ManagementSettings";
 import styles from "./ProjectModal.module.css";
 
 export function ProjectModal({ project, projects = [], sourceProjects = projects, onClose, onSave, onEnableWorkflow, onToggleArchive }: ProjectModalProps) {
@@ -23,6 +24,7 @@ export function ProjectModal({ project, projects = [], sourceProjects = projects
   const [dependencyResolutionStatuses, setDependencyResolutionStatuses] = useState<DependencyResolutionStatus[]>(project?.dependencyResolutionStatuses ?? [...DEFAULT_DEPENDENCY_RESOLUTION_STATUSES]);
   const [reviewPolicy, setReviewPolicy] = useState<ProjectReviewPolicy>(project?.reviewPolicy ?? { ...DEFAULT_PROJECT_REVIEW_POLICY, allowedReviewerAgentIds: [] });
   const [escalationPolicy, setEscalationPolicy] = useState<ProjectEscalationPolicy | null>(project?.escalationPolicy ?? null);
+  const [managementPolicy, setManagementPolicy] = useState<ProjectManagementPolicy | null>(project?.managementPolicy ?? null);
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
   const [enabling, setEnabling] = useState(false);
@@ -42,7 +44,7 @@ export function ProjectModal({ project, projects = [], sourceProjects = projects
     event.preventDefault();
     if (escalationPolicy && !escalationPolicy.agentId && !escalationPolicy.model) { setError("Choose an escalation agent, a model, or both"); return; }
     setSaving(true); setError("");
-    try { await onSave({ name, key, description, repoUrl: repoUrl || null, localRepoPath: localRepoPath.trim() || null, color, ...(project ? { availableStatuses, defaultStatus, agentWorkflow, hiddenEmptyStatuses, mergeTarget, dependencyResolutionStatuses, reviewPolicy, escalationPolicy } : sourceProjectId ? { sourceProjectId } : {}) }); onClose(); }
+    try { await onSave({ name, key, description, repoUrl: repoUrl || null, localRepoPath: localRepoPath.trim() || null, color, ...(project ? { availableStatuses, defaultStatus, agentWorkflow, hiddenEmptyStatuses, mergeTarget, dependencyResolutionStatuses, reviewPolicy, escalationPolicy, managementPolicy } : sourceProjectId ? { sourceProjectId } : {}) }); onClose(); }
     catch (err) { setError(err instanceof Error ? err.message : `Could not ${project ? "update" : "create"} project`); }
     finally { setSaving(false); }
   }
@@ -82,6 +84,7 @@ export function ProjectModal({ project, projects = [], sourceProjects = projects
                   <label>From fix request<input aria-label="Escalate from fix request" type="number" min={1} max={10} required value={escalationPolicy.afterFixRequests} onChange={(event) => setEscalationPolicy({ ...escalationPolicy, afterFixRequests: Number(event.target.value) })} /></label>
                 </div>}
                 <small>Off by default. The model is a label the Smithy runner maps to a command. If the target is unavailable, the fix uses normal routing and the task says why.</small></section>}
+              {project && <ManagementSettings agents={agents} policy={managementPolicy} workflowEnabled={Boolean(agentWorkflow)} onChange={setManagementPolicy} />}
             </div>
             {project && <aside className="project-modal-side">
               <section className="project-status-settings">

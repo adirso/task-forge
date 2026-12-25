@@ -168,6 +168,27 @@ test("questions, plans, merges and failed runs alert without their contents", as
   assert.doesNotMatch(text, /hunter2/);
 });
 
+test("requests from One Above All are sent once, without the details", async () => {
+  await configure();
+  await connect(owner, 501);
+  const policy = { managerAgentId: randomUUID(), implementerAgentId: randomUUID(), reviewerAgentId: randomUUID(), maxActiveTasks: 1 };
+  await db.prepare("UPDATE projects SET management_policy = ? WHERE id = ?").run(JSON.stringify(policy), projectId);
+  const phaseId = String((await db.prepare("SELECT id FROM phases WHERE project_id = ? AND is_active = 1").get(projectId))!.id);
+  for (const kind of ["STUCK", "RUN_LIMIT"]) {
+    const task = await newTask(`Held ${kind}`, "IN_PROGRESS");
+    await db.prepare("UPDATE tasks SET phase_id = ? WHERE id = ?").run(phaseId, task.id);
+    await db.prepare("INSERT INTO task_holds (task_id, id, kind, reason, held_at) VALUES (?, ?, ?, 'password hunter2-reason', ?)").run(task.id, randomUUID(), kind, new Date().toISOString());
+  }
+  await dispatcher.tick();
+  await dispatcher.tick();
+  const text = telegram.sent().map((entry) => String(entry.body.text)).join("\n");
+  assert.equal(telegram.sent().length, 2);
+  assert.match(text, /stopped working on this task/);
+  assert.match(text, /used all its agent runs/);
+  assert.doesNotMatch(text, /hunter2/);
+  await db.prepare("UPDATE projects SET management_policy = NULL WHERE id = ?").run(projectId);
+});
+
 test("alerts reach only people who can see the item, and access is checked again before a retry", async () => {
   await configure();
   await connect(outsider, 601);

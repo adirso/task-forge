@@ -65,6 +65,7 @@ Agents build and review the work. You answer questions, check the proof, and dec
 | 🗂️ **Plan** | Board and list views, phases with goals, dependencies, subtasks, tags, attachments, and `⌘K` search |
 | ⚙️ **Automate** | Rules that react to task changes, configurable workflows with up to 14 statuses, and rules you can copy between projects |
 | 🔗 **Integrate** | Read-only access for other services, limited to the projects you choose |
+| 🧭 **Manage** | Optional [One Above All](docs/ONE_ABOVE_ALL.md) service that runs a project's active phase with your implementer and reviewer |
 | 🤖 **Delegate** | Agent identities with scoped tokens, routing by skill, plan approval, and one-click **Send to AI** prompts |
 | 🔍 **Verify** | Independent reviews, findings, CI gates, visual proof, and SHA-bound evidence |
 | 💸 **Control** | Token, cost, and runtime tracking, budgets that warn, pause, or block, and a comparison of how agents and models perform |
@@ -75,6 +76,7 @@ Agents build and review the work. You answer questions, check the proof, and dec
 <summary><b>🆕 Recently added</b></summary>
 <br>
 
+- **One Above All:** let a service hand out a phase's tasks and ask you only when it needs a decision
 - **Visual proof:** UI changes need before and after captures before approval
 - **Fix escalation:** send fixes to a stronger agent or model after a failed review
 - **Needs you inbox:** one place for everything waiting on you
@@ -188,6 +190,8 @@ Leave a task's branch empty unless that branch already exists; the agent creates
 
 </details>
 
+Once your agents run, [One Above All](docs/ONE_ABOVE_ALL.md) can hand out the work: it starts Backlog tasks in the active phase and moves them between your implementer and reviewer.
+
 ## 🧾 Good to know
 
 - 💸 **Free and open source.** MIT licensed.
@@ -208,6 +212,6 @@ npm run typecheck && npm run build && npm test
 
 <div align="center">
 
-[Development](docs/DEVELOPMENT.md) · [Deployment](docs/DEPLOYMENT.md) · [Agent delivery](docs/AGENT_DELIVERY.md) · [API](docs/API.md) · [MCP server](docs/MCP.md) · [Delivery Monitor](docs/DELIVERY_MONITOR_RUNBOOK.md) · [Agent guide](AGENTS.md) · [MIT License](LICENSE)
+[Development](docs/DEVELOPMENT.md) · [Deployment](docs/DEPLOYMENT.md) · [Agent delivery](docs/AGENT_DELIVERY.md) · [One Above All](docs/ONE_ABOVE_ALL.md) · [API](docs/API.md) · [MCP server](docs/MCP.md) · [Delivery Monitor](docs/DELIVERY_MONITOR_RUNBOOK.md) · [Agent guide](AGENTS.md) · [MIT License](LICENSE)
 
 </div>

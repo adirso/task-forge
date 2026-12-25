@@ -919,6 +919,48 @@ export const migrations: readonly Migration[] = [
       if (dialect === "sqlite") await adapter.run("PRAGMA foreign_keys = ON", []);
     },
   },
+  {
+    version: "0040_project_management",
+    async up(executor, dialect) {
+      // Null keeps management off for every existing project. MySQL auto-commits the ALTER, so a retry must tolerate the column.
+      if (!(await hasColumn(executor, dialect, "projects", "management_policy"))) await executor.run("ALTER TABLE projects ADD COLUMN management_policy TEXT NULL", []);
+    },
+  },
+  {
+    version: "0041_task_management",
+    async up(executor, dialect) {
+      const mysql = dialect === "mysql";
+      const id = mysql ? "CHAR(36)" : "TEXT";
+      const date = mysql ? "VARCHAR(30)" : "TEXT";
+      if (!(await hasColumn(executor, dialect, "projects", "management_seen_at"))) await executor.run(`ALTER TABLE projects ADD COLUMN management_seen_at ${date} NULL`, []);
+      // The latest hand-over per task. It counts only while the task keeps this status and assignee.
+      await executor.run(`CREATE TABLE IF NOT EXISTS task_management (task_id ${id} NOT NULL PRIMARY KEY, status ${mysql ? "VARCHAR(32)" : "TEXT"} NOT NULL, role ${mysql ? "VARCHAR(16)" : "TEXT"} NOT NULL, agent_id ${id} NOT NULL, dispatched_at ${date} NOT NULL, FOREIGN KEY (task_id) REFERENCES tasks(id) ON DELETE CASCADE, FOREIGN KEY (agent_id) REFERENCES users(id) ON DELETE CASCADE)${mysql ? " ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci" : ""}`, []);
+    },
+  },
+  {
+    version: "0042_task_holds",
+    async up(executor, dialect) {
+      const mysql = dialect === "mysql";
+      const id = mysql ? "CHAR(36)" : "TEXT";
+      const date = mysql ? "VARCHAR(30)" : "TEXT";
+      // A released hold stays until the task is handed over or moves on, so the manager knows to resume it.
+      await executor.run(`CREATE TABLE IF NOT EXISTS task_holds (task_id ${id} NOT NULL PRIMARY KEY, id ${id} NOT NULL, reason TEXT NOT NULL, held_at ${date} NOT NULL, released_at ${date} NULL, FOREIGN KEY (task_id) REFERENCES tasks(id) ON DELETE CASCADE)${mysql ? " ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci" : ""}`, []);
+    },
+  },
+  {
+    version: "0043_run_limit_requests",
+    async up(executor, dialect) {
+      const mysql = dialect === "mysql";
+      // MySQL auto-commits each ALTER, so a retry must tolerate columns that already exist. Every existing grant allowed one run.
+      const columns = [
+        ["agent_cycle_grants", "additional_runs", "INTEGER NOT NULL DEFAULT 1"],
+        ["task_holds", "kind", `${mysql ? "VARCHAR(16)" : "TEXT"} NOT NULL DEFAULT 'STUCK'`],
+        ["task_holds", "request", "TEXT NULL"],
+        ["task_holds", "stopped_at", `${mysql ? "VARCHAR(30)" : "TEXT"} NULL`],
+      ] as const;
+      for (const [table, column, type] of columns) if (!(await hasColumn(executor, dialect, table, column))) await executor.run(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`, []);
+    },
+  },
 ];
 
 async function validateMigrationLedger(adapter: Adapter, registry: readonly Migration[]) {

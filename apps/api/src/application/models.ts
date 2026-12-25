@@ -1,4 +1,4 @@
-import type { AccountLinkKind, AgentArtifactMetadata, AgentArtifactType, AgentBudget, AgentCapabilityProfile, AgentContextPack, AgentPlanItem, AgentPlanStatus, AgentRunControlState, AgentRunEscalationStatus, AgentRunInterventionAction, AgentUsageEventInput, AgentWorkflow, DependencyResolutionStatus, ProjectEscalationPolicy, ProjectMergeTarget, ProjectReviewPolicy, PullRequestState, TaskPriority, TaskStatus, TaskType, UserKind, UserRole, WebhookDeliveryStatus, WebhookEventType, AlertChannelId, InboxItem } from "@taskforge/contracts";
+import type { AccountLinkKind, AgentArtifactMetadata, AgentArtifactType, AgentBudget, AgentCapabilityProfile, AgentContextPack, AgentPlanItem, AgentPlanStatus, AgentRunControlState, AgentRunEscalationStatus, AgentRunInterventionAction, AgentUsageEventInput, AgentWorkflow, DependencyResolutionStatus, ManagementHold, ManagementRole, RunLimitRequest, ProjectEscalationPolicy, ProjectManagementPolicy, ProjectMergeTarget, ProjectReviewPolicy, PullRequestState, TaskPriority, TaskStatus, TaskType, UserKind, UserRole, WebhookDeliveryStatus, WebhookEventType, AlertChannelId, InboxItem } from "@taskforge/contracts";
 
 export interface UserEntity {
   id: string;
@@ -155,6 +155,7 @@ export interface AgentCycleGrantEntity {
   taskId: string;
   priorCount: number;
   newLimit: number;
+  additionalRuns: number;
   requestId: string;
   smithyEventId: string;
   actorId: string;
@@ -315,6 +316,7 @@ export interface ProjectEntity {
   dependencyResolutionStatuses: DependencyResolutionStatus[];
   reviewPolicy: ProjectReviewPolicy;
   escalationPolicy?: ProjectEscalationPolicy | null;
+  managementPolicy?: ProjectManagementPolicy | null;
   ownerId: string;
   archivedAt?: string | null;
   createdAt: string;
@@ -373,6 +375,27 @@ export interface TaskEntity {
   projectName?: string;
   projectKey?: string;
   projectColor?: string;
+}
+
+export interface TaskDispatchEntity {
+  taskId: string;
+  status: TaskStatus;
+  role: ManagementRole;
+  agentId: string;
+  dispatchedAt: string;
+}
+
+export interface TaskHoldEntity {
+  taskId: string;
+  id: string;
+  kind: ManagementHold["kind"];
+  reason: string;
+  request: RunLimitRequest | null;
+  heldAt: string;
+  /** When the owner declined more runs. The task stays on hold. */
+  stoppedAt: string | null;
+  /** When a person let the manager continue. */
+  releasedAt: string | null;
 }
 
 export interface TaskDependencyEntity {

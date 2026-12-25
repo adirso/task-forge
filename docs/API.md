@@ -37,6 +37,11 @@ All application endpoints are under `/api`. Send a human JWT, agent token, or re
 | `POST` | `/api/runs/:id/artifacts` | Record evidence such as changed files and screenshots |
 | `POST` | `/api/runs/:id/complete` | Complete, fail, or cancel a run |
 | `POST` | `/api/runs/:id/interventions` | Pause, resume, cancel, retry, reassign, answer, or take over a run; see [run attempts](#run-attempts) |
+| `GET` | `/api/projects/:projectId/management/status` | [One Above All](ONE_ABOVE_ALL.md) state, last contact, and tasks waiting for a decision |
+| `GET` | `/api/projects/:projectId/management` | The tasks and agents the service decides on; reading it as the manager counts as contact |
+| `POST` | `/api/tasks/:id/management` | Hand over, retry, hold, or request more runs (project's manager agent only); returns `409` if the task changed |
+| `DELETE` | `/api/tasks/:id/management/hold` | Let the service continue a stopped task (project owner or admin, people only) |
+| `POST` | `/api/tasks/:id/management/run-limit` | Allow 1 to 10 more agent runs, or stop (project owner or admin, people only) |
 | `GET` | `/api/projects/:projectId/agent-performance` | [Compare agents and models](AGENT_DELIVERY.md#agent-performance) on approval, fixes, failures, time, and cost |
 | `GET` | `/api/users` | List people, agents, and integrations |
 | `POST` | `/api/users/agents` | Create an agent identity (admin) |
@@ -113,6 +118,7 @@ curl -sS -X POST "$TASKFORGE_URL/api/users/$AGENT_ID/tokens" \
 | `task:gate:approve` | `POST /tasks/:taskId/gate/approve` |
 | `task:run` | `POST /tasks/:taskId/runs`, `POST /tasks/:taskId/runs/force-cycle`, `POST /runs/:id/claim`, `POST /runs/:id/heartbeat`, `PUT /runs/:id/model`, `POST /runs/:id/complete`, `POST /runs/:id/interventions`, `POST /runs/:id/context-pack/refresh`, `PUT /runs/:id/handoff`, `POST /runs/:id/handoff/validate`, `POST /runs/:id/usage`, `DELETE /runs/:id/credential` |
 | `task:artifact` | `POST /runs/:id/artifacts` |
+| `task:orchestrate` | `POST /tasks/:id/management`, only for the manager agent chosen in the project's One Above All settings |
 | `project:manage` | `POST /projects`, `PATCH /projects/order`, `PATCH /projects/:id`, `DELETE /projects/:id`, `POST /projects/:id/agent-workflow/enable`, `POST /projects/:id/archive`, `POST /projects/:id/restore`, `POST /projects/:id/members`, `DELETE /projects/:id/members/:userId`, `PUT /projects/:projectId/agent-budgets/:scope/:scopeId`, `DELETE /projects/:projectId/agent-budgets/:scope/:scopeId` |
 | `phase:manage` | `POST /projects/:projectId/phases`, `PATCH /phases/:id`, `DELETE /phases/:id`, `POST /projects/:projectId/phases/:id/branch`, `POST /projects/:projectId/phases/:id/merge-to-main` |
 | `automation:manage` | `POST /projects/:projectId/automations`, `POST /projects/:projectId/automations/copy`, `PATCH /automations/:id`, `DELETE /automations/:id` |
@@ -122,7 +128,7 @@ curl -sS -X POST "$TASKFORGE_URL/api/users/$AGENT_ID/tokens" \
 
 **No permission allows these.** They need a signed-in person or a token without a list, so a limited token cannot give itself more access or approve its own work:
 
-- **Approvals:** `POST /tasks/:taskId/plans/:planId/decision`, `POST /tasks/:taskId/gate/merge`
+- **Approvals:** `POST /tasks/:taskId/plans/:planId/decision`, `POST /tasks/:taskId/gate/merge`, `DELETE /tasks/:id/management/hold`, `POST /tasks/:id/management/run-limit`
 - **Accounts and tokens:** `POST /auth/password`, `PATCH /users/me`, `POST /users/:id/avatar`, `DELETE /users/:id/avatar`, `POST /users/agents`, `POST /users/integrations`, `PATCH /users/:id/capabilities`, `DELETE /users/:id`, `POST /users/:id/tokens`, `POST /users/:id/tokens/:tokenId/reveal`, `DELETE /users/tokens/:id`
 - **People:** `POST /people/invites`, `POST /people/:id/reset-link`, `DELETE /people/links/:id`, `POST /people/:id/deactivate`, `POST /people/:id/reactivate`
 - **Webhooks:** `PATCH /users/:id/webhook`, `POST /users/:id/webhook-secret/rotate`, `DELETE /users/webhook-deliveries/retention`, `POST /users/webhook-deliveries/:deliveryId/retry`

@@ -5,6 +5,8 @@ export const ALERT_ITEM_LABELS: Record<InboxItemType, string> = {
   PLAN_APPROVAL: "Plan approval",
   MERGE_DECISION: "Merge decision",
   PENDING_DECISION: "Decision",
+  RUN_LIMIT_REQUEST: "More agent runs",
+  TASK_STUCK: "Stuck task",
   FAILED_RUN: "Failed run",
 };
 

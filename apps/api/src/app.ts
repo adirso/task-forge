@@ -32,6 +32,7 @@ import { dashboardRoutes } from "./routes/dashboard.js";
 import { expireAgentRuns, runRoutes } from "./routes/runs.js";
 import { gateRoutes } from "./routes/gates.js";
 import { findingRoutes } from "./routes/findings.js";
+import { managementRoutes } from "./routes/management.js";
 import { agentLogRoutes } from "./routes/agent-logs.js";
 import { handoffRoutes } from "./routes/handoffs.js";
 import { RateLimiter } from "./lib/rate-limit.js";
@@ -117,6 +118,7 @@ export async function buildApp(options: { startWebhookDispatcher?: boolean; forc
   await app.register(runRoutes, { prefix: "/api", forceCycleOptions: { allowedOrigins: config.webhookAllowedOrigins, ...options.forceCycleOptions } });
   await app.register(gateRoutes, { prefix: "/api" });
   await app.register(findingRoutes, { prefix: "/api" });
+  await app.register(managementRoutes, { prefix: "/api" });
   await app.register(agentLogRoutes, { prefix: "/api" });
   await app.register(handoffRoutes, { prefix: "/api" });
   await app.register(deliveryMonitorRoutes, { prefix: "/api/delivery-monitor" });

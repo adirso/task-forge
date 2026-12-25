@@ -12,9 +12,11 @@ import { DetailsPanel } from "./parts/DetailsPanel";
 import { UpdatesPanel } from "./parts/UpdatesPanel";
 import { PlansPanel } from "./parts/PlansPanel";
 import { AgentsPanel } from "./parts/AgentsPanel";
+import { isManagedTask } from "../../lib/management";
+import { ManagementNotice } from "./parts/ManagementNotice";
 import styles from "./TaskModal.module.css";
 
-export function TaskModal({ task, initialStatus, defaultPhaseId, project, currentUser, members, phases, availableTags, tasks, onClose, onSave, onDelete, onRouted, onPlanApplied }: TaskModalProps) {
+export function TaskModal({ task, initialStatus, defaultPhaseId, project, currentUser, members, phases, availableTags, tasks, managementHold = null, onManagementChanged, onClose, onSave, onDelete, onRouted, onPlanApplied }: TaskModalProps) {
   const [form, setForm] = useState<TaskCreate>({ title: "", description: "", definitionOfDone: "", status: initialStatus, priority: "MEDIUM", type: "FEATURE", assigneeId: null, parentId: null, branch: null, dueDate: null, estimatePoints: null, phaseId: defaultPhaseId, pullRequestUrl: null, pullRequestTitle: null, pullRequestState: null, tags: [], dependencyIds: [] });
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
@@ -191,6 +193,7 @@ export function TaskModal({ task, initialStatus, defaultPhaseId, project, curren
           <button type="button" role="tab" aria-selected={tab === "agents"} className={tab === "agents" ? "active" : ""} onClick={() => setTab("agents")} disabled={!task}><Terminal /> Agents{task ? <b>{runs.length || agentLogs.length ? `${runs.length}${runningAgents ? ` · ${runningAgents} live` : ""}` : "0"}</b> : null}</button>
         </nav>
         <div className={styles.body}>
+          {task && isManagedTask(project, phases, task) && <ManagementNotice key={managementHold?.id} taskId={task.id} taskKey={`${project.key}-${task.number}`} hold={managementHold} canDecide={currentUser.role === "ADMIN" || project.ownerId === currentUser.id} onChanged={onManagementChanged} />}
           {tab === "details" && (
             <DetailsPanel
               task={task}

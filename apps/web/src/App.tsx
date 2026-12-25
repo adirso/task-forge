@@ -19,6 +19,8 @@ import { PhasesPage } from "./pages/PhasesPage";
 import { ProjectDeleteModal } from "./components/ProjectDeleteModal";
 import { ProjectArchiveModal } from "./components/ProjectArchiveModal";
 import { ProjectMembersModal } from "./components/ProjectMembersModal";
+import { ManagementBadge } from "./components/ManagementBadge";
+import { useManagementStatus } from "./lib/useManagementStatus";
 import { ProjectHeaderActions } from "./components/ProjectHeaderActions";
 import { LogoutConfirmModal } from "./components/LogoutConfirmModal";
 import { AutomationsPage } from "./pages/AutomationsPage";
@@ -136,6 +138,7 @@ export default function App() {
     return () => { window.removeEventListener("hashchange", openLink); window.removeEventListener(SIGNED_OUT_EVENT, logout); };
   }, []);
 
+  const { status: managementStatus, refresh: refreshManagement } = useManagementStatus(currentProject);
   const userId = user?.id;
   useEffect(() => {
     if (!userId) return;
@@ -302,7 +305,7 @@ export default function App() {
   async function createProject(input: { sourceProjectId?: string; key: string; name: string; description: string; repoUrl: string | null; localRepoPath: string | null; color: string }) {
     const { project } = await api.createProject(input); setProjects((items) => [project, ...items]); setShowArchived(false); leaveWorkspacePages(); await loadProject(project.id); flash(input.sourceProjectId ? "Project created with members, automations, and workflow settings copied" : "Project created");
   }
-  async function updateProject(input: { name: string; description: string; repoUrl: string | null; localRepoPath: string | null; color: string; availableStatuses: TaskStatus[]; defaultStatus: TaskStatus; agentWorkflow?: import("@taskforge/contracts").AgentWorkflow | null; hiddenEmptyStatuses?: TaskStatus[]; mergeTarget?: "main" | "phase"; dependencyResolutionStatuses?: import("@taskforge/contracts").DependencyResolutionStatus[]; reviewPolicy?: import("@taskforge/contracts").ProjectReviewPolicy; escalationPolicy?: import("@taskforge/contracts").ProjectEscalationPolicy | null }) {
+  async function updateProject(input: { name: string; description: string; repoUrl: string | null; localRepoPath: string | null; color: string; availableStatuses: TaskStatus[]; defaultStatus: TaskStatus; agentWorkflow?: import("@taskforge/contracts").AgentWorkflow | null; hiddenEmptyStatuses?: TaskStatus[]; mergeTarget?: "main" | "phase"; dependencyResolutionStatuses?: import("@taskforge/contracts").DependencyResolutionStatus[]; reviewPolicy?: import("@taskforge/contracts").ProjectReviewPolicy; escalationPolicy?: import("@taskforge/contracts").ProjectEscalationPolicy | null; managementPolicy?: import("@taskforge/contracts").ProjectManagementPolicy | null }) {
     if (!currentProject) return;
     const { project } = await api.updateProject(currentProject.id, input);
     setCurrentProject((current) => current?.id === project.id ? { ...current, ...project } : current);
@@ -408,7 +411,7 @@ export default function App() {
           <header className="project-header">
             <div className="breadcrumbs"><span>{currentProject.archivedAt ? "Archived projects" : "Projects"}</span><span>/</span><strong>{currentProject.name}</strong>{currentProject.archivedAt && <span className="project-archived-badge" title={`Archived ${new Date(currentProject.archivedAt).toLocaleDateString()}`}><Archive /> Archived</span>}</div>
             <div className="project-title-row">
-              <div><span className="project-logo" style={{ background: currentProject.color }}>{currentProject.key.slice(0, 1)}</span><div><h1>{currentProject.name}</h1><p>{currentProject.description}</p></div></div>
+              <div><span className="project-logo" style={{ background: currentProject.color }}>{currentProject.key.slice(0, 1)}</span><div><h1>{currentProject.name}</h1><p>{currentProject.description}</p>{currentProject.managementPolicy && !currentProject.archivedAt && <ManagementBadge key={currentProject.id} policy={currentProject.managementPolicy} status={managementStatus} members={members} />}</div></div>
               <div className="header-actions">
                 <button className="mobile-settings-button" onClick={() => { setSelectedTask(null); setShowSettings(true); }} aria-label="Settings"><Settings /></button>
                 <button className="mobile-search-button" onClick={() => setShowSearch(true)} aria-label="Search all tasks"><Search /></button>
@@ -512,9 +515,9 @@ export default function App() {
         </> : <DashboardPage currentUser={user} />}
       </main>
       {phaseMergeDraft && currentProject && <PhaseMergeModal {...phaseMergeDraft} targetBranch="main" onClose={() => setPhaseMergeDraft(null)} onAuthorize={async () => { await api.mergePhaseToMain(currentProject.id, activePhase!.id); flash("Phase merge authorized; GitHub compare opened"); setPhaseMergeDraft(null); }} />}
-      {(selectedTask || newTaskStatus) && currentProject && <TaskModal task={selectedTask} initialStatus={newTaskStatus ?? selectedTask?.status ?? currentProject.defaultStatus} defaultPhaseId={(view === "board" ? selectedBoardPhase : activePhase)?.id ?? null} project={currentProject} currentUser={user} members={members} phases={phases} availableTags={tags} tasks={tasks} onClose={() => { setSelectedTask(null); setNewTaskStatus(null); }} onSave={saveTask} onDelete={selectedTask ? deleteSelected : null} onRouted={(routed) => { setTasks((items) => items.map((item) => item.id === routed.id ? routed : item)); setSelectedTask(routed); }} onPlanApplied={refreshTasksAfterPlan} />}
+      {(selectedTask || newTaskStatus) && currentProject && <TaskModal task={selectedTask} initialStatus={newTaskStatus ?? selectedTask?.status ?? currentProject.defaultStatus} defaultPhaseId={(view === "board" ? selectedBoardPhase : activePhase)?.id ?? null} project={currentProject} currentUser={user} members={members} phases={phases} availableTags={tags} tasks={tasks} managementHold={managementStatus?.holds.find((item) => item.taskId === selectedTask?.id)?.hold ?? null} onManagementChanged={() => { void refreshManagement(); void refreshInbox(); }} onClose={() => { setSelectedTask(null); setNewTaskStatus(null); }} onSave={saveTask} onDelete={selectedTask ? deleteSelected : null} onRouted={(routed) => { setTasks((items) => items.map((item) => item.id === routed.id ? routed : item)); setSelectedTask(routed); }} onPlanApplied={refreshTasksAfterPlan} />}
       {showProjectModal && <ProjectModal projects={projects} sourceProjects={projects.filter((project) => user.role === "ADMIN" || project.ownerId === user.id)} onClose={() => setShowProjectModal(false)} onSave={createProject} />}
-      {showEditProject && currentProject && <ProjectModal project={currentProject} onClose={() => setShowEditProject(false)} onEnableWorkflow={enableAgentWorkflow} onToggleArchive={() => { setShowEditProject(false); setShowArchiveProject(true); }} onSave={async ({ name, description, repoUrl, localRepoPath, color, availableStatuses, defaultStatus, agentWorkflow, hiddenEmptyStatuses, mergeTarget, dependencyResolutionStatuses, reviewPolicy, escalationPolicy }) => updateProject({ name, description, repoUrl, localRepoPath, color, availableStatuses: availableStatuses!, defaultStatus: defaultStatus!, agentWorkflow, hiddenEmptyStatuses, mergeTarget, dependencyResolutionStatuses, reviewPolicy, escalationPolicy })} />}
+      {showEditProject && currentProject && <ProjectModal project={currentProject} onClose={() => setShowEditProject(false)} onEnableWorkflow={enableAgentWorkflow} onToggleArchive={() => { setShowEditProject(false); setShowArchiveProject(true); }} onSave={async ({ name, description, repoUrl, localRepoPath, color, availableStatuses, defaultStatus, agentWorkflow, hiddenEmptyStatuses, mergeTarget, dependencyResolutionStatuses, reviewPolicy, escalationPolicy, managementPolicy }) => updateProject({ name, description, repoUrl, localRepoPath, color, availableStatuses: availableStatuses!, defaultStatus: defaultStatus!, agentWorkflow, hiddenEmptyStatuses, mergeTarget, dependencyResolutionStatuses, reviewPolicy, escalationPolicy, managementPolicy })} />}
       {showArchiveProject && currentProject && <ProjectArchiveModal project={currentProject} onClose={() => setShowArchiveProject(false)} onConfirm={toggleCurrentProjectArchive} />}
       {showDeleteProject && currentProject && <ProjectDeleteModal project={currentProject} onClose={() => setShowDeleteProject(false)} onConfirm={deleteCurrentProject} />}
       {showMembersModal && currentProject && <ProjectMembersModal project={currentProject} users={allUsers} currentUser={user} onClose={() => setShowMembersModal(false)} onChanged={applyProjectMembers} />}

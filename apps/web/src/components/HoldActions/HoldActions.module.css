@@ -1,0 +1,15 @@
+.root { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 9px; margin-top: 11px; }
+.root .runs { display: flex; flex-direction: row; align-items: center; gap: 8px; color: #505f79; font-size: 12px; font-weight: 600; white-space: nowrap; }
+.root select { width: 64px; height: 36px; border: 1px solid #dfe1e6; border-radius: 6px; background: #fff; color: #172b4d; padding: 0 9px; font-size: 14px; }
+.root select:focus { outline: 2px solid #8777d9; outline-offset: -1px; }
+.root button:disabled { cursor: not-allowed; opacity: .6; }
+.error { flex: 1 0 100%; color: #bf2600; font-size: 12px; }
+.details { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 16px; margin: 10px 0 0; font-size: 12px; }
+.details dt { color: #6b778c; }
+.details dd { margin: 0; color: #172b4d; font-weight: 600; overflow-wrap: anywhere; }
+.details ul { margin: 0; padding-left: 16px; font-weight: 500; }
+@media (max-width: 650px) {
+  .root .runs { flex: 1 0 100%; justify-content: space-between; }
+  .root select { width: 96px; height: 44px; font-size: 16px; }
+  .root button { flex: 1 1 auto; height: 44px; }
+}

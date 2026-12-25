@@ -1,10 +1,11 @@
 import { useState, type FormEvent, type ReactNode } from "react";
-import { CircleAlert, CircleHelp, GitMerge, Inbox, ListChecks, Scale } from "lucide-react";
+import { CircleAlert, CircleHelp, CirclePause, Gauge, GitMerge, Inbox, ListChecks, Scale } from "lucide-react";
 import type { InboxItem, InboxItemType } from "@taskforge/contracts";
 import { api, ApiError } from "../../lib/api";
 import { taskHref } from "../../lib/dashboardNav";
 import { createRequestId } from "../../lib/inbox";
 import { formatAge } from "../../lib/runObservability";
+import { HoldActions, RunLimitDetails } from "../../components/HoldActions";
 import type { InboxPageProps } from "./types";
 import styles from "./InboxPage.module.css";
 
@@ -13,6 +14,8 @@ const typeMeta: Record<InboxItemType, { label: string; icon: ReactNode; tone: st
   PLAN_APPROVAL: { label: "Plan", icon: <ListChecks />, tone: styles.plan },
   MERGE_DECISION: { label: "Merge", icon: <GitMerge />, tone: styles.merge },
   PENDING_DECISION: { label: "Decision", icon: <Scale />, tone: styles.decision },
+  RUN_LIMIT_REQUEST: { label: "Run limit", icon: <Gauge />, tone: styles.decision },
+  TASK_STUCK: { label: "Stuck", icon: <CirclePause />, tone: styles.failed },
   FAILED_RUN: { label: "Failed run", icon: <CircleAlert />, tone: styles.failed },
 };
 
@@ -67,6 +70,9 @@ function InboxCard({ item, onRefresh, onResolved }: { item: InboxItem } & Pick<I
       <a className={styles.task} href={taskHref(window.location.href, item.projectKey, item.taskNumber)}><span>{taskKey}</span>{item.taskTitle}</a>
       <p className={styles.reason}>{item.reason}</p>
       {item.detail && <p className={styles.detail}>{item.detail}</p>}
+      {item.runLimitRequest && <RunLimitDetails request={item.runLimitRequest} />}
+      {item.runLimitRequest ? <HoldActions taskId={item.taskId} taskKey={taskKey} runLimitHoldId={item.runLimitRequest.holdId} onDone={() => onResolved(item.id)} onFailed={onRefresh} />
+        : item.type === "TASK_STUCK" && !item.waitsForAgent && <HoldActions taskId={item.taskId} taskKey={taskKey} onDone={() => onResolved(item.id)} onFailed={onRefresh} />}
       {item.type === "AGENT_QUESTION" && (
         <form className={styles.answer} onSubmit={submit}>
           <textarea aria-label={`Answer ${taskKey}`} rows={2} maxLength={4000} value={answer} onChange={(event) => setAnswer(event.target.value)} placeholder="Type your answer" />

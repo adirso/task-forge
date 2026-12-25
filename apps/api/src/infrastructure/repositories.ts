@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
-import { DEFAULT_DEPENDENCY_RESOLUTION_STATUSES, DEFAULT_PROJECT_REVIEW_POLICY, DEFAULT_PROJECT_STATUSES, TASK_STATUSES, agentBudgetLimitsSchema, agentCapabilityProfileSchema, agentWorkflowSchema, dependencyResolutionStatusesSchema, projectEscalationPolicySchema, projectReviewPolicySchema, type AgentArtifactMetadata, type AgentArtifactType, type AgentUsageBreakdown, type AgentUsageReport, type AgentUsageTotals, type TaskStatus } from "@taskforge/contracts";
-import type { AccountLinkEntity, UserCredentials, ActivityEntity, AlertSubscriptionEntity, InboxEntryEntity, AgentArtifactEntity, AgentArtifactSummary, AgentBudgetEntity, AgentContextPackEntity, AgentHandoffEntity, AgentLastActiveEntity, AgentLogEntity, AgentPlanEntity, AgentRunCredentialEntity, AgentRunEntity, AgentUsageEventEntity, ApiTokenEntity, AttachmentEntity, AutomationEntity, DeliveryMonitorHealthEntity, NotificationEntity, PageRequest, PhaseEntity, ProjectEntity, ProjectTrackedTimeEntity, ReportingTaskEntity, TaskDependencyEntity, TaskEntity, TaskFindingEntity, TaskGateEntity, TaskStatusCountEntity, TaskTagEntity, TaskUpdateEntity, UserEntity, WebhookDeliveryEntity } from "../application/models.js";
-import type { AccountLinkRepository, AlertRepository, AgentArtifactRepository, AgentBudgetRepository, AgentContextPackRepository, AgentHandoffRepository, AgentLogRepository, AgentPlanRepository, AgentRunRepository, AgentPerformanceRepository, AgentUsageRepository, ApiTokenRepository, AttachmentRepository, ActivityRepository, AutomationRepository, DeliveryMonitorRepository, MembershipRepository, InboxRepository, NotificationRepository, PhaseRepository, ProjectRepository, ReportingRepository, RepositorySet, SearchRepository, TaskDependencyRepository, TaskFindingRepository, TaskGateRepository, TaskRepository, TaskTagRepository, TaskUpdateRepository, UserRepository, WebhookDeliveryRepository } from "../application/repositories.js";
+import { DEFAULT_DEPENDENCY_RESOLUTION_STATUSES, DEFAULT_PROJECT_REVIEW_POLICY, DEFAULT_PROJECT_STATUSES, TASK_STATUSES, agentBudgetLimitsSchema, agentCapabilityProfileSchema, agentWorkflowSchema, dependencyResolutionStatusesSchema, projectEscalationPolicySchema, projectManagementPolicySchema, projectReviewPolicySchema, type AgentArtifactMetadata, type AgentArtifactType, type AgentUsageBreakdown, type AgentUsageReport, type AgentUsageTotals, type RunLimitRequest, type TaskStatus } from "@taskforge/contracts";
+import type { AccountLinkEntity, UserCredentials, ActivityEntity, AlertSubscriptionEntity, InboxEntryEntity, AgentArtifactEntity, AgentArtifactSummary, AgentBudgetEntity, AgentContextPackEntity, AgentHandoffEntity, AgentLastActiveEntity, AgentLogEntity, AgentPlanEntity, AgentRunCredentialEntity, AgentRunEntity, AgentUsageEventEntity, ApiTokenEntity, AttachmentEntity, AutomationEntity, DeliveryMonitorHealthEntity, NotificationEntity, PageRequest, PhaseEntity, ProjectEntity, ProjectTrackedTimeEntity, ReportingTaskEntity, TaskDependencyEntity, TaskDispatchEntity, TaskHoldEntity, TaskEntity, TaskFindingEntity, TaskGateEntity, TaskStatusCountEntity, TaskTagEntity, TaskUpdateEntity, UserEntity, WebhookDeliveryEntity } from "../application/models.js";
+import type { ManagementRepository, AccountLinkRepository, AlertRepository, AgentArtifactRepository, AgentBudgetRepository, AgentContextPackRepository, AgentHandoffRepository, AgentLogRepository, AgentPlanRepository, AgentRunRepository, AgentPerformanceRepository, AgentUsageRepository, ApiTokenRepository, AttachmentRepository, ActivityRepository, AutomationRepository, DeliveryMonitorRepository, MembershipRepository, InboxRepository, NotificationRepository, PhaseRepository, ProjectRepository, ReportingRepository, RepositorySet, SearchRepository, TaskDependencyRepository, TaskFindingRepository, TaskGateRepository, TaskRepository, TaskTagRepository, TaskUpdateRepository, UserRepository, WebhookDeliveryRepository } from "../application/repositories.js";
 import type { TaskFilters } from "../application/services.js";
 import { decodeCursor, toPage } from "./pagination.js";
 import { parseTokenScopes } from "../lib/token-access.js";
@@ -79,6 +79,14 @@ function configuredEscalationPolicy(value: unknown) {
   return null;
 }
 
+function configuredManagementPolicy(value: unknown) {
+  try {
+    const parsed = projectManagementPolicySchema.safeParse(typeof value === "string" ? JSON.parse(value) : value);
+    if (parsed.success) return parsed.data;
+  } catch { /* Malformed configuration leaves management off. */ }
+  return null;
+}
+
 function toProject(row: Row): ProjectEntity {
   const availableStatuses = configuredStatuses(row.available_statuses);
   const configuredDefault = String(row.default_status ?? "TODO") as TaskStatus;
@@ -89,7 +97,7 @@ function toProject(row: Row): ProjectEntity {
   }
   let hiddenEmptyStatuses = availableStatuses;
   try { const parsed = JSON.parse(String(row.hidden_empty_statuses ?? "")); if (Array.isArray(parsed)) hiddenEmptyStatuses = availableStatuses.filter((status) => parsed.includes(status)); } catch { /* Migration default preserves existing hide-empty behavior. */ }
-  return { id: text(row.id), key: text(row.key), name: text(row.name), description: text(row.description), repoUrl: nullableText(row.repo_url), localRepoPath: nullableText(row.local_repo_path), color: text(row.color), sortOrder: Number(row.sort_order ?? 0), availableStatuses, defaultStatus, agentWorkflow, hiddenEmptyStatuses, mergeTarget: row.merge_target === "phase" ? "phase" : "main", dependencyResolutionStatuses: configuredDependencyResolutionStatuses(row.dependency_resolution_statuses), reviewPolicy: configuredReviewPolicy(row.review_policy), escalationPolicy: configuredEscalationPolicy(row.escalation_policy), ownerId: text(row.owner_id), archivedAt: row.archived_at == null ? null : date(row.archived_at), createdAt: date(row.created_at), updatedAt: date(row.updated_at), ...(row.task_count !== undefined ? { taskCount: Number(row.task_count) } : {}) };
+  return { id: text(row.id), key: text(row.key), name: text(row.name), description: text(row.description), repoUrl: nullableText(row.repo_url), localRepoPath: nullableText(row.local_repo_path), color: text(row.color), sortOrder: Number(row.sort_order ?? 0), availableStatuses, defaultStatus, agentWorkflow, hiddenEmptyStatuses, mergeTarget: row.merge_target === "phase" ? "phase" : "main", dependencyResolutionStatuses: configuredDependencyResolutionStatuses(row.dependency_resolution_statuses), reviewPolicy: configuredReviewPolicy(row.review_policy), escalationPolicy: configuredEscalationPolicy(row.escalation_policy), managementPolicy: configuredManagementPolicy(row.management_policy), ownerId: text(row.owner_id), archivedAt: row.archived_at == null ? null : date(row.archived_at), createdAt: date(row.created_at), updatedAt: date(row.updated_at), ...(row.task_count !== undefined ? { taskCount: Number(row.task_count) } : {}) };
 }
 
 function toPhase(row: Row): PhaseEntity {
@@ -278,8 +286,8 @@ function createProjectRepository(db: DatabasePort): ProjectRepository {
     async listAccessible(actorId, isAdmin, archived = "all") { const archiveFilter = archived === "active" ? " AND p.archived_at IS NULL" : archived === "archived" ? " AND p.archived_at IS NOT NULL" : ""; const rows = await db.prepare(`SELECT p.*, COUNT(t.id) AS task_count FROM projects p LEFT JOIN tasks t ON t.project_id = p.id WHERE (? = 1 OR EXISTS (SELECT 1 FROM project_members pm WHERE pm.project_id = p.id AND pm.user_id = ?))${archiveFilter} GROUP BY p.id ORDER BY p.sort_order ASC, p.created_at DESC`).all(isAdmin ? 1 : 0, actorId); return rows.map(toProject); },
     async allocateSortOrder() { const row = await db.prepare("SELECT COALESCE(MIN(sort_order), 0) - 1 AS next_order FROM projects").get(); return Number(row?.next_order ?? -1); },
     async reorder(ids) { for (const [index, id] of ids.entries()) await db.prepare("UPDATE projects SET sort_order = ? WHERE id = ?").run(index, id); },
-    async create(input) { await db.prepare("INSERT INTO projects (id, `key`, name, description, repo_url, local_repo_path, color, sort_order, available_statuses, default_status, agent_workflow, hidden_empty_statuses, merge_target, dependency_resolution_statuses, review_policy, escalation_policy, owner_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)").run(input.id, input.key, input.name, input.description, input.repoUrl, input.localRepoPath, input.color, input.sortOrder, JSON.stringify(input.availableStatuses), input.defaultStatus, input.agentWorkflow ? JSON.stringify(input.agentWorkflow) : null, JSON.stringify(input.hiddenEmptyStatuses), input.mergeTarget, JSON.stringify(input.dependencyResolutionStatuses), JSON.stringify(input.reviewPolicy), input.escalationPolicy ? JSON.stringify(input.escalationPolicy) : null, input.ownerId, input.createdAt, input.updatedAt); return input; },
-    async update(id, input) { const fields: string[] = []; const values: unknown[] = []; const columns: Record<string, string> = { name: "name", description: "description", repoUrl: "repo_url", localRepoPath: "local_repo_path", color: "color", availableStatuses: "available_statuses", defaultStatus: "default_status", agentWorkflow: "agent_workflow", hiddenEmptyStatuses: "hidden_empty_statuses", mergeTarget: "merge_target", dependencyResolutionStatuses: "dependency_resolution_statuses", reviewPolicy: "review_policy", escalationPolicy: "escalation_policy" }; for (const [key, column] of Object.entries(columns)) if (key in input) { fields.push(`${column} = ?`); const value = input[key as keyof typeof input]; values.push(["availableStatuses", "agentWorkflow", "hiddenEmptyStatuses", "dependencyResolutionStatuses", "reviewPolicy", "escalationPolicy"].includes(key) ? (value ? JSON.stringify(value) : null) : value ?? null); } if (fields.length) { fields.push("updated_at = ?"); values.push(new Date().toISOString()); await db.prepare(`UPDATE projects SET ${fields.join(", ")} WHERE id = ?`).run(...values, id); } const row = await db.prepare("SELECT * FROM projects WHERE id = ?").get(id); if (!row) throw new Error("Project not found after update"); return toProject(row); },
+    async create(input) { await db.prepare("INSERT INTO projects (id, `key`, name, description, repo_url, local_repo_path, color, sort_order, available_statuses, default_status, agent_workflow, hidden_empty_statuses, merge_target, dependency_resolution_statuses, review_policy, escalation_policy, management_policy, owner_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)").run(input.id, input.key, input.name, input.description, input.repoUrl, input.localRepoPath, input.color, input.sortOrder, JSON.stringify(input.availableStatuses), input.defaultStatus, input.agentWorkflow ? JSON.stringify(input.agentWorkflow) : null, JSON.stringify(input.hiddenEmptyStatuses), input.mergeTarget, JSON.stringify(input.dependencyResolutionStatuses), JSON.stringify(input.reviewPolicy), input.escalationPolicy ? JSON.stringify(input.escalationPolicy) : null, input.managementPolicy ? JSON.stringify(input.managementPolicy) : null, input.ownerId, input.createdAt, input.updatedAt); return input; },
+    async update(id, input) { const fields: string[] = []; const values: unknown[] = []; const columns: Record<string, string> = { name: "name", description: "description", repoUrl: "repo_url", localRepoPath: "local_repo_path", color: "color", availableStatuses: "available_statuses", defaultStatus: "default_status", agentWorkflow: "agent_workflow", hiddenEmptyStatuses: "hidden_empty_statuses", mergeTarget: "merge_target", dependencyResolutionStatuses: "dependency_resolution_statuses", reviewPolicy: "review_policy", escalationPolicy: "escalation_policy", managementPolicy: "management_policy" }; for (const [key, column] of Object.entries(columns)) if (key in input) { fields.push(`${column} = ?`); const value = input[key as keyof typeof input]; values.push(["availableStatuses", "agentWorkflow", "hiddenEmptyStatuses", "dependencyResolutionStatuses", "reviewPolicy", "escalationPolicy", "managementPolicy"].includes(key) ? (value ? JSON.stringify(value) : null) : value ?? null); } if (fields.length) { fields.push("updated_at = ?"); values.push(new Date().toISOString()); await db.prepare(`UPDATE projects SET ${fields.join(", ")} WHERE id = ?`).run(...values, id); } const row = await db.prepare("SELECT * FROM projects WHERE id = ?").get(id); if (!row) throw new Error("Project not found after update"); return toProject(row); },
     async setArchivedAt(id, archivedAt) { await db.prepare("UPDATE projects SET archived_at = ?, updated_at = ? WHERE id = ?").run(archivedAt, new Date().toISOString(), id); const row = await db.prepare("SELECT * FROM projects WHERE id = ?").get(id); if (!row) throw new Error("Project not found after archive change"); return toProject(row); },
     async delete(id) { await db.prepare("DELETE FROM projects WHERE id = ?").run(id); },
   };
@@ -305,6 +313,11 @@ function createPhaseRepository(db: DatabasePort): PhaseRepository {
     async delete(id) { await db.prepare("DELETE FROM phases WHERE id = ?").run(id); },
   };
 }
+
+/** The order in which waiting tasks (aliased t) are started. */
+const startOrder = "CASE t.priority WHEN 'URGENT' THEN 0 WHEN 'HIGH' THEN 1 WHEN 'MEDIUM' THEN 2 ELSE 3 END, t.position";
+/** Agent runs each task may use before a person grants more. */
+const BASE_RUN_LIMIT = 6;
 
 function createTaskRepository(db: DatabasePort): TaskRepository {
   const durationExcludedStatuses = new Set(["BACKLOG", "TODO"]);
@@ -346,6 +359,8 @@ function createTaskRepository(db: DatabasePort): TaskRepository {
       const columns: Record<string, string> = { title: "title", description: "description", definitionOfDone: "definition_of_done", status: "status", priority: "priority", type: "type", assigneeId: "assignee_id", parentId: "parent_id", branch: "branch", dueDate: "due_date", estimatePoints: "estimate_points", phaseId: "phase_id", pullRequestUrl: "pull_request_url", pullRequestTitle: "pull_request_title", pullRequestState: "pull_request_state", position: "position" }; const fields: string[] = []; const values: unknown[] = [];
       for (const [key, column] of Object.entries(columns)) if (key in input) { fields.push(`${column} = ?`); values.push(input[key as keyof typeof input] ?? null); }
       const changedAt = new Date().toISOString(); if (fields.length) { fields.push("updated_at = ?"); values.push(changedAt, id); await db.prepare(`UPDATE tasks SET ${fields.join(", ")} WHERE id = ?`).run(...values); }
+      // A hand-over or hold ends when the task moves on, even if it later returns to the same status and assignee.
+      if ((input.status && input.status !== existing.status) || ("assigneeId" in input && (input.assigneeId ?? null) !== (existing.assignee_id ?? null))) for (const table of ["task_management", "task_holds"]) await db.prepare(`DELETE FROM ${table} WHERE task_id = ?`).run(id);
       if (input.status && input.status !== existing.status) await recordStatusTransition(id, String(existing.status), input.status, changedAt, date(existing.created_at));
       const row = await db.prepare("SELECT * FROM tasks WHERE id = ?").get(id); if (!row) throw new Error("Task not found after update"); return (await hydrateTasks(db, [toTask(row)]))[0]!;
     },
@@ -389,8 +404,7 @@ function createTaskRepository(db: DatabasePort): TaskRepository {
       if (options.taskId) { where.push("t.id = ?"); params.push(options.taskId); }
       if (options.phaseId !== undefined && options.phaseId !== null) { where.push("t.phase_id = ?"); params.push(options.phaseId); }
       if (options.priority) { where.push("t.priority = ?"); params.push(options.priority); }
-      const orderExpr = "CASE t.priority WHEN 'URGENT' THEN 0 WHEN 'HIGH' THEN 1 WHEN 'MEDIUM' THEN 2 ELSE 3 END, t.position";
-      const candidate = await db.prepare(`SELECT t.id, t.status FROM tasks t WHERE ${where.join(" AND ")} ORDER BY ${orderExpr} LIMIT 1`).get(...params);
+      const candidate = await db.prepare(`SELECT t.id, t.status FROM tasks t WHERE ${where.join(" AND ")} ORDER BY ${startOrder} LIMIT 1`).get(...params);
       if (!candidate) return null;
       if (db.dialect === "mysql") {
         await db.prepare("SELECT id FROM tasks WHERE id = ? FOR UPDATE").get(candidate.id);
@@ -410,6 +424,55 @@ function createTaskRepository(db: DatabasePort): TaskRepository {
       const row = await db.prepare("SELECT * FROM tasks WHERE id = ?").get(candidate.id);
       const hydrated = row ? (await hydrateTasks(db, [toTask(row)]))[0]! : null;
       return hydrated ? { ...hydrated, previousStatus: candidate.status as TaskStatus } : null;
+    },
+  };
+}
+
+function runLimitRequest(value: unknown): RunLimitRequest | null {
+  return value ? (typeof value === "string" ? JSON.parse(value) : value) as RunLimitRequest : null;
+}
+
+function createManagementRepository(db: DatabasePort): ManagementRepository {
+  const toDispatch = (row: Row): TaskDispatchEntity => ({ taskId: text(row.task_id), status: row.status as TaskStatus, role: row.role as TaskDispatchEntity["role"], agentId: text(row.agent_id), dispatchedAt: date(row.dispatched_at) });
+  const toHold = (row: Row): TaskHoldEntity => ({ taskId: text(row.task_id), id: text(row.id), kind: row.kind as TaskHoldEntity["kind"], reason: text(row.reason), request: runLimitRequest(row.request), heldAt: date(row.held_at), stoppedAt: nullableText(row.stopped_at), releasedAt: nullableText(row.released_at) });
+  return {
+    async lockTask(taskId) { if (db.dialect === "mysql") await db.prepare("SELECT p.id FROM projects p JOIN tasks t ON t.project_id = p.id WHERE t.id = ? FOR UPDATE").get(taskId); },
+    async recordSeen(projectId, seenAt) { await db.prepare("UPDATE projects SET management_seen_at = ? WHERE id = ?").run(seenAt, projectId); },
+    async findSeen(projectId) { return nullableText((await db.prepare("SELECT management_seen_at FROM projects WHERE id = ?").get(projectId))?.management_seen_at); },
+    async listOpenHolds(phaseId) { return (await db.prepare("SELECT h.* FROM task_holds h JOIN tasks t ON t.id = h.task_id WHERE t.phase_id = ? AND t.status NOT IN ('DONE', 'CANCELLED') AND h.released_at IS NULL ORDER BY h.held_at, h.id").all(phaseId)).map(toHold); },
+    async listUnfinished(phaseId) {
+      const unfinished = "t.phase_id = ? AND t.status NOT IN ('DONE', 'CANCELLED')";
+      const tasks = await hydrateTasks(db, (await db.prepare(`SELECT t.* FROM tasks t WHERE ${unfinished} ORDER BY ${startOrder}, t.number`).all(phaseId)).map(toTask));
+      const runs = (await db.prepare(`SELECT r.* FROM agent_runs r JOIN tasks t ON t.id = r.task_id WHERE ${unfinished} ORDER BY r.created_at DESC, r.id DESC`).all(phaseId)).map(toAgentRun);
+      const grants = await db.prepare(`SELECT g.task_id, SUM(g.additional_runs) AS count FROM agent_cycle_grants g JOIN tasks t ON t.id = g.task_id WHERE ${unfinished} GROUP BY g.task_id`).all(phaseId);
+      const dispatches = (await db.prepare(`SELECT m.* FROM task_management m JOIN tasks t ON t.id = m.task_id WHERE ${unfinished} AND m.status = t.status AND m.agent_id = t.assignee_id`).all(phaseId)).map(toDispatch);
+      const holds = (await db.prepare(`SELECT h.* FROM task_holds h JOIN tasks t ON t.id = h.task_id WHERE ${unfinished}`).all(phaseId)).map(toHold);
+      const granted = new Map(grants.map((row) => [text(row.task_id), Number(row.count)]));
+      return tasks.map((task) => ({ task, runs: runs.filter((run) => run.taskId === task.id), runLimit: BASE_RUN_LIMIT + (granted.get(task.id) ?? 0), dispatch: dispatches.find((item) => item.taskId === task.id) ?? null, hold: holds.find((item) => item.taskId === task.id) ?? null }));
+    },
+    async saveDispatch(input) {
+      for (const table of ["task_management", "task_holds"]) await db.prepare(`DELETE FROM ${table} WHERE task_id = ?`).run(input.taskId);
+      await db.prepare("INSERT INTO task_management (task_id, status, role, agent_id, dispatched_at) VALUES (?, ?, ?, ?, ?)").run(input.taskId, input.status, input.role, input.agentId, input.dispatchedAt);
+    },
+    async findHold(taskId) { const row = await db.prepare("SELECT * FROM task_holds WHERE task_id = ?").get(taskId); return row ? toHold(row) : null; },
+    async saveHold(input) {
+      await db.prepare("DELETE FROM task_holds WHERE task_id = ?").run(input.taskId);
+      await db.prepare("INSERT INTO task_holds (task_id, id, kind, reason, request, held_at, stopped_at, released_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)").run(input.taskId, input.id, input.kind, input.reason, input.request ? JSON.stringify(input.request) : null, input.heldAt, input.stoppedAt, input.releasedAt);
+    },
+    async stopHold(taskId, stoppedAt) { await db.prepare("UPDATE task_holds SET stopped_at = ? WHERE task_id = ?").run(stoppedAt, taskId); },
+    async clearHold(taskId) { await db.prepare("DELETE FROM task_holds WHERE task_id = ?").run(taskId); },
+    async releaseHold(taskId, releasedAt) {
+      await db.prepare("DELETE FROM task_management WHERE task_id = ?").run(taskId);
+      await db.prepare("UPDATE task_holds SET released_at = ? WHERE task_id = ?").run(releasedAt, taskId);
+    },
+    async busyTaskCounts(agentIds) {
+      const counts = new Map(agentIds.map((id) => [id, 0]));
+      if (!agentIds.length) return counts;
+      const placeholders = agentIds.map(() => "?").join(", ");
+      // UNION drops duplicates, so a handed-over task whose run has started counts once.
+      const rows = await db.prepare(`SELECT busy.agent_id, COUNT(*) AS count FROM (SELECT executed_by_id AS agent_id, task_id FROM agent_runs WHERE status = 'RUNNING' AND executed_by_id IN (${placeholders}) UNION SELECT m.agent_id, m.task_id FROM task_management m JOIN tasks t ON t.id = m.task_id AND t.status = m.status AND t.assignee_id = m.agent_id WHERE m.agent_id IN (${placeholders})) busy GROUP BY busy.agent_id`).all(...agentIds, ...agentIds);
+      for (const row of rows) counts.set(text(row.agent_id), Number(row.count));
+      return counts;
     },
   };
 }
@@ -496,6 +559,8 @@ function createInboxRepository(db: DatabasePort): InboxRepository {
     projectId: text(row.project_id), projectKey: text(row.project_key), projectName: text(row.project_name),
     taskId: text(row.task_id), taskNumber: Number(row.task_number), taskTitle: text(row.task_title), assigneeId: nullableText(row.assignee_id),
     runId: nullableText(row.run_id), controlVersion: row.control_version == null ? null : Number(row.control_version),
+    ...(type === "RUN_LIMIT_REQUEST" && row.request ? { runLimitRequest: { ...runLimitRequest(row.request)!, holdId: text(row.source_id) } } : {}),
+    ...(type === "TASK_STUCK" && row.hold_kind === "AGENT_WAIT" ? { waitsForAgent: true as const } : {}),
   });
   const task = "t.id AS task_id, t.number AS task_number, t.title AS task_title, t.assignee_id, p.id AS project_id, p.`key` AS project_key, p.name AS project_name";
   const run = "r.id AS source_id, r.id AS run_id, r.control_version";
@@ -505,6 +570,10 @@ function createInboxRepository(db: DatabasePort): InboxRepository {
   return {
     async listWaiting(projectIds) {
       if (!projectIds.length) return [];
+      const managed = "(p.management_policy IS NOT NULL AND EXISTS (SELECT 1 FROM phases ph WHERE ph.id = t.phase_id AND ph.is_active = 1))";
+      const agentOwned = "EXISTS (SELECT 1 FROM users owner WHERE owner.id = t.assignee_id AND owner.kind = 'AGENT')";
+      // If the manager stops connecting, failures come back to the inbox.
+      const managerSeenSince = new Date(Date.now() - 5 * 60_000).toISOString();
       const inProjects = `p.id IN (${projectIds.map(() => "?").join(",")})`;
       const list = async (type: InboxEntryEntity["type"], columns: string, joins: string, where: string) =>
         (await db.prepare(`SELECT ${task}, ${columns} FROM tasks t JOIN projects p ON p.id = t.project_id ${joins} WHERE ${inProjects} AND ${where}`).all(...projectIds)).map(toEntry(type));
@@ -513,8 +582,9 @@ function createInboxRepository(db: DatabasePort): InboxRepository {
         list("PLAN_APPROVAL", `pl.id AS source_id, ${noRun}, pl.summary AS detail, pl.created_at AS waiting_since`, "JOIN agent_plans pl ON pl.task_id = t.id", `pl.status = 'PROPOSED' AND ${open}`),
         list("MERGE_DECISION", `t.id AS source_id, ${noRun}, NULL AS detail, CASE WHEN t.status = 'APPROVED' THEN ${statusSince} ELSE g.approved_at END AS waiting_since`, "LEFT JOIN task_gate_evidence g ON g.task_id = t.id", "(t.status = 'APPROVED' OR (t.status IN ('READY_FOR_REVIEW', 'IN_REVIEW', 'RE_REVIEW') AND g.approved_head_sha = g.head_sha)) AND g.merged_head_sha IS NULL AND COALESCE(t.pull_request_state, '') NOT IN ('MERGED', 'CLOSED')"),
         list("PENDING_DECISION", `t.id AS source_id, ${noRun}, NULL AS detail, ${statusSince} AS waiting_since`, "", "t.status = 'PENDING_DECISION'"),
-        // A newer run on the same task supersedes an older failure.
-        list("FAILED_RUN", `${run}, r.last_error AS detail, COALESCE(r.completed_at, r.updated_at) AS waiting_since`, "JOIN agent_runs r ON r.task_id = t.id", `r.status = 'FAILED' AND r.control_state = 'ACTIVE' AND ${open} AND NOT EXISTS (SELECT 1 FROM agent_runs newer WHERE newer.task_id = r.task_id AND (newer.created_at > r.created_at OR (newer.created_at = r.created_at AND newer.id > r.id)))`),
+        ...([["TASK_STUCK", "<> 'RUN_LIMIT'"], ["RUN_LIMIT_REQUEST", "= 'RUN_LIMIT'"]] as const).map(([type, kind]) => list(type, `h.id AS source_id, ${noRun}, h.reason AS detail, h.request, h.kind AS hold_kind, h.held_at AS waiting_since`, "JOIN task_holds h ON h.task_id = t.id", `h.kind ${kind} AND h.stopped_at IS NULL AND h.released_at IS NULL AND ${managed} AND ${open}`)),
+        // A newer run on the same task supersedes an older failure. The manager retries failures itself and holds the task when it cannot.
+        list("FAILED_RUN", `${run}, r.last_error AS detail, COALESCE(r.completed_at, r.updated_at) AS waiting_since`, "JOIN agent_runs r ON r.task_id = t.id", `r.status = 'FAILED' AND r.control_state = 'ACTIVE' AND ${open} AND NOT (${managed} AND ${agentOwned} AND p.management_seen_at IS NOT NULL AND p.management_seen_at > '${managerSeenSince}') AND NOT EXISTS (SELECT 1 FROM agent_runs newer WHERE newer.task_id = r.task_id AND (newer.created_at > r.created_at OR (newer.created_at = r.created_at AND newer.id > r.id)))`),
       ])).flat();
     },
   };
@@ -657,7 +727,7 @@ function toAgentRun(row: Record<string, unknown>): AgentRunEntity {
 }
 
 function createAgentRunRepository(db: DatabasePort): AgentRunRepository {
-  const toCycleGrant = (row: Row): import("../application/models.js").AgentCycleGrantEntity => ({ taskId: text(row.task_id), priorCount: Number(row.prior_count), newLimit: Number(row.new_limit), requestId: text(row.request_id), smithyEventId: text(row.smithy_event_id), actorId: text(row.actor_id), createdAt: date(row.created_at) });
+  const toCycleGrant = (row: Row): import("../application/models.js").AgentCycleGrantEntity => ({ taskId: text(row.task_id), priorCount: Number(row.prior_count), newLimit: Number(row.new_limit), additionalRuns: Number(row.additional_runs), requestId: text(row.request_id), smithyEventId: text(row.smithy_event_id), actorId: text(row.actor_id), createdAt: date(row.created_at) });
   return {
     async create(input) { await db.prepare("INSERT INTO agent_runs (id, task_id, project_id, requested_by_id, executed_by_id, kind, status, control_state, control_version, assigned_agent_id, input_request, input_response, input_requested_at, input_answered_at, takeover_by_id, attempt_count, max_attempts, lease_owner, lease_expires_at, heartbeat_at, timeout_at, last_error, created_at, updated_at, completed_at, context_pack_version, context_pack_fingerprint, requested_model, model, escalation_status, escalation_reason) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)").run(input.id, input.taskId, input.projectId, input.requestedById, input.executedById, input.kind, input.status, input.controlState, input.controlVersion, input.assignedAgentId, input.inputRequest, input.inputResponse, input.inputRequestedAt, input.inputAnsweredAt, input.takeoverById, input.attemptCount, input.maxAttempts, input.leaseOwner, input.leaseExpiresAt, input.heartbeatAt, input.timeoutAt, input.lastError, input.createdAt, input.updatedAt, input.completedAt, input.contextPackVersion, input.contextPackFingerprint, input.requestedModel ?? null, input.model ?? null, input.escalationStatus ?? null, input.escalationReason ?? null); return input; },
     async findById(id) { const row = await db.prepare("SELECT * FROM agent_runs WHERE id = ?").get(id); return row ? toAgentRun(row) : null; },
@@ -666,11 +736,11 @@ function createAgentRunRepository(db: DatabasePort): AgentRunRepository {
     async cycleState(taskId) {
       const [runRow, grantRows, failureRow] = await Promise.all([
         db.prepare("SELECT COUNT(*) AS count FROM agent_runs WHERE task_id = ?").get(taskId),
-        db.prepare("SELECT request_id, created_at FROM agent_cycle_grants WHERE task_id = ? ORDER BY created_at DESC, request_id DESC").all(taskId),
+        db.prepare("SELECT request_id, created_at, additional_runs FROM agent_cycle_grants WHERE task_id = ? ORDER BY created_at DESC, request_id DESC").all(taskId),
         db.prepare("SELECT event_id, created_at FROM agent_logs WHERE task_id = ? AND content LIKE ? ORDER BY created_at DESC, id DESC LIMIT 1").get(taskId, "%maximum autonomous delivery cycle limit%"),
       ]);
       const count = Number(runRow?.count ?? 0);
-      const limit = 6 + grantRows.length;
+      const limit = BASE_RUN_LIMIT + grantRows.reduce((total, row) => total + Number(row.additional_runs), 0);
       const latestGrantAt = grantRows[0] ? date(grantRows[0].created_at) : null;
       const failureAt = failureRow ? date(failureRow.created_at) : null;
       const rawLogEventId = failureRow ? nullableText(failureRow.event_id) : null;
@@ -681,7 +751,7 @@ function createAgentRunRepository(db: DatabasePort): AgentRunRepository {
     },
     async findCycleGrant(requestId) { const row = await db.prepare("SELECT * FROM agent_cycle_grants WHERE request_id = ?").get(requestId); return row ? toCycleGrant(row) : null; },
     async grantCycle(input) {
-      const result = await db.prepare("INSERT OR IGNORE INTO agent_cycle_grants (task_id, prior_count, new_limit, request_id, smithy_event_id, actor_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)").run(input.taskId, input.priorCount, input.newLimit, input.requestId, input.smithyEventId, input.actorId, input.createdAt);
+      const result = await db.prepare("INSERT OR IGNORE INTO agent_cycle_grants (task_id, prior_count, new_limit, additional_runs, request_id, smithy_event_id, actor_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)").run(input.taskId, input.priorCount, input.newLimit, input.additionalRuns, input.requestId, input.smithyEventId, input.actorId, input.createdAt);
       const row = await db.prepare("SELECT * FROM agent_cycle_grants WHERE task_id = ? AND prior_count = ?").get(input.taskId, input.priorCount);
       if (!row) throw new Error("Cycle grant was not found after insert");
       return { grant: toCycleGrant(row), created: result.changes > 0 };
@@ -975,5 +1045,5 @@ function createSearchRepository(db: DatabasePort): SearchRepository {
 }
 
 export function createRepositories(db: DatabasePort): RepositorySet {
-  return { users: createUserRepository(db), projects: createProjectRepository(db), memberships: createMembershipRepository(db), phases: createPhaseRepository(db), tasks: createTaskRepository(db), tags: createTagRepository(db), dependencies: createDependencyRepository(db), updates: createUpdateRepository(db), agentLogs: createAgentLogRepository(db), attachments: createAttachmentRepository(db), automations: createAutomationRepository(db), notifications: createNotificationRepository(db), inbox: createInboxRepository(db), alerts: createAlertRepository(db), accountLinks: createAccountLinkRepository(db), activity: createActivityRepository(db), webhookDeliveries: createWebhookDeliveryRepository(db), reporting: createReportingRepository(db), tokens: createTokenRepository(db), search: createSearchRepository(db), runs: createAgentRunRepository(db), contextPacks: createAgentContextPackRepository(db), handoffs: createAgentHandoffRepository(db), plans: createAgentPlanRepository(db), gates: createTaskGateRepository(db), findings: createTaskFindingRepository(db), deliveryMonitor: createDeliveryMonitorRepository(db), agentUsage: createAgentUsageRepository(db), agentPerformance: createAgentPerformanceRepository(db), agentBudgets: createAgentBudgetRepository(db), artifacts: createAgentArtifactRepository(db) };
+  return { users: createUserRepository(db), projects: createProjectRepository(db), memberships: createMembershipRepository(db), phases: createPhaseRepository(db), tasks: createTaskRepository(db), management: createManagementRepository(db), tags: createTagRepository(db), dependencies: createDependencyRepository(db), updates: createUpdateRepository(db), agentLogs: createAgentLogRepository(db), attachments: createAttachmentRepository(db), automations: createAutomationRepository(db), notifications: createNotificationRepository(db), inbox: createInboxRepository(db), alerts: createAlertRepository(db), accountLinks: createAccountLinkRepository(db), activity: createActivityRepository(db), webhookDeliveries: createWebhookDeliveryRepository(db), reporting: createReportingRepository(db), tokens: createTokenRepository(db), search: createSearchRepository(db), runs: createAgentRunRepository(db), contextPacks: createAgentContextPackRepository(db), handoffs: createAgentHandoffRepository(db), plans: createAgentPlanRepository(db), gates: createTaskGateRepository(db), findings: createTaskFindingRepository(db), deliveryMonitor: createDeliveryMonitorRepository(db), agentUsage: createAgentUsageRepository(db), agentPerformance: createAgentPerformanceRepository(db), agentBudgets: createAgentBudgetRepository(db), artifacts: createAgentArtifactRepository(db) };
 }
