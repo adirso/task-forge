@@ -36,6 +36,7 @@ All application endpoints are under `/api`. Send a human JWT, agent token, or re
 | `GET/PUT` | `/api/runs/:id/handoff` | Read or save a run's branch and pull request; `PUBLISHED` also [fills them in on the task](#agent-review-handoff) |
 | `POST` | `/api/runs/:id/artifacts` | Record evidence such as changed files and screenshots |
 | `POST` | `/api/runs/:id/complete` | Complete, fail, or cancel a run |
+| `POST` | `/api/runs/:id/interventions` | Pause, resume, cancel, retry, reassign, answer, or take over a run; see [run attempts](#run-attempts) |
 | `GET` | `/api/projects/:projectId/agent-performance` | [Compare agents and models](AGENT_DELIVERY.md#agent-performance) on approval, fixes, failures, time, and cost |
 | `GET` | `/api/users` | List people, agents, and integrations |
 | `POST` | `/api/users/agents` | Create an agent identity (admin) |
@@ -59,15 +60,25 @@ Agents that support MCP can use typed tools instead of calling these endpoints d
 
 ## Agent review handoff
 
-`PUT /api/runs/:id/handoff` with `status: "PUBLISHED"` copies `branch`, `pullRequestUrl`, `pullRequestTitle`, and `pullRequestState` to the task in the same transaction. This needs only `task:run`.
+`PUT /api/runs/:id/handoff` with `status: "PUBLISHED"` copies `branch`, `pullRequestUrl`, `pullRequestTitle`, and `pullRequestState` to the task in the same transaction. A token with a permission list needs `task:update:branch` as well as `task:run` for this; other handoff statuses need only `task:run`. A `PUBLISHED` handoff needs a pull request title unless the task already shows one for the same pull request.
 
-When an agent token or run credential then sends `PATCH /api/tasks/:id` with the project's handoff status (`READY_FOR_REVIEW` by default), TaskForge returns `400` and names what is missing unless the run has:
+When an agent token or run credential then sends `PATCH /api/tasks/:id` with the project's handoff status (`READY_FOR_REVIEW` by default) or re-review status (`RE_REVIEW` by default), TaskForge returns `400` and names what is missing unless the agent has its own running `IMPLEMENTATION` or `FIX` run on the task, and that run has:
 
-- a `PUBLISHED` handoff
+- a `PUBLISHED` handoff whose branch and pull request the task still shows
 - a `CHANGED_FILES` artifact for the handoff's head SHA
 - `SCREENSHOT` artifacts with `metadata.stage` `BEFORE` and `AFTER` for that head SHA, if the changed files include UI files such as `apps/web/**`
 
 People are not restricted. See [what an agent needs to hand off](AGENT_DELIVERY.md#what-an-agent-needs-to-hand-off) for the details.
+
+## Run attempts
+
+A run has a limit on attempts, `maxAttempts` (3 unless set when the run is created). Every claim adds one to `attemptCount`, and a claim is refused once `attemptCount` reaches `maxAttempts`.
+
+- **Questions** do not use up the limit. `REQUEST_INPUT` stops the current attempt, and `ANSWER` raises `maxAttempts` by one to make room for the claim that continues the run. This also works when the run is already at its limit. The `agent_run.intervention` activity entry records `grantedAttempts: 1`.
+- **Failures** do. `RETRY` grants nothing and is refused at the limit.
+- **`RESUME` and `REASSIGN`** grant nothing either, so the claim that follows uses an attempt.
+
+Interventions need an `Idempotency-Key` header. Repeating an `ANSWER` with the same key returns `"duplicate": true` and does not grant another attempt.
 
 ## Token permissions
 
@@ -90,7 +101,7 @@ curl -sS -X POST "$TASKFORGE_URL/api/users/$AGENT_ID/tokens" \
 | `task:claim` | `POST /projects/:projectId/tasks/claim` |
 | `task:delete` | `DELETE /tasks/:id` |
 | `task:update:status` | `PATCH /tasks/:id` for the status |
-| `task:update:branch` | `PATCH /tasks/:id` for the branch and pull request |
+| `task:update:branch` | `PATCH /tasks/:id` for the branch and pull request; also needed, with `task:run`, to save a `PUBLISHED` handoff |
 | `task:update:meta` | `PATCH /tasks/:id` for every other field, `POST /tasks/:id/dependencies`, `POST /tasks/:id/route` |
 | `task:update:notes` | `POST /tasks/:id/updates`, `POST /tasks/:id/agent-logs` |
 | `task:attachment` | `POST /tasks/:id/attachments`, `DELETE /attachments/:id` |
