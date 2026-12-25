@@ -1107,6 +1107,32 @@ test("an issued agent token authenticates and is scoped by membership", async ()
   assert.equal(context.json().task.updates[0].author.id, agentId);
 });
 
+test("adding an existing project member returns a clear conflict", async () => {
+  const headers = { authorization: `Bearer ${jwtToken}` };
+  const add = (userId: string) => app.inject({ method: "POST", url: `/api/projects/${projectId}/members`, headers, payload: { userId } });
+  const members = () => db.prepare("SELECT user_id, role FROM project_members WHERE project_id = ? ORDER BY user_id").all(projectId);
+  const created = await app.inject({ method: "POST", url: "/api/users/agents", headers, payload: { name: "Twice Added Agent" } });
+  assert.equal(created.statusCode, 201, created.body);
+  const userId = created.json().user.id as string;
+
+  const first = await add(userId);
+  assert.equal(first.statusCode, 204, first.body);
+  const before = await members();
+
+  const second = await add(userId);
+  assert.equal(second.statusCode, 409, second.body);
+  assert.deepEqual(second.json(), { error: "Twice Added Agent is already a member of this project" });
+
+  const owner = await add(adminId);
+  assert.equal(owner.statusCode, 409, owner.body);
+  assert.deepEqual(await members(), before);
+
+  const removed = await app.inject({ method: "DELETE", url: `/api/projects/${projectId}/members/${userId}`, headers });
+  assert.equal(removed.statusCode, 204, removed.body);
+  const simultaneous = await Promise.all([add(userId), add(userId)]);
+  assert.deepEqual(simultaneous.map((response) => response.statusCode).sort(), [204, 409]);
+});
+
 test("only owners and administrators can manage project membership", async () => {
   const forbidden = await app.inject({
     method: "POST", url: `/api/projects/${projectId}/members`, headers: { authorization: `Bearer ${agentToken}` },
