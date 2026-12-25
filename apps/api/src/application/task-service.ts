@@ -9,6 +9,7 @@ import { AutomationEngine, AutomationFailureError } from "./automation-service.j
 import { decideFixEscalation, recordFixEscalation } from "./fix-escalation.js";
 import { createFixRun } from "./run-service.js";
 import { assertHandoffProof, assertVisualProofForTask, withVisualProofRequest } from "./visual-proof.js";
+import { managedHandOverRole, recordHandOver } from "./managed-hand-over.js";
 import { enqueueTaskAssignedWebhook, enqueueTaskStatusWebhook } from "./transition-effects.js";
 
 export class TaskApplicationService implements TaskService {
@@ -86,6 +87,10 @@ export class TaskApplicationService implements TaskService {
         await enqueueTaskStatusWebhook(repositories, escalated.task, existing.status, context, escalated.runId, this.newId, this.now);
         return await repositories.tasks.findById(automated.id) ?? escalated.task;
       }
+      const reassigned = automated.assigneeId !== existing.assigneeId;
+      const managedRole = automated.status !== existing.status || reassigned ? await managedHandOverRole(repositories, await repositories.projects.findById(existing.projectId), automated) : null;
+      if (managedRole && !reassigned) return await repositories.tasks.findById(automated.id) ?? automated;
+      if (managedRole && automated.assigneeId !== context.actor.userId) await recordHandOver(repositories, automated, managedRole, this.now());
       if (assigneeChanged && input.assigneeId && input.assigneeId !== context.actor.userId) await enqueueTaskAssignedWebhook(repositories, { ...task, assigneeId: input.assigneeId }, context, this.newId, this.now);
       if (automated.status !== existing.status && automated.assigneeId !== context.actor.userId) await enqueueTaskStatusWebhook(repositories, automated, existing.status, context, runId ?? null, this.newId, this.now);
       return repositories.tasks.findById ? await repositories.tasks.findById(automated.id) ?? automated : automated;
@@ -274,6 +279,8 @@ export class TaskApplicationService implements TaskService {
     const fixStatus = workflow?.fixNeeded ?? "FIX_NEEDED";
     // A workflow that reuses its implementation statuses for fixes cannot tell the two apart here.
     if (task.status !== fixStatus || fixStatus === workflow?.implementationQueue || fixStatus === workflow?.implementationStart) return null;
+    // The manager upgrades the model once it has given the fix to the implementer; the reviewer may still be assigned here.
+    if (!project.escalationPolicy.agentId && await managedHandOverRole(repositories, project, task)) return null;
     // Normal routing never webhooks the actor, so a model-only policy has no run to upgrade.
     if (!project.escalationPolicy.agentId && task.assigneeId === context.actor.userId) return null;
     const escalation = await decideFixEscalation(repositories, project, task, await repositories.tasks.countStatusEntries(task.id, task.status), operatorChoseAssignee);

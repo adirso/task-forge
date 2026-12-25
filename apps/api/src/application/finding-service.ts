@@ -5,6 +5,7 @@ import type { FindingDisposition, TaskFindingEntity } from "./models.js";
 import type { RepositorySet, UnitOfWork } from "./repositories.js";
 import type { TaskFindingService } from "./services.js";
 import { AutomationEngine, AutomationFailureError } from "./automation-service.js";
+import { managedHandOverRole, recordHandOver } from "./managed-hand-over.js";
 import { enqueueTaskStatusWebhook } from "./transition-effects.js";
 import { decideFixEscalation, recordFixEscalation } from "./fix-escalation.js";
 import { createFixRun } from "./run-service.js";
@@ -51,17 +52,25 @@ export class TaskFindingApplicationService implements TaskFindingService {
           await r.gates.save({ ...gate, approvals: [], approvedHeadSha: null, approvedById: null, approvedAt: null, mergedHeadSha: null, mergedById: null, mergedAt: null, updatedAt: now });
         }
         const changed = await r.tasks.update(task.id, { status: fixStatus });
-        const cycle = await r.runs.cycleState(task.id); if (cycle.count >= cycle.limit) throw new ValidationError("Task has reached the maximum autonomous delivery cycle limit");
+        const cycle = await r.runs.cycleState(task.id);
+        const managedRole = await managedHandOverRole(r, project, changed);
+        // The manager asks the owner for more runs, so reaching the limit does not block the request.
+        if (!managedRole && cycle.count >= cycle.limit) throw new ValidationError("Task has reached the maximum autonomous delivery cycle limit");
         const assignee = task.assigneeId ? await r.users.findById(task.assigneeId) : null;
         // FIX_NEEDED entries count review rounds; IN_PROGRESS also covers first attempts, so count executed fixes instead.
         const fixRequests = async () => fixStatus === "FIX_NEEDED" ? r.tasks.countStatusEntries(task.id, fixStatus) : (await r.runs.listForTask(task.id)).filter((item) => item.kind === "FIX" && item.executedById).length + 1;
-        const escalation = project.escalationPolicy ? await decideFixEscalation(r, project, task, await fixRequests()) : null;
-        const run = await createFixRun(r, context, task, escalation, now, this.newId);
+        // In a managed project only a move into the status escalates, and the manager applies a model-only policy itself.
+        const mayEscalate = !managedRole || (task.status !== fixStatus && cycle.count < cycle.limit && Boolean(project.escalationPolicy?.agentId));
+        const escalation = project.escalationPolicy && mayEscalate ? await decideFixEscalation(r, project, task, await fixRequests()) : null;
+        // Otherwise the manager picks the implementer; a run created here would belong to the reviewer.
+        const run = !managedRole || escalation?.outcome === "ESCALATED" ? await createFixRun(r, context, task, escalation, now, this.newId) : null;
         const automated = await this.automationEngine.apply(r, context, task, changed, "TASK_UPDATED");
         const routed = escalation?.agentId && automated.assigneeId !== escalation.agentId ? await r.tasks.update(task.id, { assigneeId: escalation.agentId }) : automated;
         // Several findings can be sent back in one round; say so once.
-        if (escalation && task.status !== fixStatus) await recordFixEscalation(r, context, task, escalation, run.id, now, this.newId);
-        await enqueueTaskStatusWebhook(r, routed, task.status, context, run.id, this.newId, this.now);
+        if (escalation && task.status !== fixStatus) await recordFixEscalation(r, context, task, escalation, run?.id ?? null, now, this.newId);
+        const reassigned = routed.assigneeId !== task.assigneeId;
+        if (managedRole && !run && reassigned) await recordHandOver(r, routed, managedRole, now);
+        if (!managedRole || run || reassigned) await enqueueTaskStatusWebhook(r, routed, task.status, context, run?.id ?? null, this.newId, this.now);
       } else if (input.disposition === "ESCALATED") {
         const changed = await r.tasks.update(task.id, { status: "PENDING_DECISION" });
         const automated = await this.automationEngine.apply(r, context, task, changed, "TASK_UPDATED");

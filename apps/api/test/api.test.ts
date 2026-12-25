@@ -2844,6 +2844,79 @@ test("a model-only escalation upgrades the implementer's fix run", async () => {
   assert.deepEqual([sent.agentId, sent.event, sent.payload.runId, sent.payload.runKind], [f.implementer.id, "task.assigned", runs[0].id, "FIX"]);
 });
 
+test("status changes in a managed project wait for the manager instead of starting the current assignee", async () => {
+  const f = await managedFixture("MGTHKS", { maxActiveTasks: 10 });
+  const started = async (id: string) => (await f.deliveries(id)).map((item) => [item.agentId, item.event, item.payload.task.status]);
+  const inReview = (input: object = {}) => f.createTask("In review", { status: "IN_REVIEW", assigneeId: f.reviewer.id, ...input });
+  // Creating an assigned task announces it; only what follows matters here.
+  const clear = (id: string) => db.prepare("DELETE FROM webhook_deliveries WHERE task_id = ?").run(id);
+
+  const { id } = await inReview();
+  await clear(id);
+  for (const status of ["FIX_NEEDED", "RE_REVIEW", "READY_FOR_REVIEW"]) await f.patchTask(id, { status });
+  assert.deepEqual(await started(id), []);
+  await f.patchTask(id, { status: "IN_REVIEW" });
+  assert.deepEqual(await started(id), [[f.reviewer.id, "task.status_changed", "IN_REVIEW"]], "other statuses keep their webhook");
+
+  // A person who picks the agent wins, and the manager does not repeat the hand-over.
+  const chosen = await inReview();
+  await clear(chosen.id);
+  await f.patchTask(chosen.id, { status: "FIX_NEEDED", assigneeId: f.implementer.id });
+  assert.ok((await started(chosen.id)).every(([agentId]) => agentId === f.implementer.id));
+  assert.equal((await started(chosen.id)).length, 2, "the same webhooks as an unmanaged project");
+  assert.equal((await f.find(chosen.id)).dispatch.agentId, f.implementer.id);
+  await f.refuses(chosen.id, /already handed over/);
+
+  // Outside the active phase nothing changes.
+  const outside = await inReview({ phaseId: null });
+  await clear(outside.id);
+  await f.patchTask(outside.id, { status: "FIX_NEEDED" });
+  assert.deepEqual(await started(outside.id), [[f.reviewer.id, "task.status_changed", "FIX_NEEDED"]]);
+});
+
+test("a finding that needs a fix waits for the manager, even at the run limit", async () => {
+  const f = await managedFixture("MGTFND");
+  const { id } = await f.createTask("Finding", { status: "TODO" });
+  await f.dispatch(id);
+  for (let index = 0; index < 6; index += 1) await f.finishRun(id, "IMPLEMENTATION", f.implementer.token);
+  await f.patchTask(id, { status: "IN_REVIEW", assigneeId: f.reviewer.id });
+  await db.prepare("DELETE FROM webhook_deliveries WHERE task_id = ?").run(id);
+  const request = async (title: string) => {
+    const { finding } = await f.call(f.reviewer.token, "POST", `/tasks/${id}/findings`, { severity: "P1", title, body: "Broken" });
+    await f.call(f.reviewer.token, "POST", `/findings/${finding.id}/disposition`, { disposition: "FIX_NEEDED", reason: "Must be fixed" });
+  };
+  await request("First");
+  await request("Second");
+  const item = await f.find(id);
+  assert.deepEqual([item.status, item.runCount, item.next.agentId], ["FIX_NEEDED", 6, f.implementer.id]);
+  assert.deepEqual(await f.deliveries(id), []);
+  await f.refuses(id, /used all 6/);
+});
+
+test("an escalated fix in a managed project still starts its escalation agent once", async () => {
+  const f = await managedFixture("MGTESC", { maxActiveTasks: 5 });
+  await f.call(f.ownerToken, "PATCH", `/projects/${f.project.id}`, { escalationPolicy: { agentId: f.strong.id, model: null, afterFixRequests: 1 } });
+  const ids: string[] = [];
+  for (const via of ["status", "finding"]) {
+    const { id } = await f.createTask(`Escalated by ${via}`, { status: "IN_REVIEW", assigneeId: f.reviewer.id });
+    await db.prepare("DELETE FROM webhook_deliveries WHERE task_id = ?").run(id);
+    if (via === "status") await f.patchTask(id, { status: "FIX_NEEDED" });
+    else {
+      const { finding } = await f.call(f.reviewer.token, "POST", `/tasks/${id}/findings`, { severity: "P1", title: "Broken", body: "Broken" });
+      await f.call(f.reviewer.token, "POST", `/findings/${finding.id}/disposition`, { disposition: "FIX_NEEDED", reason: "Must be fixed" });
+    }
+    assert.deepEqual((await f.deliveries(id)).map((item) => [item.agentId, item.payload.task.status]), [[f.strong.id, "FIX_NEEDED"]], via);
+    await f.refuses(id, /open agent run/);
+    ids.push(id);
+  }
+  // Once the escalation agent is done, re-review returns to the reviewer.
+  const [run] = (await f.call(f.ownerToken, "GET", `/tasks/${ids[0]}/runs`)).runs;
+  const { controlVersion } = (await f.call(f.strong.token, "POST", `/runs/${run.id}/claim`, { leaseMs: 60_000 })).run;
+  await f.call(f.strong.token, "POST", `/runs/${run.id}/complete`, { status: "SUCCEEDED", controlVersion });
+  await f.patchTask(ids[0]!, { status: "RE_REVIEW" });
+  assert.deepEqual((await f.find(ids[0]!)).next, { role: "REVIEWER", kind: "RE_REVIEW", agentId: f.reviewer.id });
+});
+
 test("only the configured manager with the orchestrate permission can hand over work", async () => {
   const f = await managedFixture("MGTSEC");
   const { id } = await f.createTask("Guarded", { status: "BACKLOG" });
