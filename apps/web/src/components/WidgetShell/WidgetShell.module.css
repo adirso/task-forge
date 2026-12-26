@@ -30,6 +30,12 @@
   cursor: grabbing;
 }
 
+.mobile .dragHandle {
+  padding: 4px 6px 4px 16px;
+  cursor: default;
+  user-select: auto;
+}
+
 .headerIcon {
   display: flex;
   color: #6554c0;
@@ -41,6 +47,7 @@
 
 .headerTitle {
   flex: 1;
+  min-width: 0;
   font-size: 13px;
   font-weight: 650;
   color: #172b4d;
@@ -59,6 +66,12 @@
   border-radius: 6px;
   cursor: pointer;
   flex-shrink: 0;
+}
+
+.mobile .refresh,
+.mobile .close {
+  width: 44px;
+  height: 44px;
 }
 
 .refresh:hover,

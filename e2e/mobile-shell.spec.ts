@@ -75,13 +75,15 @@ test.describe("mobile workspace smoke", () => {
     for (const name of ["Log out", "Cancel"]) expect(await unobstructed(page.getByRole("dialog").getByRole("button", { name, exact: true }))).toBe(true);
     await page.getByRole("dialog").getByRole("button", { name: "Cancel" }).click();
 
-    const layer = (selector: string) => page.locator(selector).evaluate((element) => Number(getComputedStyle(element).zIndex));
-    const fab = await layer(".dashboard-fab-area");
     await page.locator(".mobile-topbar").getByRole("button", { name: /^Notifications/ }).click();
-    expect(await layer(".notification-panel")).toBeGreaterThan(fab);
+    await expect.poll(() => unobstructed(page.locator(".notification-panel"))).toBe(true);
     await page.getByRole("complementary", { name: "Notifications" }).getByRole("button", { name: "Close notifications" }).click();
     await page.locator(".mobile-topbar").getByRole("button", { name: "Search" }).click();
-    expect(await layer(".search-backdrop")).toBeGreaterThan(fab);
+    // Every dashboard button is painted under the search backdrop.
+    await expect.poll(() => page.locator(".search-backdrop").evaluate((backdrop) => [...document.querySelectorAll(".dashboard-fab-area button")].every((button) => {
+      const box = button.getBoundingClientRect();
+      return backdrop.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2));
+    }))).toBe(true);
   });
 
   test("top bar badges, active inbox, and field sizes suit a phone", async ({ page }) => {

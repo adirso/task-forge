@@ -2,7 +2,7 @@
   /* ownership hook so the module always loads with App */
 }
 
-:global(.automations-hidden) { display: none; }
+:global(.automations-hidden), :global(.dashboard-hidden) { display: none; }
 
 :global(.app-shell) { height: 100vh; height: 100dvh; padding-inline: var(--safe-left) var(--safe-right); display: flex; overflow: hidden; background: #f7f8fa; }
 :global(.mobile-nav-scrim), :global(.mobile-topbar) { display: none; }

@@ -244,43 +244,88 @@
   line-height: 1.4;
 }
 
+.mobile .canvas {
+  min-height: 240px;
+}
+
 .mobileList {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 12px;
-  padding: 14px 12px calc(120px + var(--safe-bottom));
+  padding: 12px 12px calc(24px + var(--safe-bottom));
 }
 
 .mobileItem {
+  min-width: 0;
   min-height: 220px;
 }
 
+.actionBar {
+  display: flex;
+  gap: 8px;
+  padding: 12px 12px 0;
+}
+
+.actionBar .fab,
+.actionBar .fabReset {
+  flex: 1 1 0;
+  justify-content: center;
+  min-height: 44px;
+  padding: 0 12px;
+  border-radius: 8px;
+  box-shadow: none;
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.sheetScrim {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-modal);
+  display: flex;
+  align-items: flex-end;
+  padding-top: calc(24px + var(--safe-top));
+  background: rgba(9, 30, 66, 0.48);
+}
+
+.sheetScrim .picker {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-height: 100%;
+  padding-bottom: var(--safe-bottom);
+  border-width: 1px 0 0;
+  border-radius: 16px 16px 0 0;
+}
+
+.sheetScrim .pickerHeader {
+  flex: 0 0 auto;
+  padding: 6px 8px 6px 16px;
+  font-size: 15px;
+}
+
+.sheetScrim .pickerClose {
+  width: 44px;
+  height: 44px;
+  align-items: center;
+  justify-content: center;
+}
+
+.sheetScrim .pickerList {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.sheetScrim .pickerItem {
+  flex: 0 0 auto;
+  min-height: 44px;
+}
+
+/* Hides the desktop grid until the container has been measured. */
 @media (max-width: 700px) {
   .gridBg,
   .grid {
     display: none;
-  }
-
-  .fabArea {
-    right: 12px;
-    bottom: calc(12px + var(--safe-bottom));
-    gap: 8px;
-  }
-
-  .fab,
-  .fabReset {
-    min-height: 44px;
-    border-radius: 14px;
-  }
-
-  .picker {
-    width: min(92vw, 320px);
-  }
-
-  .pickerClose {
-    width: 44px;
-    height: 44px;
-    margin: -10px -12px -10px 0;
-    align-items: center;
-    justify-content: center;
   }
 }
