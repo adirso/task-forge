@@ -275,3 +275,28 @@
     min-width: 760px;
   }
 }
+
+@media (max-width: 650px) {
+  .header p {
+    overflow-wrap: anywhere;
+  }
+
+  .header > b {
+    flex: 0 0 auto;
+  }
+}
+
+.cards {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.emptyCards {
+  margin: 0;
+  padding: 22px 14px;
+  text-align: center;
+  color: #6b778c;
+  font-size: 12px;
+  background: #fafbfc;
+}
