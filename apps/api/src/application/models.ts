@@ -1,4 +1,4 @@
-import type { AccountLinkKind, AgentArtifactMetadata, AgentArtifactType, AgentBudget, AgentCapabilityProfile, AgentContextPack, AgentPlanItem, AgentPlanStatus, AgentRunControlState, AgentRunEscalationStatus, AgentRunInterventionAction, AgentUsageEventInput, AgentWorkflow, DependencyResolutionStatus, ManagementHold, ManagementRole, RunLimitRequest, ProjectEscalationPolicy, ProjectManagementPolicy, ProjectMergeTarget, ProjectReviewPolicy, PullRequestState, TaskPriority, TaskStatus, TaskType, UserKind, UserRole, WebhookDeliveryStatus, WebhookEventType, AlertChannelId, InboxItem } from "@taskforge/contracts";
+import type { AccountLinkKind, AgentArtifactMetadata, AgentArtifactType, AgentBudget, AgentCapabilityProfile, AgentContextPack, AgentPlanItem, AgentPlanStatus, AgentRunControlState, AgentRunEscalationStatus, AgentRunInterventionAction, AgentUsageEventInput, AgentWorkflow, DependencyResolutionStatus, ManagementHold, ManagementRole, RunLimitRequest, ProjectEscalationPolicy, ProjectManagementPolicy, ProjectMergeTarget, ProjectReviewPolicy, PullRequestState, TaskPriority, TaskStatus, TaskType, UserKind, UserRole, WebhookDeliveryStatus, WebhookEventType, AlertChannelId, InboxPhaseItem, InboxTaskItem } from "@taskforge/contracts";
 
 export interface UserEntity {
   id: string;
@@ -247,10 +247,15 @@ export interface ReportingTaskEntity {
   updatedAt: string;
 }
 
-export interface InboxEntryEntity extends Omit<InboxItem, "id" | "reason"> {
+export interface InboxEntryEntity extends Omit<InboxTaskItem, "id" | "reason"> {
   /** Run, plan, or task id the entry was derived from. */
   sourceId: string;
   assigneeId: string | null;
+}
+
+export interface FinishedPhaseEntity extends Omit<InboxPhaseItem, "id" | "reason"> {
+  /** Changes whenever unfinished work enters the phase, so each time it finishes counts as a new event. */
+  workVersion: number;
 }
 
 export interface AlertChannelEntity {

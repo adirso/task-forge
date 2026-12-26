@@ -90,7 +90,7 @@ before(async () => {
   await db.prepare(insert).run(agentId, `${agentId}@example.com`, "Agent", "AGENT", "MEMBER", now);
   const { project } = await call("POST", "/projects", owner, { name: "Alerts", key: "ALR", description: "" });
   projectId = project.id;
-  await call("PATCH", `/projects/${projectId}`, owner, { availableStatuses: ["TODO", "IN_PROGRESS", "APPROVED", "PENDING_DECISION", "DONE"], defaultStatus: "TODO" });
+  await call("PATCH", `/projects/${projectId}`, owner, { availableStatuses: ["TODO", "IN_PROGRESS", "APPROVED", "PENDING_DECISION", "CANCELLED", "DONE"], defaultStatus: "TODO" });
   await call("POST", `/projects/${projectId}/members`, owner, { userId: agentId });
 });
 
@@ -318,4 +318,141 @@ test("only administrators manage the bot, agents have no alerts, and the token i
   assert.equal((await call("GET", "/alerts", owner)).alerts.connected, false, "another bot cannot write to people who never started it");
   await call("DELETE", "/alerts/channel", admin);
   assert.equal((await call("GET", "/alerts", owner)).alerts.available, false);
+});
+
+type PhaseItem = { id: string; type: string; phase: Record<string, unknown> & { nextPhase: { id: string; number: number; openTasks: number } | null } };
+const phaseItems = async (who: Person | { headers: { authorization: string } } = owner) => ((await call("GET", "/inbox", who)).items as PhaseItem[]).filter((item) => item.type === "PHASE_COMPLETE");
+const phases = async () => (await call("GET", `/projects/${projectId}/phases`, owner)).phases as Array<{ id: string; number: number; isActive: boolean }>;
+/** Leave Phase 1 as the project's only phase, and active. */
+async function resetPhases() {
+  await db.prepare("DELETE FROM phases WHERE project_id = ? AND number > 1").run(projectId);
+  await db.prepare("UPDATE phases SET is_active = 1 WHERE project_id = ?").run(projectId);
+}
+
+test("finishing the last task of the active phase sends one summary, and finishing it again sends another", async () => {
+  await resetPhases();
+  await configure();
+  await connect(owner, 501);
+  await dispatcher.tick();
+  assert.deepEqual(await phaseItems(), [], "an empty phase is not complete");
+
+  const shipped = await newTask("Shipped", "IN_PROGRESS");
+  const dropped = await newTask("Dropped", "TODO");
+  await setStatus(shipped.id, "DONE");
+  await dispatcher.tick();
+  assert.deepEqual(await phaseItems(), []);
+  await setStatus(dropped.id, "CANCELLED");
+  await dispatcher.tick();
+  await dispatcher.tick();
+  const [first] = await phaseItems();
+  assert.equal(telegram.sent().length, 1);
+  const message = String(telegram.sent()[0]!.body.text);
+  assert.match(message, /^Phase complete/);
+  assert.match(message, /ALR Phase 1: /);
+  assert.match(message, /1 task shipped, 1 cancelled/);
+  assert.match(message, /Tokens: unknown\nCost: unknown/);
+  assert.ok(message.endsWith("http://192.168.0.10:5173/?view=inbox"));
+  const [delivery] = await deliveries();
+  assert.deepEqual([delivery!.itemType, delivery!.projectKey, delivery!.taskNumber, delivery!.phaseNumber, delivery!.status], ["PHASE_COMPLETE", "ALR", null, 1, "DELIVERED"]);
+
+  await call("PATCH", `/tasks/${shipped.id}`, owner, { title: "Shipped and renamed" });
+  assert.equal((await phaseItems())[0]!.id, first!.id, "editing finished work is not a new completion");
+
+  await setStatus(shipped.id, "TODO");
+  assert.deepEqual(await phaseItems(), []);
+  // The dispatcher may not look between the two changes; it is a new completion anyway.
+  await setStatus(shipped.id, "DONE");
+  const [second] = await phaseItems();
+  assert.notEqual(second!.id, first!.id);
+  await dispatcher.tick();
+  assert.equal(telegram.sent().length, 2);
+
+  const extra = await newTask("One more thing", "TODO");
+  assert.deepEqual(await phaseItems(), []);
+  await call("DELETE", `/tasks/${extra.id}`, owner);
+  await dispatcher.tick();
+  assert.equal(telegram.sent().length, 3, "new work that is finished or removed ends in a new completion");
+});
+
+test("moving tasks between phases starts a new completion only when unfinished work arrives", async () => {
+  await resetPhases();
+  const [active] = await phases();
+  await call("POST", `/projects/${projectId}/phases`, owner, { number: 2, goal: "Later" });
+  const later = (await phases()).find((phase) => phase.number === 2)!;
+  await newTask("Done here", "DONE");
+  const [first] = await phaseItems();
+  const moved = (await call("POST", `/projects/${projectId}/tasks`, owner, { title: "From later", status: "DONE", phaseId: later.id })).task;
+  await call("PATCH", `/tasks/${moved.id}`, owner, { phaseId: active!.id });
+  assert.equal((await phaseItems())[0]!.id, first!.id);
+  await call("POST", `/projects/${projectId}/tasks`, owner, { title: "Open later", status: "TODO", phaseId: later.id });
+  await call("DELETE", `/phases/${later.id}`, owner, { taskAction: "move", targetPhaseId: active!.id });
+  assert.deepEqual(await phaseItems(), []);
+  const open = (await call("GET", `/projects/${projectId}/tasks?status=TODO`, owner)).tasks[0];
+  await setStatus(open.id, "DONE");
+  assert.notEqual((await phaseItems())[0]!.id, first!.id);
+});
+
+test("the summary counts work and never shows unreported usage as zero", async () => {
+  await resetPhases();
+  const now = new Date().toISOString();
+  const run = async (taskId: string, attempts = 1, status = "SUCCEEDED") => {
+    const id = randomUUID();
+    await db.prepare("INSERT INTO agent_runs (id, task_id, project_id, requested_by_id, kind, status, control_state, attempt_count, created_at, updated_at) VALUES (?, ?, ?, ?, 'IMPLEMENTATION', ?, 'ACTIVE', ?, ?, ?)").run(id, taskId, projectId, owner.id, status, attempts, now, now);
+    return id;
+  };
+  const usage = (runId: string, taskId: string, tokens: number | null, cost: number | null) => db.prepare("INSERT INTO agent_usage_events (id, run_id, task_id, project_id, event_id, provider, model, input_tokens, output_tokens, cost_micros, tool_calls, runtime_ms, created_at, tokens_reported, cost_reported) VALUES (?, ?, ?, ?, ?, 'p', 'm', ?, 0, ?, 0, 5, ?, ?, ?)")
+    .run(randomUUID(), runId, taskId, projectId, randomUUID(), tokens ?? 0, cost ?? 0, now, tokens === null ? 0 : 1, cost === null ? 0 : 1);
+  const one = await newTask("One", "DONE");
+  const two = await newTask("Two", "DONE");
+  await newTask("Three", "CANCELLED");
+  // Both tasks were delivered by the same pull request.
+  await db.prepare("UPDATE tasks SET pull_request_url = 'https://git.example/pull/1', pull_request_state = 'MERGED' WHERE id IN (?, ?)").run(one.id, two.id);
+  const firstRun = await run(one.id);
+  const secondRun = await run(two.id);
+  await run(two.id, 0, "CANCELLED");
+  await usage(firstRun, one.id, 1200, null);
+  await usage(secondRun, two.id, null, null);
+  const summary = async () => { const { nextPhase: _next, id: _id, goal: _goal, ...rest } = (await phaseItems())[0]!.phase; return rest; };
+  const counts = { number: 1, shippedTasks: 2, cancelledTasks: 1, pullRequests: 1, mergedPullRequests: 1, agentRuns: 2, managed: false };
+  assert.deepEqual(await summary(), { ...counts, totalTokens: 1200, tokenRuns: 1, costMicros: null, costRuns: 0 });
+  await usage(secondRun, two.id, 300, 0);
+  // The second run's first attempt reported nothing, so its totals are still incomplete.
+  assert.deepEqual(await summary(), { ...counts, totalTokens: 1500, tokenRuns: 1, costMicros: 0, costRuns: 0 });
+});
+
+test("only the owner or an administrator can start the next phase, and only once", async () => {
+  await resetPhases();
+  // An earlier test may have added this member already.
+  await app.inject({ method: "POST", url: `/api/projects/${projectId}/members`, headers: owner.headers, payload: { userId: outsider.id } });
+  const finished = (await phases())[0]!;
+  const make = async (number: number, who: Person = owner) => (await call("POST", `/projects/${projectId}/phases`, who, { number, goal: `Goal ${number}` })).phase as { id: string };
+  const done = await newTask("Done", "DONE");
+  assert.equal((await phaseItems())[0]!.phase.nextPhase, null);
+  const already = await make(2);
+  await call("POST", `/projects/${projectId}/tasks`, owner, { title: "Old", status: "DONE", phaseId: already.id });
+  const next = await make(3, outsider);
+  await make(4);
+  await call("POST", `/projects/${projectId}/tasks`, owner, { title: "Ahead", status: "TODO", phaseId: next.id });
+  assert.deepEqual((await phaseItems())[0]!.phase.nextPhase, { id: next.id, number: 3, goal: "Goal 3", openTasks: 1 }, "finished phases are skipped");
+  assert.equal((await phaseItems(admin)).length, 1);
+  assert.deepEqual(await phaseItems(outsider), []);
+  assert.deepEqual(await phaseItems({ headers: agent }), []);
+  assert.equal((await phases()).find((phase) => phase.isActive)!.id, finished.id, "nothing starts by itself");
+
+  const start = { isActive: true, afterPhaseId: finished.id };
+  for (const who of [outsider, { headers: agent }]) {
+    await call("PATCH", `/phases/${next.id}`, who, start, 403);
+    await call("POST", `/projects/${projectId}/phases`, who, { number: 9, goal: "Sneak", isActive: true }, 403);
+    await call("DELETE", `/phases/${finished.id}`, who, { taskAction: "delete" }, 403);
+  }
+  await setStatus(done.id, "TODO");
+  await call("PATCH", `/phases/${next.id}`, owner, start, 409);
+  await setStatus(done.id, "DONE");
+  await call("PATCH", `/phases/${next.id}`, owner, start);
+  await call("PATCH", `/phases/${next.id}`, admin, start);
+  assert.deepEqual(await phaseItems(), []);
+  await call("PATCH", `/phases/${already.id}`, admin, start, 409);
+  assert.equal((await phases()).find((phase) => phase.isActive)!.id, next.id);
+  await call("PATCH", `/phases/${finished.id}`, admin, { isActive: true });
+  assert.equal((await phases()).find((phase) => phase.isActive)!.id, finished.id);
 });

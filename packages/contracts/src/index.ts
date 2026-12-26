@@ -515,7 +515,10 @@ export const phaseCreateSchema = z.object({
   isActive: z.boolean().default(false),
 });
 
-export const phaseUpdateSchema = phaseCreateSchema.partial();
+export const phaseUpdateSchema = phaseCreateSchema.partial().extend({
+  /** With `isActive: true`, start this phase only while the named phase is still the active one and still finished. */
+  afterPhaseId: z.string().uuid().optional(),
+});
 
 export const phaseDeleteSchema = z.object({
   taskAction: z.enum(["move", "delete"]).optional(),
@@ -1012,7 +1015,10 @@ export interface AlertDelivery {
   userName: string;
   itemType: InboxItemType;
   projectKey: string;
-  taskNumber: number;
+  /** Null when the alert is about a phase. */
+  taskNumber: number | null;
+  /** Null when the alert is about a task. */
+  phaseNumber: number | null;
   status: AlertDeliveryStatus;
   attemptCount: number;
   nextAttemptAt: string;
@@ -1022,11 +1028,10 @@ export interface AlertDelivery {
   updatedAt: string;
 }
 
-export type InboxItemType = "AGENT_QUESTION" | "PLAN_APPROVAL" | "MERGE_DECISION" | "PENDING_DECISION" | "RUN_LIMIT_REQUEST" | "TASK_STUCK" | "FAILED_RUN";
+export type InboxItemType = "AGENT_QUESTION" | "PLAN_APPROVAL" | "MERGE_DECISION" | "PENDING_DECISION" | "RUN_LIMIT_REQUEST" | "TASK_STUCK" | "FAILED_RUN" | "PHASE_COMPLETE";
 
-export interface InboxItem {
+interface InboxItemBase {
   id: string;
-  type: InboxItemType;
   /** Why the item is waiting on the current user. */
   reason: string;
   /** The question, plan summary, or failure, when there is one. */
@@ -1034,10 +1039,15 @@ export interface InboxItem {
   projectId: string;
   projectKey: string;
   projectName: string;
+  waitingSince: string;
+}
+
+export interface InboxTaskItem extends InboxItemBase {
+  type: Exclude<InboxItemType, "PHASE_COMPLETE">;
+  phase?: undefined;
   taskId: string;
   taskNumber: number;
   taskTitle: string;
-  waitingSince: string;
   /** Set for run-backed items, so a question can be answered in place. */
   runId: string | null;
   controlVersion: number | null;
@@ -1045,6 +1055,39 @@ export interface InboxItem {
   runLimitRequest?: RunLimitRequest & { holdId: string };
   /** Set for a TASK_STUCK alert that ends by itself once an agent is available again. */
   waitsForAgent?: true;
+}
+
+/** The active phase has tasks, and every one of them is Done or Cancelled. */
+export interface InboxPhaseItem extends InboxItemBase {
+  type: "PHASE_COMPLETE";
+  phase: PhaseSummary;
+  taskId: null;
+}
+
+export type InboxItem = InboxTaskItem | InboxPhaseItem;
+
+export interface PhaseSummary {
+  id: string;
+  number: number;
+  goal: string;
+  shippedTasks: number;
+  cancelledTasks: number;
+  pullRequests: number;
+  mergedPullRequests: number;
+  /** Runs an agent actually started. */
+  agentRuns: number;
+  /** Null when no run reported it. */
+  totalTokens: number | null;
+  /** Runs that reported all of their tokens. When lower than `agentRuns`, the total is incomplete. */
+  tokenRuns: number;
+  /** Null when no run reported it. */
+  costMicros: number | null;
+  /** Runs that reported all of their cost. When lower than `agentRuns`, the total is incomplete. */
+  costRuns: number;
+  /** Whether One Above All starts work as soon as the next phase is active. */
+  managed: boolean;
+  /** The next phase by number that is not already finished. */
+  nextPhase: { id: string; number: number; goal: string; openTasks: number } | null;
 }
 
 export interface TaskSearchResult extends Task {

@@ -182,7 +182,7 @@ How it behaves:
 - People are alerted only about items in their own **Needs you** list, and access is checked again before each retry. Administrators see every project there, so they are alerted about every project.
 - Each item is sent once. It is sent again only if it leaves the list and comes back. If the API stops, or the connection drops, in the moment between Telegram accepting a message and TaskForge recording it, that message can arrive twice.
 - A failed send is tried up to 5 times over about 8 minutes, or later if Telegram asks. Errors that cannot fix themselves, such as a blocked bot, are not retried. Administrators see recent alerts and failures in **Settings > Alerts**.
-- Messages pass through Telegram's servers. They contain the reason, task key, task title, and a link. The question, plan, or error is left out because it could contain a secret.
+- Messages pass through Telegram's servers. They contain the reason, task key, task title, and a link. The question, plan, or error is left out because it could contain a secret. A finished phase sends its number, goal, and totals instead of a task.
 - The bot token is encrypted with `TOKEN_ENCRYPTION_KEY`. Backups without secrets leave out the bot and everyone's connections.
 
 To add another channel, add its name to `ALERT_CHANNELS` in the contracts package and implement `AlertChannel` from `apps/api/src/application/alert-service.ts`. The delivery code and tables are shared, but the routes and settings page handle one channel today.

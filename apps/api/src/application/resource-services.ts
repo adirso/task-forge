@@ -6,7 +6,7 @@ import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from ".
 import type { ProjectContext, RequestContext } from "./context.js";
 import type { PhaseEntity, ProjectEntity, UserEntity } from "./models.js";
 import type { RepositorySet, UnitOfWork } from "./repositories.js";
-import type { PhaseService, ProjectCreateInput, ProjectService, UserService } from "./services.js";
+import type { PhaseService, PhaseUpdateInput, ProjectCreateInput, ProjectService, UserService } from "./services.js";
 
 const STUCK_THRESHOLD_MS = 4 * 60 * 60 * 1000;
 
@@ -15,6 +15,11 @@ async function projectAccess(repositories: RepositorySet, context: RequestContex
   if (!project) throw new NotFoundError("Project");
   if (context.actor.role !== "ADMIN" && !(await repositories.memberships.isMember(projectId, context.actor.userId))) throw new ForbiddenError("You are not a member of this project");
   return project;
+}
+
+/** Starting a phase can put agents to work, so a person who runs the project always makes that choice. */
+function assertCanStartPhase(context: RequestContext, project: ProjectEntity) {
+  if (context.actor.kind !== "HUMAN" || (context.actor.role !== "ADMIN" && project.ownerId !== context.actor.userId)) throw new ForbiddenError("Only the project owner or an administrator can start a phase");
 }
 
 function managedAgentIds(project: ProjectEntity) {
@@ -179,13 +184,33 @@ export class ProjectApplicationService implements ProjectService {
 export class PhaseApplicationService implements PhaseService {
   constructor(private readonly unitOfWork: UnitOfWork, private readonly now: () => string = () => new Date().toISOString(), private readonly newId: () => string = randomUUID) {}
   async list(context: ProjectContext) { await this.unitOfWork.run((repositories) => projectAccess(repositories, context, context.projectId)); return this.unitOfWork.run((repositories) => repositories.phases.list(context.projectId)); }
-  async create(context: ProjectContext, input: { number: number; goal: string; isActive: boolean }) { return this.unitOfWork.run(async (repositories) => { await projectAccess(repositories, context, context.projectId); const phases = await repositories.phases.list(context.projectId); if (phases.some((phase) => phase.number === input.number)) throw new ConflictError(`Phase number ${input.number} is already in use`); if (input.isActive) await repositories.phases.deactivateOthers(context.projectId); const now = this.now(); const phase: PhaseEntity = { ...input, id: this.newId(), projectId: context.projectId, createdAt: now, updatedAt: now }; return repositories.phases.create(phase); }); }
-  async update(context: RequestContext, phaseId: string, input: Partial<Pick<PhaseEntity, "number" | "goal" | "isActive">>) { return this.unitOfWork.run(async (repositories) => { const existing = await repositories.phases.findById(phaseId); if (!existing) throw new NotFoundError("Phase"); await projectAccess(repositories, context, existing.projectId); const phases = await repositories.phases.list(existing.projectId); if (input.number !== undefined && phases.some((phase) => phase.id !== phaseId && phase.number === input.number)) throw new ConflictError(`Phase number ${input.number} is already in use`); if (existing.isActive && input.isActive === false) throw new ValidationError("A project must have an active phase"); if (input.isActive) await repositories.phases.deactivateOthers(existing.projectId, phaseId); return repositories.phases.update(phaseId, input); }); }
+  async create(context: ProjectContext, input: { number: number; goal: string; isActive: boolean }) { return this.unitOfWork.run(async (repositories) => { const project = await projectAccess(repositories, context, context.projectId); if (input.isActive) assertCanStartPhase(context, project); const phases = await repositories.phases.list(context.projectId); if (phases.some((phase) => phase.number === input.number)) throw new ConflictError(`Phase number ${input.number} is already in use`); if (input.isActive) await repositories.phases.deactivateOthers(context.projectId); const now = this.now(); const phase: PhaseEntity = { ...input, id: this.newId(), projectId: context.projectId, createdAt: now, updatedAt: now }; return repositories.phases.create(phase); }); }
+  async update(context: RequestContext, phaseId: string, { afterPhaseId, ...input }: PhaseUpdateInput) {
+    return this.unitOfWork.run(async (repositories) => {
+      const existing = await repositories.phases.findById(phaseId);
+      if (!existing) throw new NotFoundError("Phase");
+      const project = await projectAccess(repositories, context, existing.projectId);
+      const phases = await repositories.phases.list(existing.projectId);
+      if (input.number !== undefined && phases.some((phase) => phase.id !== phaseId && phase.number === input.number)) throw new ConflictError(`Phase number ${input.number} is already in use`);
+      if (existing.isActive && input.isActive === false) throw new ValidationError("A project must have an active phase");
+      if (input.isActive && !existing.isActive) {
+        assertCanStartPhase(context, project);
+        if (afterPhaseId) {
+          if (phases.find((phase) => phase.isActive)?.id !== afterPhaseId) throw new ConflictError("Another phase was already started");
+          if (await repositories.tasks.hasIncompleteByPhase(afterPhaseId)) throw new ConflictError("The current phase has unfinished work again");
+        }
+        await repositories.phases.deactivateOthers(existing.projectId, phaseId);
+      }
+      return repositories.phases.update(phaseId, input);
+    });
+  }
   async delete(context: RequestContext, phaseId: string, options: { taskAction?: "move" | "delete"; targetPhaseId?: string } = {}) {
     return this.unitOfWork.run(async (repositories) => {
       const existing = await repositories.phases.findById(phaseId);
       if (!existing) throw new NotFoundError("Phase");
-      await projectAccess(repositories, context, existing.projectId);
+      const project = await projectAccess(repositories, context, existing.projectId);
+      // Deleting the active phase starts another one in its place.
+      if (existing.isActive) assertCanStartPhase(context, project);
       const taskCount = await repositories.tasks.countByPhase(phaseId);
       if (taskCount > 0) {
         if (!options.taskAction) throw new ValidationError("Choose whether to move or delete this phase's tasks");

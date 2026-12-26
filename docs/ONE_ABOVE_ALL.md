@@ -94,6 +94,8 @@ After an alert, fix the cause and choose **Let One Above All continue**. Changin
 
 **Agent runs.** Each task has 6 agent runs. Implementation, review, fix, and re-review use one each; retries use none. When they run out, choose **Allow more runs** (1 to 10) or **Stop here**. You can still allow more later from the task. Only the project owner or an administrator can answer, never an agent.
 
+**A finished phase.** When every task in the active phase is Done or Cancelled, **Needs you** shows a summary with a button to start the next phase. One Above All never starts a phase itself. Once you start one, its Backlog tasks go to your agents right away.
+
 ## Troubleshooting
 
 | You see | Try this |
