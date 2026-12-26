@@ -1,7 +1,7 @@
 import { Download, Paperclip, Sparkles, Terminal } from "lucide-react";
 import { artifactProvenance, artifactTypeLabel } from "../../../../lib/agentArtifacts";
 import { canForceCycle } from "../../../../lib/cycleLimit";
-import { formatCountdown, getRunHealth, latestRunLog, runIsWaitingForInput, runLogs, runModelLabel } from "../../../../lib/runObservability";
+import { formatCountdown, getRunHealth, latestRunLog, runIsWaitingForInput, runLogs, runModelLabel, waitsForRepair } from "../../../../lib/runObservability";
 import type { AgentLog } from "../../../../lib/api";
 import { VisualProof } from "../VisualProof";
 import type { AgentsPanelProps } from "./types";
@@ -137,7 +137,7 @@ export function AgentsPanel({
                             <button type="button" className="button button-secondary" disabled={busy} onClick={() => void onControlRun(run, "PAUSE")}>Pause</button>
                           )}
                           {run.controlState === "ACTIVE" && run.status === "PENDING" && run.retryAt && (
-                            <button type="button" className="button button-secondary" disabled={busy} onClick={() => void onControlRun(run, "RESUME")}>Retry now</button>
+                            <button type="button" className="button button-secondary" disabled={busy} onClick={() => void onControlRun(run, "RESUME")}>{waitsForRepair(run) ? "Start now" : "Retry now"}</button>
                           )}
                           {run.controlState === "PAUSED" && (
                             <button type="button" className="button button-secondary" disabled={busy} onClick={() => void onControlRun(run, "RESUME")}>Resume</button>

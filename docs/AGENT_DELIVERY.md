@@ -53,7 +53,9 @@ Routine failures do not need a person. TaskForge handles them, shows the reason 
 - The new agent continues from the pushed branch. If it runs on another machine, it does not see uncommitted work.
 - **Retry now** on the task ends the wait early and starts the count again.
 
-**Failed checks and merge conflicts.** These need the [Merge Worker](../apps/merge-worker/README.md), which reports both. A repair starts only while the task waits for review or merging, no run is open, and no person is assigned. It moves the task to the project's fix status and clears approvals and the merge authorization, so the new commit needs a fresh review and approval. The count starts again once the checks pass or the conflict is gone. Every repair also counts as one of the task's agent runs.
+**Failed checks and merge conflicts.** A repair starts 5 minutes after the problem is reported; a second one in a row waits 10 minutes. The task shows the reason and the start time, and **Start now** skips the delay. TaskForge stores this wait too, so a restart neither loses nor repeats it. The repair is dropped if the task is closed, given to someone else, or leaves the fix step first.
+
+Repairs need the [Merge Worker](../apps/merge-worker/README.md), which reports both. A repair is scheduled only while the task waits for review or merging, no run is open, and no person is assigned. Scheduling moves the task to the project's fix status and clears approvals and the merge authorization, so the new commit needs a fresh review and approval. The count starts again once every required check passes on the current commit or the conflict is gone. Every repair also counts as one of the task's agent runs.
 
 When a repair is not possible or the cap is reached, the task moves to `PENDING_DECISION` (if the project uses it), gets a note with the reason, and the project owner is notified.
 

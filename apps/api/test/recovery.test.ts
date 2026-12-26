@@ -298,6 +298,19 @@ async function authorizedTask(next: (label: string) => Promise<Outcome>) {
   return { task, smithy };
 }
 
+/** The newest run is a repair that nobody can start before it is due. */
+async function expectScheduled(taskId: string, smithy: ReturnType<typeof startSmithy>, minutes: number, reason: RegExp) {
+  const [run] = await getRuns(taskId);
+  assert.deepEqual([run!.kind, run!.status, run!.attemptCount], ["FIX", "PENDING", 0]);
+  assert.equal(Date.parse(run!.retryAt!) - Date.parse(run!.createdAt), minutes * 60_000);
+  assert.match(run!.repairReason!, reason);
+  assert.ok((await getNotes(taskId)).some((note) => note.includes(`starts by itself at ${run!.retryAt}`)));
+  await resumeWaitingAgentRuns();
+  assert.equal(await smithy.deliver(), 0);
+  assert.match((await request("POST", `/runs/${run!.id}/claim`, {}, as(implementerId))).body.error, /waits for its automatic repair until/);
+  return run!;
+}
+
 test("failed checks get one repair with the error, a fresh approval, and then a person", async () => {
   let task = { id: "", projectId: "" };
   const fixture = await authorizedTask(async () => { await handOver(task.id, implementerId, sha("b"), "RE_REVIEW"); return succeed; });
@@ -311,6 +324,8 @@ test("failed checks get one repair with the error, a fresh approval, and then a 
   assert.deepEqual([(await getTask(task.id)).status, (await getTask(task.id)).assigneeId], ["FIX_NEEDED", implementerId]);
   let gate = await getGate(task.id);
   assert.deepEqual([gate.approvedHeadSha, gate.mergedHeadSha, gate.approvals.length, gate.repair!.attempts.CHECKS], [null, null, 0, 1]);
+  await expectScheduled(task.id, smithy, 5, /Required checks failed/);
+  await passTime();
   assert.equal(await smithy.deliver(), 1);
   assert.match(smithy.prompts.at(-1)!.prompt, /Repair needed: Required checks failed on commit a{40}: Quality \(https:\/\/github\.com\/example\/repo\/actions\/runs\/7\)/);
   const runs = await getRuns(task.id);
@@ -350,6 +365,9 @@ test("merge conflicts go back for repair twice in a row, and an outdated commit 
     assert.equal((await getGate(task.id)).repair!.attempts.CONFLICT, attempt);
     // The conflict vanishing because the target moved does not revive the old approval.
     assert.equal((await request("POST", `/tasks/${task.id}/gate/execute`, { headSha: sha(head), pullRequestUrl: `${repoUrl}/pull/1`, baseRef: "main" }, workerToken)).status, 400);
+    await report(task.id, evidence(sha(head), "PASS", true));
+    await expectScheduled(task.id, smithy, 5 * attempt, /has merge conflicts/);
+    await passTime();
     assert.equal(await smithy.deliver(), 1);
     assert.match(smithy.prompts.at(-1)!.prompt, new RegExp(`Repair needed: Commit ${sha(head)} has merge conflicts with main`));
     // GitHub has not worked out the new commit yet.
@@ -368,12 +386,73 @@ test("a repair that meets a provider limit keeps its error while it waits", asyn
   const fixture = await authorizedTask(async () => limits-- > 0 ? limited() : succeed);
   task = fixture.task;
   await report(task.id, evidence(sha("a"), "FAIL"));
+  await passTime();
   await fixture.smithy.deliver();
   assert.equal((await getRuns(task.id))[0]!.status, "PENDING");
   await passTime();
   await fixture.smithy.deliver();
   assert.match(fixture.smithy.prompts.at(-1)!.prompt, /Repair needed: Required checks failed/);
   assert.equal((await getRuns(task.id)).filter((run) => run.kind === "FIX").length, 1);
+  fixture.smithy.stop();
+});
+
+test("a scheduled repair survives restarts and starts once", async () => {
+  let task = { id: "", projectId: "" };
+  const fixture = await authorizedTask(async () => succeed);
+  task = fixture.task;
+  await report(task.id, evidence(sha("a"), "FAIL"));
+  const run = await expectScheduled(task.id, fixture.smithy, 5, /Required checks failed/);
+  fixture.smithy.stop();
+
+  const restarted = startSmithy(() => succeed, fixture.smithy.file);
+  // An event for the same step finds the scheduled run and leaves it alone.
+  assert.equal((await call("POST", `/tasks/${task.id}/runs`, { kind: "FIX" }, as(implementerId))).run.id, run.id);
+  await report(task.id, evidence(sha("a"), "FAIL"));
+  assert.equal(await restarted.deliver(), 0);
+  await passTime();
+  await resumeWaitingAgentRuns();
+  await report(task.id, evidence(sha("a"), "FAIL"));
+  assert.equal(await restarted.deliver(), 1);
+  assert.equal(restarted.prompts.length, 1);
+  assert.deepEqual((await getRuns(task.id)).filter((item) => item.kind === "FIX").map((item) => [item.id, item.status]), [[run.id, "SUCCEEDED"]]);
+  restarted.stop();
+});
+
+test("a person can start a scheduled repair now, or move the task on instead", async () => {
+  const first = await authorizedTask(async () => succeed);
+  await report(first.task.id, evidence(sha("a"), "FAIL"));
+  const [run] = await getRuns(first.task.id);
+  await call("POST", `/runs/${run!.id}/interventions`, { action: "RESUME", controlVersion: run!.controlVersion });
+  assert.equal(await first.smithy.deliver(), 1);
+  first.smithy.stop();
+
+  const second = await authorizedTask(async () => succeed);
+  await report(second.task.id, evidence(sha("a"), "FAIL"));
+  await call("PATCH", `/tasks/${second.task.id}`, { status: "PENDING_DECISION" });
+  await db.prepare("DELETE FROM webhook_deliveries").run();
+  await passTime();
+  assert.equal(await second.smithy.deliver(), 0);
+  const [dropped] = await getRuns(second.task.id);
+  assert.equal(dropped!.status, "CANCELLED");
+  assert.match(dropped!.lastError!, /left the fix step/);
+  second.smithy.stop();
+});
+
+test("a required check that passed only on an older commit does not reset the repair cap", async () => {
+  let task = { id: "", projectId: "" };
+  const fixture = await authorizedTask(async () => { await handOver(task.id, implementerId, sha("b"), "RE_REVIEW"); return succeed; });
+  task = fixture.task;
+  const checks = (lint: [string, string], build: [string, string]) => ({ ...evidence(sha("b"), "PASS"), requiredChecks: ["lint", "build"], checks: [["lint", ...lint], ["build", ...build]].map(([name, status, headSha]) => ({ name, status, headSha })) });
+  await report(task.id, evidence(sha("a"), "FAIL"));
+  await passTime();
+  await fixture.smithy.deliver();
+  await report(task.id, checks(["PASS", sha("b")], ["PASS", sha("a")]));
+  assert.equal((await getGate(task.id)).repair!.attempts.CHECKS, 1);
+  await report(task.id, checks(["PASS", sha("b")], ["FAIL", sha("b")]));
+  assert.equal((await getTask(task.id)).status, "PENDING_DECISION");
+  assert.equal((await getRuns(task.id)).filter((run) => run.kind === "FIX").length, 1);
+  await report(task.id, checks(["PASS", sha("b")], ["PASS", sha("b")]));
+  assert.equal((await getGate(task.id)).repair!.attempts.CHECKS, 0);
   fixture.smithy.stop();
 });
 

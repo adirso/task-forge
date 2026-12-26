@@ -7,7 +7,7 @@ import type { RepositorySet, UnitOfWork } from "./repositories.js";
 import { persistInitialContextPack } from "./context-pack-service.js";
 import { assertAgentBudgetAllows } from "./agent-usage-service.js";
 import { postTaskNote, type FixEscalation } from "./fix-escalation.js";
-import { isWaiting, nextAttemptAt, parkRun, resumeWaitingRun } from "./provider-wait.js";
+import { isWaiting, nextAttemptAt, parkRun, resumeWaitingRun, waitsForRepair } from "./provider-wait.js";
 import { enqueueRun, requireRunnableAgent } from "./run-dispatch.js";
 
 /** Queue a fix run for a review that requested changes, honouring any escalation decision. */
@@ -16,9 +16,9 @@ export function createFixRun(r: RepositorySet, context: RequestContext, task: Ta
 }
 
 /** Queue a run for the task's assignee to claim. */
-export async function createQueuedRun(r: RepositorySet, context: RequestContext, task: TaskEntity, kind: AgentRunEntity["kind"], escalation: FixEscalation | null, now: string, newId: () => string, repair: { kind: RepairKind; reason: string } | null = null): Promise<AgentRunEntity> {
+export async function createQueuedRun(r: RepositorySet, context: RequestContext, task: TaskEntity, kind: AgentRunEntity["kind"], escalation: FixEscalation | null, now: string, newId: () => string, repair: { kind: RepairKind; reason: string; startsAt: string } | null = null): Promise<AgentRunEntity> {
   const assignee = task.assigneeId ? await r.users.findById(task.assigneeId) : null;
-  const run = await r.runs.create({ id: newId(), taskId: task.id, projectId: task.projectId, requestedById: context.actor.userId, executedById: null, kind, status: "PENDING", controlState: "ACTIVE", controlVersion: 0, assignedAgentId: escalation?.agentId ?? (assignee?.kind === "AGENT" ? assignee.id : null), inputRequest: null, inputResponse: null, inputRequestedAt: null, inputAnsweredAt: null, takeoverById: null, attemptCount: 0, maxAttempts: 3, leaseOwner: null, leaseExpiresAt: null, heartbeatAt: null, timeoutAt: null, lastError: null, createdAt: now, updatedAt: now, completedAt: null, contextPackVersion: 0, contextPackFingerprint: null, requestedModel: escalation?.model ?? null, model: null, escalationStatus: escalation?.outcome ?? null, escalationReason: escalation?.reason ?? null, repairKind: repair?.kind ?? null, repairReason: repair?.reason ?? null });
+  const run = await r.runs.create({ id: newId(), taskId: task.id, projectId: task.projectId, requestedById: context.actor.userId, executedById: null, kind, status: "PENDING", controlState: "ACTIVE", controlVersion: 0, assignedAgentId: escalation?.agentId ?? (assignee?.kind === "AGENT" ? assignee.id : null), inputRequest: null, inputResponse: null, inputRequestedAt: null, inputAnsweredAt: null, takeoverById: null, attemptCount: 0, maxAttempts: 3, leaseOwner: null, leaseExpiresAt: null, heartbeatAt: null, timeoutAt: null, lastError: null, createdAt: now, updatedAt: now, completedAt: null, contextPackVersion: 0, contextPackFingerprint: null, requestedModel: escalation?.model ?? null, model: null, escalationStatus: escalation?.outcome ?? null, escalationReason: escalation?.reason ?? null, repairKind: repair?.kind ?? null, repairReason: repair?.reason ?? null, retryAt: repair?.startsAt ?? null });
   await persistInitialContextPack(r, run, context.actor.userId, now, newId);
   return run;
 }
@@ -36,7 +36,7 @@ export class AgentRunApplicationService {
       const task = await r.tasks.findById(taskId);
       if (!task) throw new NotFoundError("Task");
       await this.authorize(r, context, task.projectId);
-      // The same step is already waiting for a provider limit, so a repeated event must not start it twice.
+      // The same step is already waiting, so a repeated event must not start it twice.
       const waiting = (await r.runs.listForTask(taskId)).find((run) => isWaiting(run) && run.kind === input.kind && run.assignedAgentId === task.assigneeId);
       if (waiting) return waiting;
       await assertAgentBudgetAllows(r, task);
@@ -90,7 +90,7 @@ export class AgentRunApplicationService {
       const task = await r.tasks.findById(run.taskId);
       if (!task) throw new NotFoundError("Task");
       const { userId } = context.actor;
-      if (isWaiting(run)) throw new ConflictError(`Agent run waits for a provider limit until ${run.retryAt}`);
+      if (isWaiting(run)) throw new ConflictError(`Agent run waits for ${waitsForRepair(run) ? "its automatic repair" : "a provider limit"} until ${run.retryAt}`);
       if (run.movedFromAgentId === userId && run.assignedAgentId !== userId) throw new ConflictError("Agent run moved to another agent because of a provider limit");
       await assertAgentBudgetAllows(r, task);
       if (run.controlState !== "ACTIVE") throw new ValidationError("Agent run is paused or waiting for operator input");

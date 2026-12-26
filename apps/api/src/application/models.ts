@@ -93,7 +93,7 @@ export interface AgentRunEntity {
   model?: string | null;
   escalationStatus?: AgentRunEscalationStatus | null;
   escalationReason?: string | null;
-  /** Set while a pending run waits for a provider limit; TaskForge offers the run again at this time. */
+  /** Set while a pending run waits for a provider limit or for an automatic repair to start; TaskForge offers the run again at this time. */
   retryAt?: string | null;
   retryReason?: string | null;
   /** Provider limits this run has met. */

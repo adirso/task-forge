@@ -31,6 +31,14 @@ test("shows why a run waits for a provider limit and when it continues", () => {
   assert.match(formatNextAttempt("2026-08-27T12:00:00.000Z", now), /27.*in 48h 0m/);
 });
 
+test("shows why a repair is scheduled and when it starts", () => {
+  const repair = { status: "PENDING", retryAt: "2026-08-25T12:05:00.000Z", repairKind: "CHECKS", repairReason: "Required checks failed." } as const;
+  const health = getRunHealth(run(repair), now);
+  assert.equal(health.label, "Repair scheduled");
+  assert.match(health.detail, /^Next attempt at .+ \(in 5m\)\. Required checks failed\.$/);
+  assert.equal(getRunHealth(run({ ...repair, retryReason: "Usage limit reached." }), now).label, "Waiting for provider limit");
+});
+
 test("selects the latest provider output for a run", () => {
   assert.equal(latestRunLog([log("first", 1), log("latest", 2)], "run-1")?.content, "latest");
   assert.deepEqual(runLogs([log("first", 1), log("latest", 2)], "run-1").map((item) => item.sequence), [2, 1]);

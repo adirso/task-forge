@@ -449,7 +449,7 @@ export class SmithyRunner {
     } catch (error) {
       const wasCancelled = this.cancelled.has(event.id);
       // TaskForge refused the claim because the run waits or moved. It sends the run again itself, so this event is done.
-      if (controlVersion === null && error instanceof Error && /because of a provider limit|waits for a provider limit/i.test(error.message)) {
+      if (controlVersion === null && error instanceof Error && /because of a provider limit|agent run waits for/i.test(error.message)) {
         this.store.markComplete(event.id, "SUCCEEDED");
         return;
       }

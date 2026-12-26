@@ -6,9 +6,9 @@ import { ValidationError } from "./errors.js";
 import { agentUnavailableReason, postTaskNote } from "./fix-escalation.js";
 import { managedHandOverRole } from "./managed-hand-over.js";
 import type { ProjectEntity, TaskEntity, TaskGateEntity } from "./models.js";
+import { nextAttemptAt } from "./provider-wait.js";
 import type { RepositorySet } from "./repositories.js";
 import { createQueuedRun } from "./run-service.js";
-import { enqueueTaskAssignedWebhook } from "./transition-effects.js";
 
 const NONE: GateRepair = { mergeConflict: false, attempts: { CHECKS: 0, CONFLICT: 0 }, latest: null };
 
@@ -22,7 +22,9 @@ export function trackRepair(previous: Pick<TaskGateEntity, "headSha" | "repair">
   if (mergeConflict !== undefined) repair.mergeConflict = mergeConflict;
   else if (previous?.headSha !== evidence.headSha) repair.mergeConflict = false;
   const checks = currentChecks(evidence);
-  const solved: Record<RepairKind, boolean> = { CHECKS: checks.length > 0 && checks.every((check) => check.status === "PASS"), CONFLICT: mergeConflict === false };
+  // A required check that has not reported for this commit is still open, even when it passed on an older one.
+  const checksPass = evidence.requiredChecks.length > 0 && evidence.requiredChecks.every((name) => checks.some((check) => check.name === name)) && checks.every((check) => check.status === "PASS");
+  const solved: Record<RepairKind, boolean> = { CHECKS: checksPass, CONFLICT: mergeConflict === false };
   for (const kind of ["CHECKS", "CONFLICT"] as const) if (solved[kind]) {
     repair.attempts[kind] = 0;
     if (repair.latest?.kind === kind) repair.latest = null;
@@ -70,17 +72,18 @@ export async function repairPullRequest(r: RepositorySet, context: RequestContex
   }
 
   const attempts = { ...repair.attempts, [kind]: repair.attempts[kind] + 1 };
+  const startsAt = nextAttemptAt(now, attempts[kind], null);
   // The note comes first, so the run's stored context includes it.
-  await postTaskNote(r, context, task.id, `Sent back to ${implementer.name} for repair (${attempts[kind]} of ${MAX_REPAIRS[kind]}). ${reason} The new commit needs a fresh review and approval.`, now, newId);
+  await postTaskNote(r, context, task.id, `Sent back to ${implementer.name} for repair (${attempts[kind]} of ${MAX_REPAIRS[kind]}), which starts by itself at ${startsAt}. ${reason} The new commit needs a fresh review and approval.`, now, newId);
   const role = await managedHandOverRole(r, project, { ...task, status: fixNeeded });
   const updated = await r.tasks.update(task.id, { status: fixNeeded, assigneeId: implementer.id });
-  const run = await createQueuedRun(r, context, updated, "FIX", null, now, newId, { kind, reason });
+  // The run waits in the database. The sweep that continues waiting runs offers it to the agent once it is due.
+  const run = await createQueuedRun(r, context, updated, "FIX", null, now, newId, { kind, reason, startsAt });
   if (role) await r.management.saveDispatch({ taskId: task.id, status: fixNeeded, role, agentId: implementer.id, dispatchedAt: now });
   // Otherwise the old commit could still merge while it is being replaced.
   await r.gates.invalidateApprovals(task.id);
   const saved = await r.gates.save({ ...gate, approvals: [], approvedHeadSha: null, approvedById: null, approvedAt: null, mergedHeadSha: null, mergedById: null, mergedAt: null, delivery: gate.delivery ? { ...gate.delivery, status: "WAITING", error: null } : null, repair: { ...repair, attempts, latest: { kind, status: "STARTED", headSha: gate.headSha, reason, runId: run.id, at: now } }, updatedAt: now });
-  await r.activity.record({ projectId: project.id, taskId: task.id, actorId: context.actor.userId, action: "task.repair_started", metadata: { kind, headSha: gate.headSha, runId: run.id, agentId: implementer.id, attempt: attempts[kind], maxAttempts: MAX_REPAIRS[kind], reason } });
-  await enqueueTaskAssignedWebhook(r, updated, context, newId, () => now, run);
+  await r.activity.record({ projectId: project.id, taskId: task.id, actorId: context.actor.userId, action: "task.repair_started", metadata: { kind, headSha: gate.headSha, runId: run.id, agentId: implementer.id, attempt: attempts[kind], maxAttempts: MAX_REPAIRS[kind], startsAt, reason } });
   return saved;
 }
 

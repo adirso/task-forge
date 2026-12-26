@@ -205,7 +205,7 @@ export interface AgentRunRepository {
   cancel(id: string, now: string, error?: string | null): Promise<boolean>;
   recordModel(id: string, owner: string, controlVersion: number, input: Pick<AgentRunEntity, "model" | "escalationStatus" | "escalationReason">, now: string): Promise<boolean>;
   findIntervention(requestId: string): Promise<AgentRunInterventionEntity | null>;
-  /** Active runs waiting for a provider limit, the earliest first. */
+  /** Active runs waiting for a provider limit or an automatic repair, the earliest first. */
   listWaiting(): Promise<AgentRunEntity[]>;
   /** Ends any wait, unless the update starts one. */
   applyIntervention(id: string, expectedVersion: number, update: Partial<Pick<AgentRunEntity, "status" | "controlState" | "assignedAgentId" | "inputRequest" | "inputResponse" | "inputRequestedAt" | "inputAnsweredAt" | "takeoverById" | "maxAttempts" | "lastError" | "completedAt" | "retryAt" | "retryReason" | "retryCount" | "movedFromAgentId">>, now: string): Promise<boolean>;

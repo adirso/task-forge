@@ -123,7 +123,7 @@ export interface ManagementTask {
   dispatch: ManagementDispatch | null;
   /** Set while the task needs a person. The manager leaves it alone, unless it only waits for an agent. */
   hold: ManagementHold | null;
-  latestRun: { id: string; kind: ManagementStep["kind"]; status: "PENDING" | "RUNNING" | "SUCCEEDED" | "FAILED" | "CANCELLED"; controlState: AgentRunControlState; agentId: string | null; attemptCount: number; maxAttempts: number; createdAt: string; updatedAt: string; completedAt: string | null; /** Set while the run waits for a provider limit. It continues by itself. */ retryAt?: string | null } | null;
+  latestRun: { id: string; kind: ManagementStep["kind"]; status: "PENDING" | "RUNNING" | "SUCCEEDED" | "FAILED" | "CANCELLED"; controlState: AgentRunControlState; agentId: string | null; attemptCount: number; maxAttempts: number; createdAt: string; updatedAt: string; completedAt: string | null; /** Set while the run waits for a provider limit or an automatic repair. It continues by itself. */ retryAt?: string | null } | null;
 }
 export interface ManagementAgent { id: string; name: string; unavailableReason: string | null; busyTasks: number; maxConcurrency: number | null }
 /** Everything the One Above All service needs to decide its next actions for one project. */

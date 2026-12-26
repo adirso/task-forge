@@ -15,6 +15,9 @@ const LONGEST_WAIT_MS = 24 * 60 * MINUTE;
 
 export const isWaiting = (run: Pick<AgentRunEntity, "status" | "controlState" | "retryAt">) => run.status === "PENDING" && run.controlState === "ACTIVE" && Boolean(run.retryAt);
 
+/** An automatic repair that has not started yet. A provider limit always leaves a reason. */
+export const waitsForRepair = (run: Pick<AgentRunEntity, "status" | "controlState" | "retryAt" | "retryReason" | "repairKind">) => isWaiting(run) && Boolean(run.repairKind) && !run.retryReason;
+
 /** The provider's own reset time when it gave a usable one, otherwise 5 minutes doubling up to an hour. */
 export function nextAttemptAt(now: string, waits: number, providerResetsAt: string | null) {
   const start = Date.parse(now);
@@ -73,12 +76,15 @@ export async function resumeWaitingRun(r: RepositorySet, runId: string, now: str
   const task = await r.tasks.findById(found.taskId);
   const project = await r.projects.findById(found.projectId);
   if (!run || !isWaiting(run) || !task || !project) return;
+  const cause = waitsForRepair(run) ? "to start an automatic repair" : "for a provider limit";
   const finish = (update: Parameters<typeof r.runs.applyIntervention>[2]) => r.runs.applyIntervention(run.id, run.controlVersion, { completedAt: now, ...update }, now);
-  if (["CANCELLED", "DONE"].includes(task.status)) return void await finish({ status: "CANCELLED", lastError: "The task was closed while this run waited for a provider limit" });
-  if (task.assigneeId !== run.assignedAgentId || (await r.runs.listForTask(task.id))[0]?.id !== run.id) return void await finish({ status: "CANCELLED", lastError: "Other work on the task replaced this run while it waited for a provider limit" });
+  if (["CANCELLED", "DONE"].includes(task.status)) return void await finish({ status: "CANCELLED", lastError: `The task was closed while this run waited ${cause}` });
+  if (task.assigneeId !== run.assignedAgentId || (await r.runs.listForTask(task.id))[0]?.id !== run.id) return void await finish({ status: "CANCELLED", lastError: `Other work on the task replaced this run while it waited ${cause}` });
   if (await isHandedOff(r, project, task, run)) return void await finish({ status: "SUCCEEDED" });
+  const { fixNeeded, fixStart } = project.agentWorkflow ?? DEFAULT_AGENT_WORKFLOW;
+  if (waitsForRepair(run) && ![fixNeeded, fixStart].includes(task.status)) return void await finish({ status: "CANCELLED", lastError: "The task left the fix step before this automatic repair started" });
   if (run.retryAt! > now || project.archivedAt) return;
   try { await requireRunnableAgent(r, run.assignedAgentId, project.id); }
-  catch (error) { return void await finish({ status: "FAILED", lastError: `The run could not continue after a provider limit: ${error instanceof Error ? error.message : "its agent is unavailable"}` }); }
+  catch (error) { return void await finish({ status: "FAILED", lastError: `The run could not continue after waiting ${cause}: ${error instanceof Error ? error.message : "its agent is unavailable"}` }); }
   if (await r.runs.applyIntervention(run.id, run.controlVersion, { retryAt: null }, now)) await enqueueRun(r, task, project.key, run, run.assignedAgentId!, "RESUME", null, now, newId());
 }
