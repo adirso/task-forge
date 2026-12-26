@@ -12,6 +12,7 @@ export function getRunHealth(run: AgentRun, now = Date.now()): RunHealth {
   if (run.status === "SUCCEEDED") return { kind: "COMPLETED", label: "Completed", detail: "Provider run completed", stale: false };
   if (run.status === "FAILED") return { kind: "FAILED", label: "Failed", detail: run.lastError || "Provider run failed", stale: true };
   if (run.status === "CANCELLED") return { kind: "CANCELLED", label: "Cancelled", detail: "Run was cancelled", stale: false };
+  if (run.status === "PENDING" && run.retryAt) return { kind: "WAITING", label: waitsForRepair(run) ? "Repair scheduled" : "Waiting for provider limit", detail: `Next attempt ${formatNextAttempt(run.retryAt, now)}. ${(waitsForRepair(run) ? run.repairReason : run.retryReason) ?? ""}`.trim(), stale: false };
   if (run.timeoutAt && Date.parse(run.timeoutAt) <= now) return { kind: "TIMED_OUT", label: "Timed out", detail: "The configured run timeout has elapsed", stale: true };
   if (run.status === "PENDING") return { kind: "WAITING", label: "Waiting to start", detail: "Queued for a provider", stale: false };
   if (run.leaseExpiresAt && Date.parse(run.leaseExpiresAt) <= now) return { kind: "STALE", label: "Lease expired", detail: "No active lease is holding this run", stale: true };
@@ -45,6 +46,20 @@ export function formatAge(milliseconds: number): string {
   const minutes = Math.floor(seconds / 60);
   if (minutes < 60) return `${minutes}m`;
   return `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
+}
+
+/** An automatic repair that has not started yet. A provider limit always leaves a reason. */
+export function waitsForRepair(run: AgentRun): boolean {
+  return run.status === "PENDING" && Boolean(run.retryAt && run.repairKind) && !run.retryReason;
+}
+
+/** When a waiting run is tried again, for example "at 14:05 (in 12m)". The date is added when it is not today. */
+export function formatNextAttempt(iso: string, now = Date.now()): string {
+  const at = new Date(iso);
+  if (at.getTime() <= now) return "in a moment";
+  const today = at.toDateString() === new Date(now).toDateString();
+  const time = new Intl.DateTimeFormat(undefined, today ? { timeStyle: "short" } : { dateStyle: "medium", timeStyle: "short" }).format(at);
+  return `at ${time} (in ${formatAge(at.getTime() - now)})`;
 }
 
 export function formatCountdown(iso: string | null, now = Date.now()): string | null {

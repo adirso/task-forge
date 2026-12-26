@@ -41,6 +41,8 @@ Run `npm ci`, then `npm run dev:merge-worker` for continuous polling, or `npm ru
 
 The worker pages through project tasks with live pull requests, including tasks still in review but not cancelled ones. On each sweep it reads the PR head and target, discovers required checks and records PASS/FAIL/PENDING evidence automatically. Missing contexts remain pending. Evidence is bound to the PR URL, head SHA and base branch. A changed head, PR, task branch or target clears approvals and authorization. The task's Merge approval panel shows CI, review quorum, authorization, failure and GitHub confirmation. Only a human owner or admin can authorize or retry; authorization may wait for rerun checks after agent approval.
 
+Failed required checks and merge conflicts are sent back to the implementing agent [a limited number of times](../../docs/AGENT_DELIVERY.md#automatic-recovery). The worker only reports them; TaskForge decides and starts the run. A conflict is reported once GitHub has worked it out, and a conflicting commit is never merged.
+
 Before merging, the worker rereads the GitHub PR. Then, as the last step before submitting the authorized SHA to GitHub's merge endpoint, it revalidates task status, authorization, the authorizer's current role, current review policy, findings, artifacts and checks through TaskForge. GitHub atomically rejects a changed SHA. API polling cannot atomically bind a target branch against a concurrent GitHub retarget operation; restrict PR retargeting operationally and enforce protections on every permitted target. An observed target change always requires fresh review and authorization.
 
 A successful response with `merged: true` (or a later GitHub observation that the authorized PR/head merged) is required before TaskForge's PR state becomes MERGED. Authorization alone never changes the PR state. Lost callbacks recover on the next sweep, including after restart. GitHub or policy errors are recorded with fixed categories, without upstream response bodies or credentials. A failed execution stops automatic merge attempts until an owner/admin selects Retry merge. CI synchronization continues meanwhile. A failure to read the pull request, its checks or its rules after authorization, such as expired credentials or a GitHub outage, is recorded the same way. Before an authorization exists, those failures appear only in process logs and leave the UI waiting for evidence.
@@ -49,7 +51,7 @@ Cancelling a task revokes its pending authorization and stops the merge, even if
 
 API additions:
 
-- `PUT /api/tasks/:taskId/gate` accepts `pullRequestUrl` and `baseRef` together with CI evidence.
+- `PUT /api/tasks/:taskId/gate` accepts `pullRequestUrl`, `baseRef` and an optional `mergeConflict` together with CI evidence.
 - `POST /api/tasks/:taskId/gate/execute` revalidates an authorized `{ headSha, pullRequestUrl, baseRef }` for the worker.
 - `POST /api/tasks/:taskId/gate/result` accepts the same binding plus `status: FAILED | MERGED` and an optional fixed error category.
 - `POST /api/tasks/:taskId/gate/merge` remains human authorization; existing `mergedHeadSha/ById/At` fields denote authorization for compatibility. `delivery.status` and `delivery.confirmedAt` denote actual execution.

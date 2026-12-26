@@ -15,6 +15,7 @@ import { PlansPanel } from "./parts/PlansPanel";
 import { AgentsPanel } from "./parts/AgentsPanel";
 import { isManagedTask } from "../../lib/management";
 import { ManagementNotice } from "./parts/ManagementNotice";
+import { RecoveryNotice } from "./parts/RecoveryNotice";
 import styles from "./TaskModal.module.css";
 
 export function TaskModal({ task, initialStatus, defaultPhaseId, project, currentUser, members, phases, availableTags, tasks, managementHold = null, onManagementChanged, onClose, onSave, onDelete, onRouted, onPlanApplied }: TaskModalProps) {
@@ -195,6 +196,7 @@ export function TaskModal({ task, initialStatus, defaultPhaseId, project, curren
         </nav>
         <div className={styles.body}>
           {task && isManagedTask(project, phases, task) && <ManagementNotice key={managementHold?.id} taskId={task.id} taskKey={`${project.key}-${task.number}`} hold={managementHold} canDecide={currentUser.role === "ADMIN" || project.ownerId === currentUser.id} onChanged={onManagementChanged} />}
+          {task && <RecoveryNotice run={runs[0]} members={members} observedAt={observedAt} busy={controllingRun === runs[0]?.id} canControl={canControlRuns} onRetryNow={(run) => void controlRun(run, "RESUME")} />}
           {tab === "details" && task?.pullRequestUrl && <MergePanel key={task.id} task={task} project={project} currentUser={currentUser} />}
           {tab === "details" && (
             <DetailsPanel

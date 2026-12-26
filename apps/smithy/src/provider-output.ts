@@ -6,7 +6,7 @@ const USAGE_KEYS = ["inputTokens", "outputTokens", "costMicros", "toolCalls"] as
 // Newer Codex versions also emit a "tool_call" item around these; counting it would count the same action twice.
 const CODEX_ACTIONS = new Set(["command_execution", "file_change", "mcp_tool_call", "web_search"]);
 
-const isObject = (value: unknown): value is Json => typeof value === "object" && value !== null && !Array.isArray(value);
+export const isObject = (value: unknown): value is Json => typeof value === "object" && value !== null && !Array.isArray(value);
 const count = (value: unknown) => typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
 const definedOnly = (usage: ProviderUsage): ProviderUsage => Object.fromEntries(Object.entries(usage).filter(([, value]) => value !== undefined));
 
@@ -16,7 +16,7 @@ function inputWithCache(input: unknown, ...cached: unknown[]) {
   return base === undefined ? undefined : cached.reduce<number>((sum, value) => sum + (count(value) ?? 0), base);
 }
 
-function parseEvents(line: string): Json[] {
+export function parseEvents(line: string): Json[] {
   const text = line.trim();
   if (!text.startsWith("{") && !text.startsWith("[")) return [];
   try {

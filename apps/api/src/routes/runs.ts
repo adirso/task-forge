@@ -8,7 +8,7 @@ import { dispatchForceCycle, type ForceCycleDispatchOptions } from "../lib/force
 import { AgentRunCredentialApplicationService } from "../application/run-credential-service.js";
 import { createRunCredential, hashToken } from "../lib/auth.js";
 import { decryptSecret, encryptSecret } from "../lib/token-crypto.js";
-import { agentContextPackRefreshSchema, agentRunInterventionSchema, agentRunModelSchema } from "@taskforge/contracts";
+import { agentContextPackRefreshSchema, agentRunDeferSchema, agentRunInterventionSchema, agentRunModelSchema } from "@taskforge/contracts";
 import { AgentContextPackApplicationService } from "../application/context-pack-service.js";
 
 const service = new AgentRunApplicationService(createUnitOfWork(db));
@@ -20,6 +20,7 @@ const credentialService = new AgentRunCredentialApplicationService(createUnitOfW
   decrypt: (ciphertext) => decryptSecret(ciphertext, config.tokenEncryptionKey),
 });
 export const expireAgentRuns = () => service.expire();
+export const resumeWaitingAgentRuns = () => service.resumeWaiting();
 const context = (request: { authUser: { id: string; kind: import("@taskforge/contracts").UserKind; role: "ADMIN" | "MEMBER"; name: string; tokenScopes: string[] | null } }) => ({ actor: { userId: request.authUser.id, kind: request.authUser.kind, role: request.authUser.role, name: request.authUser.name, tokenScopes: request.authUser.tokenScopes as import("../application/context.js").TokenScope[] | null } });
 const createSchema = z.object({ kind: z.enum(["IMPLEMENTATION", "REVIEW", "RE_REVIEW", "FIX"]), maxAttempts: z.number().int().min(1).max(10).optional(), timeoutAt: z.string().datetime().nullable().optional() });
 const leaseSchema = z.object({ leaseMs: z.number().int().min(5_000).max(900_000).optional(), controlVersion: z.number().int().nonnegative().optional() });
@@ -51,6 +52,7 @@ export async function runRoutes(app: FastifyInstance, options: { forceCycleOptio
   app.delete<{ Params: { id: string } }>("/runs/:id/credential", { schema: { tags: ["Agent runs"], summary: "Revoke a run credential" } }, async (request, reply) => { await credentialService.revoke(context(request), request.params.id); return reply.code(204).send(); });
   app.post<{ Params: { id: string } }>("/runs/:id/heartbeat", async (request) => { const input = leaseSchema.required({ controlVersion: true }).parse(request.body ?? {}); return { run: await service.heartbeat(context(request), request.params.id, input.controlVersion, input.leaseMs) }; });
   app.put<{ Params: { id: string } }>("/runs/:id/model", { schema: { tags: ["Agent runs"], summary: "Report the model the current lease owner is running" } }, async (request) => ({ run: await service.recordModel(context(request), request.params.id, agentRunModelSchema.parse(request.body)) }));
+  app.post<{ Params: { id: string } }>("/runs/:id/defer", { schema: { tags: ["Agent runs"], summary: "Report a provider usage or rate limit so the run waits or moves instead of failing" } }, async (request) => ({ run: await service.defer(context(request), request.params.id, agentRunDeferSchema.parse(request.body)) }));
   app.post<{ Params: { id: string } }>("/runs/:id/complete", async (request) => { const input = completeSchema.parse(request.body); return { run: await service.complete(context(request), request.params.id, input.controlVersion, input.status, input.error) }; });
   app.post<{ Params: { id: string } }>("/runs/:id/interventions", async (request, reply) => {
     const requestId = idempotencyKeySchema.parse(request.headers["idempotency-key"]);

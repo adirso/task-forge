@@ -1,6 +1,6 @@
 import { parseDeliveryMonitorPullRequestUrl, type TaskGate } from "@taskforge/contracts";
 
-type PullRequest = { state: string; merged: boolean; draft: boolean; head: { sha: string }; base: { ref: string } };
+type PullRequest = { state: string; merged: boolean; draft: boolean; mergeable?: boolean | null; mergeable_state?: string; head: { sha: string }; base: { ref: string } };
 type RequiredCheck = { context: string; app_id?: number | null };
 type CheckRun = { name: string; head_sha: string; status: string; conclusion: string | null; app: { id: number }; html_url: string };
 type CommitStatus = { context: string; state: string; target_url: string | null };
@@ -39,7 +39,7 @@ export class GithubClient {
     }
     throw new Error("GitHub pagination limit exceeded");
   }
-  async evidence(url: string, pr: PullRequest): Promise<Pick<TaskGate, "headSha" | "requiredChecks" | "checks"> & { pullRequestUrl: string; baseRef: string }> {
+  async evidence(url: string, pr: PullRequest): Promise<Pick<TaskGate, "headSha" | "requiredChecks" | "checks"> & { pullRequestUrl: string; baseRef: string; mergeConflict?: boolean }> {
     const { repo } = this.root(url);
     const base = encodeURIComponent(pr.base.ref), head = encodeURIComponent(pr.head.sha);
     // A 404 on classic protection can mean rulesets are used instead. A 403 fails closed.
@@ -66,7 +66,9 @@ export class GithubClient {
       });
       return { name, headSha: pr.head.sha, status: results.includes("FAIL") ? "FAIL" as const : results.includes("PENDING") ? "PENDING" as const : "PASS" as const, detailsUrl: matching[0]?.html_url ?? status?.target_url ?? null };
     });
-    return { headSha: pr.head.sha, pullRequestUrl: url, baseRef: pr.base.ref, requiredChecks: names, checks };
+    // GitHub reports null while it still works this out, so leave the answer out until it is known.
+    const mergeConflict = pr.mergeable === true ? false : pr.mergeable === false && pr.mergeable_state === "dirty" ? true : undefined;
+    return { headSha: pr.head.sha, pullRequestUrl: url, baseRef: pr.base.ref, ...(mergeConflict === undefined ? {} : { mergeConflict }), requiredChecks: names, checks };
   }
   async merge(url: string, headSha: string): Promise<void> {
     const { repo, number } = this.root(url);

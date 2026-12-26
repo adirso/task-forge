@@ -16,7 +16,7 @@ function base(overrides: Partial<RepositorySet> = {}): RepositorySet {
     tasks: { findById: async () => task } as never,
     runs: {} as never,
     contextPacks: {} as never,
-    users: {} as never, phases: {} as never, tags: {} as never, dependencies: {} as never, updates: {} as never,
+    users: { findById: async (id: string) => ({ id, kind: "AGENT" }) } as never, phases: {} as never, tags: {} as never, dependencies: {} as never, updates: {} as never,
     attachments: {} as never, automations: {} as never, notifications: {} as never, activity: {} as never,
     webhookDeliveries: {} as never, reporting: {} as never, tokens: { revokeRunCredential: async () => undefined } as never, search: {} as never,
     ...overrides,
@@ -98,7 +98,7 @@ test("failed runs can be retried, reassigned, and handed to a human without losi
       applyIntervention: async (_id: string, version: number, update: Partial<AgentRunEntity>) => { if (version !== current.controlVersion) return false; current = { ...current, ...update, controlVersion: version + 1 }; return true; },
       recordIntervention: async (entry: any) => { interventions.set(entry.requestId, entry); },
     } as never,
-    users: { findById: async (id: string) => ({ id, kind: "AGENT", webhookUrl: "http://smithy.test/agent" }), getWebhookConfiguration: async () => ({ webhookUrl: "http://smithy.test/agent", secretCiphertext: "encrypted", secretVersion: 1 }) } as never,
+    users: { setCooldown: async () => undefined, findById: async (id: string) => ({ id, kind: "AGENT", webhookUrl: "http://smithy.test/agent" }), getWebhookConfiguration: async () => ({ webhookUrl: "http://smithy.test/agent", secretCiphertext: "encrypted", secretVersion: 1 }) } as never,
     webhookDeliveries: { create: async (delivery: any) => { deliveries.push(delivery); return delivery; } } as never,
     activity: { record: async (entry: any) => { activities.push(entry); } } as never,
   });

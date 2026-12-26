@@ -58,3 +58,10 @@ test("check pagination is exhausted before evaluating required contexts", async 
   };
   assert.equal((await new GithubClient("test-only", fetcher).evidence(url, pr)).checks[0]?.status, "PASS");
 });
+
+for (const [state, expected] of [
+  [{ mergeable: false, mergeable_state: "dirty" }, true], [{ mergeable: true, mergeable_state: "blocked" }, false], [{ mergeable: null, mergeable_state: "unknown" }, undefined], [{}, undefined],
+] as const) test(`merge conflicts are reported only once GitHub knows: ${JSON.stringify(state)}`, async () => {
+  const { client } = fixture();
+  assert.equal((await client.evidence(url, { ...pr, ...state })).mergeConflict, expected);
+});

@@ -123,7 +123,7 @@ export interface ManagementTask {
   dispatch: ManagementDispatch | null;
   /** Set while the task needs a person. The manager leaves it alone, unless it only waits for an agent. */
   hold: ManagementHold | null;
-  latestRun: { id: string; kind: ManagementStep["kind"]; status: "PENDING" | "RUNNING" | "SUCCEEDED" | "FAILED" | "CANCELLED"; controlState: AgentRunControlState; agentId: string | null; attemptCount: number; maxAttempts: number; createdAt: string; updatedAt: string; completedAt: string | null } | null;
+  latestRun: { id: string; kind: ManagementStep["kind"]; status: "PENDING" | "RUNNING" | "SUCCEEDED" | "FAILED" | "CANCELLED"; controlState: AgentRunControlState; agentId: string | null; attemptCount: number; maxAttempts: number; createdAt: string; updatedAt: string; completedAt: string | null; /** Set while the run waits for a provider limit or an automatic repair. It continues by itself. */ retryAt?: string | null } | null;
 }
 export interface ManagementAgent { id: string; name: string; unavailableReason: string | null; busyTasks: number; maxConcurrency: number | null }
 /** Everything the One Above All service needs to decide its next actions for one project. */
@@ -152,6 +152,18 @@ export const agentRunModelSchema = z.object({
   controlVersion: z.number().int().nonnegative(),
 });
 export type AgentRunEscalationStatus = "ESCALATED" | "FALLBACK";
+/** How often one run may meet a provider usage or rate limit before a person has to look at it. */
+export const MAX_PROVIDER_WAITS = 8;
+/** Consecutive automatic repairs of one pull request. A repair that works starts the count again. */
+export const MAX_REPAIRS = { CHECKS: 1, CONFLICT: 2 } as const;
+export type RepairKind = keyof typeof MAX_REPAIRS;
+export const agentRunDeferSchema = z.object({
+  controlVersion: z.number().int().nonnegative(),
+  reason: z.string().trim().min(1).max(500),
+  /** When the provider said the limit resets. TaskForge backs off by itself without it. */
+  retryAt: z.string().datetime().nullable().optional(),
+});
+export type AgentRunDefer = z.infer<typeof agentRunDeferSchema>;
 export function phaseBranchName(projectKey: string, phaseNumber: number) {
   return `phase/${projectKey.toLowerCase().replace(/[^a-z0-9-]/g, "-")}-${phaseNumber}`;
 }
@@ -1214,4 +1226,11 @@ export interface TaskGate {
   approvedHeadSha: string | null; approvedById: string | null; approvedAt: string | null;
   mergedHeadSha: string | null; mergedById: string | null; mergedAt: string | null; updatedAt: string;
   delivery?: { pullRequestUrl: string; baseRef: string; status: "WAITING" | "FAILED" | "MERGED"; error: string | null; confirmedAt: string | null } | null;
+  repair?: GateRepair | null;
+}
+/** Automatic repairs of this pull request after failed checks or merge conflicts. */
+export interface GateRepair {
+  mergeConflict: boolean;
+  attempts: Record<RepairKind, number>;
+  latest: { kind: RepairKind; status: "STARTED" | "STOPPED"; headSha: string; reason: string; runId: string | null; at: string } | null;
 }

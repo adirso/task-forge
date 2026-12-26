@@ -65,6 +65,7 @@ export const WRITE_PERMISSIONS: Record<string, Requirement> = {
   "POST /api/runs/:id/heartbeat": "task:run",
   "PUT /api/runs/:id/model": "task:run",
   "POST /api/runs/:id/complete": "task:run",
+  "POST /api/runs/:id/defer": "task:run",
   "POST /api/runs/:id/interventions": "task:run",
   "POST /api/runs/:id/context-pack/refresh": "task:run",
   "PUT /api/runs/:id/handoff": "task:run",

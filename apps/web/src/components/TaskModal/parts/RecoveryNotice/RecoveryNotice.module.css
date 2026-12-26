@@ -1,0 +1,5 @@
+.root { display: flex; align-items: flex-start; gap: 9px; margin-bottom: 14px; border: 1px solid #ffe380; border-radius: 7px; background: #fffae6; color: #5c3b00; padding: 10px 12px; font-size: 12px; line-height: 1.45; }
+.root > svg { width: 15px; height: 15px; flex: 0 0 auto; margin-top: 1px; }
+.root > div { flex: 1; min-width: 0; }
+.root p { margin: 3px 0 0; overflow-wrap: anywhere; }
+.root button { margin-top: 8px; }

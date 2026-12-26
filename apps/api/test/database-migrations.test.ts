@@ -458,12 +458,31 @@ for (const driver of ["sqlite", "mysql"] as const) {
       };
       const gates = createRepositories(port).gates;
       const gate = (await gates.findByTask("task-1"))!;
+      const checks = [{ name: "CI", status: "FAIL" as const, headSha: "a".repeat(40) }];
+      const evidence = await gates.save({ ...gate, checks, requiredArtifactTypes: ["TEST_RESULT"] });
+      assert.deepEqual([evidence.requiredChecks, evidence.checks, evidence.requiredArtifactTypes], [["CI"], checks, ["TEST_RESULT"]]);
       const delivery = { pullRequestUrl: "https://github.com/example/repo/pull/1", baseRef: "main", status: "FAILED" as const, error: "GITHUB_ERROR", confirmedAt: null };
       await gates.save({ ...gate, delivery });
       assert.deepEqual((await createRepositories(port).gates.findByTask("task-1"))?.delivery, delivery);
       const authorized = await gates.merge("task-1", "a".repeat(40), "user-1", "2026-01-02");
       assert.equal(authorized?.mergedAt, "2026-01-02");
       assert.deepEqual(authorized?.delivery, delivery);
+    });
+  });
+}
+
+for (const driver of ["sqlite", "mysql"] as const) {
+  test(`automatic recovery migration keeps existing runs and can restart on ${driver}`, { skip: driver === "mysql" && !mysqlTestUrl }, async () => {
+    await withFixture(driver, async (adapter) => {
+      await createLegacyFixture(adapter, driver);
+      await runMigrations(adapter, driver, migrations.slice(0, migrations.findIndex((migration) => migration.version === "0049_automatic_recovery")));
+      const at = "2026-01-01T00:00:00.000Z";
+      await adapter.run("INSERT INTO agent_runs (id, task_id, project_id, requested_by_id, kind, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)", ["run-1", "task-1", "project-1", "user-1", "IMPLEMENTATION", "PENDING", at, at]);
+      // Simulate MySQL's DDL auto-commit before a crash.
+      await adapter.run("ALTER TABLE users ADD COLUMN cooldown_until VARCHAR(30) NULL", []);
+      await runMigrations(adapter, driver);
+      const run = await adapter.get("SELECT * FROM agent_runs WHERE id = ?", ["run-1"]);
+      assert.deepEqual([run?.status, run?.retry_at, Number(run?.retry_count), run?.repair_kind], ["PENDING", null, 0, null]);
     });
   });
 }

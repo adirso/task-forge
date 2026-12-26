@@ -1,7 +1,7 @@
 import { Download, Paperclip, Sparkles, Terminal } from "lucide-react";
 import { artifactProvenance, artifactTypeLabel } from "../../../../lib/agentArtifacts";
 import { canForceCycle } from "../../../../lib/cycleLimit";
-import { formatCountdown, getRunHealth, latestRunLog, runIsWaitingForInput, runLogs, runModelLabel } from "../../../../lib/runObservability";
+import { formatCountdown, getRunHealth, latestRunLog, runIsWaitingForInput, runLogs, runModelLabel, waitsForRepair } from "../../../../lib/runObservability";
 import type { AgentLog } from "../../../../lib/api";
 import { VisualProof } from "../VisualProof";
 import type { AgentsPanelProps } from "./types";
@@ -114,6 +114,8 @@ export function AgentsPanel({
                           <strong>{run.escalationStatus === "ESCALATED" ? `Escalated to ${members.find((member) => member.id === run.assignedAgentId)?.name ?? "another agent"}` : "Escalation unavailable"}.</strong> {run.escalationReason}
                         </p>
                       )}
+                      {run.movedFromAgentId && <p className={styles.escalation}><strong>Moved from {members.find((member) => member.id === run.movedFromAgentId)?.name ?? "another agent"} because of a provider limit.</strong></p>}
+                      {run.repairReason && <p className={styles.escalation}><strong>Automatic repair.</strong> {run.repairReason}</p>}
                       {run.controlState === "WAITING_FOR_INPUT" && (
                         <div className={styles.inputRequest}>
                           <strong>Provider question</strong>
@@ -133,6 +135,9 @@ export function AgentsPanel({
                         <div className={styles.controls} aria-label={`${run.kind} run controls`}>
                           {run.controlState === "ACTIVE" && ["PENDING", "RUNNING"].includes(run.status) && (
                             <button type="button" className="button button-secondary" disabled={busy} onClick={() => void onControlRun(run, "PAUSE")}>Pause</button>
+                          )}
+                          {run.controlState === "ACTIVE" && run.status === "PENDING" && run.retryAt && (
+                            <button type="button" className="button button-secondary" disabled={busy} onClick={() => void onControlRun(run, "RESUME")}>{waitsForRepair(run) ? "Start now" : "Retry now"}</button>
                           )}
                           {run.controlState === "PAUSED" && (
                             <button type="button" className="button button-secondary" disabled={busy} onClick={() => void onControlRun(run, "RESUME")}>Resume</button>

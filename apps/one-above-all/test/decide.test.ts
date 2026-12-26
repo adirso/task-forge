@@ -78,6 +78,7 @@ test("work that never starts or never moves is held", () => {
   assert.deepEqual(actions(snapshot([dispatched(9)])), []);
   assert.match(reason(dispatched(10)), /Builder did not start within 10 minutes/);
   assert.match(reason(working({ latestRun: run({ status: "PENDING", completedAt: null, updatedAt: ago(10 * MINUTE) }) })), /did not start/, "a retry nobody claims");
+  assert.deepEqual(actions(snapshot([working({ latestRun: run({ status: "PENDING", completedAt: null, updatedAt: ago(10 * MINUTE), retryAt: ago(-30 * MINUTE) }) })])), [], "a run that waits for a provider limit");
   // The hand-over happened after the earlier run ended.
   assert.deepEqual(actions(snapshot([dispatched(6, run({ completedAt: ago(7 * MINUTE), updatedAt: ago(7 * MINUTE) }))])), []);
 
