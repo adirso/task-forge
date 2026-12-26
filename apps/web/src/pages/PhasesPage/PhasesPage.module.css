@@ -14,7 +14,7 @@
 
 :global(.phase-stats) { display: flex; align-items: stretch; }
 
-:global(.phase-stats > span) { min-width: 88px; display: grid; gap: 4px; align-content: center; text-align: center; color: #7a869a; font-size: calc(12px * var(--text-scale)); border-left: 1px solid #e1def2; }
+:global(.phase-stats > span) { min-width: 88px; padding: 0 10px; display: grid; gap: 4px; align-content: center; text-align: center; color: #7a869a; font-size: calc(12px * var(--text-scale)); border-left: 1px solid #e1def2; }
 
 :global(.phase-stats strong) { color: #403294; font-size: calc(18px * var(--text-scale)); }
 

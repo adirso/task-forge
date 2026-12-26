@@ -163,6 +163,14 @@ test("workspace browser smoke: phases and automations keep two columns", async (
     await expect(page.locator(".phase-list article").first()).toBeVisible();
     expect(await columns(page.locator(".phases-page-layout"))).toBe(2);
     await expectNoOverflow(page, ".content-area", ".phase-list article");
+    // The labels keep a gap on both sides, so neighbours never read as one word.
+    const gaps = await page.locator(".phase-stats > span").evaluateAll((stats) => stats.map((stat) => {
+      const text = document.createRange();
+      text.selectNodeContents(stat);
+      const inner = text.getBoundingClientRect(), outer = stat.getBoundingClientRect();
+      return Math.min(inner.left - outer.left, outer.right - inner.right);
+    }));
+    expect(Math.min(...gaps), `phase stat label gap at ${width}px`).toBeGreaterThanOrEqual(8);
     await page.goto("/?project=TF&view=automations");
     await page.getByLabel("Condition operator").selectOption("changed_from_to");
     expect(await columns(page.locator(".automation-layout"))).toBe(2);
