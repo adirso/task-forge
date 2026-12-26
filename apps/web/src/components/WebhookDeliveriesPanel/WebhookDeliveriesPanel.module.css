@@ -24,12 +24,12 @@
 
 .header strong {
   color: #42526e;
-  font-size: 11px;
+  font-size: calc(12px * var(--text-scale));
 }
 
 .header small {
   color: #8993a4;
-  font-size: 9px;
+  font-size: calc(12px * var(--text-scale));
 }
 
 .refresh {
@@ -59,7 +59,7 @@
 .empty {
   margin: 4px 0 2px;
   color: #8993a4;
-  font-size: 10px;
+  font-size: calc(12px * var(--text-scale));
 }
 
 .list {
@@ -94,12 +94,12 @@
 }
 
 .item strong {
-  font-size: 10px;
+  font-size: calc(12px * var(--text-scale));
 }
 
 .item small {
   color: #7a869a;
-  font-size: 8px;
+  font-size: calc(12px * var(--text-scale));
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -108,7 +108,7 @@
 .item :global(.button) {
   min-height: 26px;
   padding: 0 8px;
-  font-size: 9px;
+  font-size: calc(12px * var(--text-scale));
 }
 
 .item :global(.button) svg {
@@ -118,7 +118,7 @@
 .status {
   border-radius: 9px;
   padding: 3px 7px;
-  font-size: 7px;
+  font-size: calc(11px * var(--text-scale));
   font-weight: 750;
   letter-spacing: 0.03em;
 }

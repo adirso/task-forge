@@ -48,7 +48,7 @@
 .headerTitle {
   flex: 1;
   min-width: 0;
-  font-size: 13px;
+  font-size: calc(13px * var(--text-scale));
   font-weight: 650;
   color: #172b4d;
 }
@@ -126,7 +126,7 @@
 
 .error {
   color: #bf2600;
-  font-size: 13px;
+  font-size: calc(13px * var(--text-scale));
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -139,7 +139,7 @@
   color: #bf2600;
   border-radius: 6px;
   padding: 4px 10px;
-  font-size: 12px;
+  font-size: calc(12px * var(--text-scale));
   font-weight: 650;
   cursor: pointer;
 }
@@ -150,7 +150,7 @@
 
 .empty {
   color: #8993a4;
-  font-size: 13px;
+  font-size: calc(13px * var(--text-scale));
   display: flex;
   align-items: center;
   gap: 8px;

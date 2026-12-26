@@ -3,10 +3,10 @@
 .row:hover { background: #e8e9ef; }
 .rowStuck { background: #fff0ec; }
 .rowStuck:hover { background: #ffe0d6; }
-.key { font-size: 11px; font-weight: 700; color: #6554c0; white-space: nowrap; }
-.title { flex: 1; font-size: 12px; color: #253858; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
-.status { font-size: 10px; font-weight: 600; padding: 2px 7px; border-radius: 10px; white-space: nowrap; }
+.key { font-size: calc(12px * var(--text-scale)); font-weight: 700; color: #6554c0; white-space: nowrap; }
+.title { flex: 1; font-size: calc(12px * var(--text-scale)); color: #253858; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.status { font-size: calc(11px * var(--text-scale)); font-weight: 600; padding: 2px 7px; border-radius: 10px; white-space: nowrap; }
 .statusTodo { background: #f0f1f3; color: #6b778c; }
 .statusInProgress { background: #deebff; color: #0052cc; }
 .statusInReview { background: #ece6ff; color: #5243aa; }
-.meta { font-size: 11px; color: #8993a4; white-space: nowrap; }
+.meta { font-size: calc(12px * var(--text-scale)); color: #8993a4; white-space: nowrap; }
