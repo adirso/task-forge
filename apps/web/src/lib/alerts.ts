@@ -1,6 +1,6 @@
-import type { AlertDelivery, InboxItemType } from "@taskforge/contracts";
+import type { AlertDelivery, AlertItemType } from "@taskforge/contracts";
 
-export const ALERT_ITEM_LABELS: Record<InboxItemType, string> = {
+export const ALERT_ITEM_LABELS: Record<AlertItemType, string> = {
   AGENT_QUESTION: "Agent question",
   PLAN_APPROVAL: "Plan approval",
   MERGE_DECISION: "Merge decision",
@@ -9,10 +9,16 @@ export const ALERT_ITEM_LABELS: Record<InboxItemType, string> = {
   TASK_STUCK: "Stuck task",
   FAILED_RUN: "Failed run",
   PHASE_COMPLETE: "Phase complete",
+  BACKUP_FAILED: "Failed backup",
 };
 
 export function alertSubject({ projectKey, taskNumber, phaseNumber }: Pick<AlertDelivery, "projectKey" | "taskNumber" | "phaseNumber">): string {
   return phaseNumber === null ? `${projectKey}-${taskNumber}` : `${projectKey} Phase ${phaseNumber}`;
+}
+
+export function alertTitle(delivery: Pick<AlertDelivery, "projectKey" | "taskNumber" | "phaseNumber" | "itemType">): string {
+  const label = ALERT_ITEM_LABELS[delivery.itemType];
+  return delivery.projectKey === null ? label : `${alertSubject(delivery)} · ${label}`;
 }
 
 export function describeAlertDelivery({ status, attemptCount, lastError }: AlertDelivery): string {

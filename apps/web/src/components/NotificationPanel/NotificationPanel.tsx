@@ -1,4 +1,4 @@
-import { Bell, CheckCheck, GitPullRequestArrow, UserRoundCheck, X } from "lucide-react";
+import { Bell, CheckCheck, GitPullRequestArrow, HardDrive, UserRoundCheck, X } from "lucide-react";
 import type { NotificationPanelProps } from "./types";
 import styles from "./NotificationPanel.module.css";
 
@@ -16,6 +16,7 @@ function relativeTime(value: string) {
 function NotificationIcon({ type }: { type: string }) {
   if (type === "REVIEW_REQUESTED") return <GitPullRequestArrow />;
   if (type === "TASK_ASSIGNED") return <UserRoundCheck />;
+  if (type === "BACKUP_FAILED") return <HardDrive />;
   return <Bell />;
 }
 

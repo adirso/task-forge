@@ -995,7 +995,29 @@ export const migrations: readonly Migration[] = [
     },
   },
   {
-    version: "0046_gate_merge_delivery",
+    version: "0046_scheduled_backups",
+    async up(executor, dialect) {
+      const mysql = dialect === "mysql";
+      const table = mysql ? ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci" : ")";
+      const id = mysql ? "CHAR(36)" : "TEXT";
+      const at = mysql ? "VARCHAR(30)" : "TEXT";
+      const string = (length: number) => mysql ? `VARCHAR(${length})` : "TEXT";
+      // One row shared by every API server. locked_by names the server that is making a backup.
+      await executor.run(`CREATE TABLE IF NOT EXISTS backup_schedule (id ${string(16)} PRIMARY KEY, next_run_at ${at} NOT NULL, locked_by ${id} NULL, locked_until ${at} NULL, last_success_at ${at} NULL, last_file_name ${string(120)} NULL, last_file_size BIGINT NULL, last_error ${string(250)} NULL, last_failed_at ${at} NULL, failing_since ${at} NULL${table}`, []);
+      // Only files listed here are ever deleted.
+      await executor.run(`CREATE TABLE IF NOT EXISTS scheduled_backup_files (file_name ${string(120)} PRIMARY KEY, folder TEXT NOT NULL, created_at ${at} NOT NULL${table}`, []);
+    },
+  },
+  {
+    version: "0047_pending_backup",
+    async up(executor, dialect) {
+      if (!(await hasColumn(executor, dialect, "backup_schedule", "pending_file_name"))) {
+        await executor.run("ALTER TABLE backup_schedule ADD COLUMN pending_file_name VARCHAR(120) NULL", []);
+      }
+    },
+  },
+  {
+    version: "0048_gate_merge_delivery",
     async up(executor, dialect) {
       if (!(await hasColumn(executor, dialect, "task_gate_evidence", "delivery_json"))) await executor.run("ALTER TABLE task_gate_evidence ADD COLUMN delivery_json TEXT NULL", []);
     },

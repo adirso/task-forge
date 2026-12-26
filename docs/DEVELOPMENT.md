@@ -59,7 +59,7 @@ Keep SQL and driver-specific behavior in repositories, authorization and orchest
 
 ## Continuous integration
 
-Every pull request and push to `main` runs the required **Quality and SQLite**, **API on MySQL 8**, and **Browser E2E** checks. **Docker image** builds the image and checks startup, sign-in, container replacement, and backup and restore with SQLite and MySQL. Browser E2E can be run locally with `npm run test:e2e` after `npm run test:e2e:install`.
+Every pull request and push to `main` runs the required **Quality and SQLite**, **API on MySQL 8**, and **Browser E2E** checks. **Docker image** builds the image and checks startup, sign-in, container replacement, scheduled backups, and backup and restore with SQLite and MySQL. Browser E2E can be run locally with `npm run test:e2e` after `npm run test:e2e:install`.
 
 The root `package.json` is the single source of truth for the release version;
 keep `package-lock.json` synchronized when changing it (for example, with

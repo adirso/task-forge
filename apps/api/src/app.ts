@@ -9,6 +9,8 @@ import { config } from "./config.js";
 import { db } from "./db/database.js";
 import { createUnitOfWork } from "./infrastructure/database.js";
 import { decryptSecret } from "./lib/token-crypto.js";
+import { createBackup, verifyBackup } from "./backup.js";
+import { BackupScheduler } from "./application/backup-scheduler.js";
 import { AlertDispatcher } from "./application/alert-dispatcher.js";
 import { AlertReader } from "./application/alert-reader.js";
 import type { AlertChannel } from "./application/alert-service.js";
@@ -58,6 +60,14 @@ export async function buildApp(options: { startWebhookDispatcher?: boolean; forc
   const alertDispatcher = new AlertDispatcher(createUnitOfWork(db), alertChannel, (ciphertext) => decryptSecret(ciphertext, config.tokenEncryptionKey), {
     logger: { warn: (details, message) => app.log.warn(details, message) },
   });
+  const backupScheduler = new BackupScheduler(createUnitOfWork(db), { directory: config.backupDirectory, keep: config.backupKeep, includeSecrets: config.backupIncludeSecrets }, {
+    verifyArchive: verifyBackup,
+    createArchive: async (outputPath) => {
+      await createBackup({ outputPath, includeSecrets: config.backupIncludeSecrets });
+      await verifyBackup(outputPath);
+    },
+    logger: { info: (details, message) => app.log.info(details, message), warn: (details, message) => app.log.warn(details, message) },
+  });
   const alertReader = new AlertReader(createUnitOfWork(db), alertChannel, (ciphertext) => decryptSecret(ciphertext, config.tokenEncryptionKey), {
     logger: { warn: (details, message) => app.log.warn(details, message) },
   });
@@ -78,6 +88,8 @@ export async function buildApp(options: { startWebhookDispatcher?: boolean; forc
   if (!process.env.TEST) {
     app.addHook("onReady", async () => alertDispatcher.start());
     app.addHook("onClose", async () => alertDispatcher.stop());
+    app.addHook("onReady", async () => backupScheduler.start());
+    app.addHook("onClose", async () => backupScheduler.stop());
     app.addHook("onReady", async () => alertReader.start());
     app.addHook("onClose", async () => alertReader.stop());
     app.addHook("onReady", async () => {

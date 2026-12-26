@@ -441,7 +441,7 @@ for (const driver of ["sqlite", "mysql"] as const) {
   test(`merge delivery migration preserves authorization and persists execution on ${driver}`, { skip: driver === "mysql" && !mysqlTestUrl }, async () => {
     await withFixture(driver, async (adapter) => {
       await createLegacyFixture(adapter, driver);
-      const index = migrations.findIndex((migration) => migration.version === "0046_gate_merge_delivery");
+      const index = migrations.findIndex((migration) => migration.version === "0048_gate_merge_delivery");
       await runMigrations(adapter, driver, migrations.slice(0, index));
       await adapter.run("INSERT INTO task_gate_evidence (task_id, head_sha, required_checks, checks_json, required_artifact_types, approved_head_sha, approved_by_id, approved_at, merged_head_sha, merged_by_id, merged_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", ["task-1", "a".repeat(40), '["CI"]', "[]", "[]", "a".repeat(40), "user-1", "2026-01-01", "a".repeat(40), "user-1", "2026-01-01", "2026-01-01"]);
       // Simulate MySQL's DDL auto-commit before a crash: the migration must be restartable.
