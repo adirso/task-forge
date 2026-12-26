@@ -39,7 +39,7 @@
 
 .root h2 {
   margin: 4px 0 0;
-  font-size: 23px;
+  font-size: calc(23px * var(--text-scale));
   letter-spacing: -0.3px;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -80,7 +80,7 @@
   align-items: center;
   gap: 7px;
   padding: 0 12px;
-  font-size: 12px;
+  font-size: calc(12px * var(--text-scale));
   font-weight: 700;
   white-space: nowrap;
 }
@@ -95,7 +95,7 @@
   background: #ebecf0;
   color: #6b778c;
   padding: 1px 6px;
-  font-size: 10px;
+  font-size: calc(11px * var(--text-scale));
   font-weight: 700;
 }
 .tabs button.active b { background: #eae6ff; color: #403294; }
@@ -110,7 +110,7 @@
   align-items: center;
   gap: 6px;
   padding: 0 10px;
-  font-size: 11px;
+  font-size: calc(12px * var(--text-scale));
   font-weight: 700;
 }
 .copyLink:hover { border-color: #c0b6f2; background: #f8f7ff; color: #403294; }
@@ -126,7 +126,7 @@
   align-items: center;
   gap: 6px;
   padding: 0 10px;
-  font-size: 11px;
+  font-size: calc(12px * var(--text-scale));
   font-weight: 750;
 }
 .sendToAI:hover { border-color: #8777d9; background: #eae6ff; }
@@ -136,7 +136,7 @@
   display: grid;
   gap: 7px;
   color: #42526e;
-  font-size: 12px;
+  font-size: calc(12px * var(--text-scale));
   font-weight: 650;
 }
 
@@ -150,7 +150,7 @@
   color: #172b4d;
   outline: none;
   padding: 10px 11px;
-  font-size: 13px;
+  font-size: calc(13px * var(--text-scale));
   resize: vertical;
 }
 
@@ -182,7 +182,7 @@
 @media (max-width: 650px) {
   .root > header { padding: 14px 16px 10px; }
   .tabs { padding: 0 8px; }
-  .tabs button { padding: 0 10px; font-size: 11px; }
+  .tabs button { padding: 0 10px; font-size: calc(12px * var(--text-scale)); }
   .root > .body { padding: 16px 16px 10px; }
   .root > footer { padding: 12px 16px 14px; flex-wrap: wrap; gap: 10px; }
   .headerActions .copyLink { width: 32px; padding: 0; justify-content: center; font-size: 0; }

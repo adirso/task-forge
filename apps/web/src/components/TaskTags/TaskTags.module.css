@@ -17,7 +17,7 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 9px;
+  font-size: calc(11px * var(--text-scale));
   font-weight: 700;
   line-height: 1.2;
 }
@@ -25,7 +25,7 @@
 .more {
   flex: 0 0 auto;
   color: #7a869a;
-  font-size: 9px;
+  font-size: calc(11px * var(--text-scale));
   font-weight: 700;
 }
 
@@ -102,7 +102,7 @@
 
 .help {
   color: #8993a4;
-  font-size: 9px;
+  font-size: calc(12px * var(--text-scale));
   font-weight: 500;
   line-height: 1.35;
 }

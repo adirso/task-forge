@@ -20,7 +20,7 @@
 .root :global(.pr-fields-row) > label {
   display: grid;
   gap: 5px;
-  font-size: 10px;
+  font-size: calc(12px * var(--text-scale));
   color: #42526e;
 }
 
@@ -44,7 +44,7 @@
 
 .root legend {
   margin-bottom: 7px;
-  font-size: 10px;
+  font-size: calc(12px * var(--text-scale));
   color: #42526e;
 }
 
@@ -58,7 +58,7 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  font-size: 11px;
+  font-size: calc(12px * var(--text-scale));
   color: #42526e;
 }
 

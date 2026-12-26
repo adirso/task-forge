@@ -10,7 +10,7 @@
   display: flex;
   justify-content: space-between;
   gap: 12px;
-  font-size: 12px;
+  font-size: calc(12px * var(--text-scale));
 }
 
 .root li span {

@@ -36,7 +36,7 @@
 .status {
   border-radius: 999px;
   padding: 3px 8px;
-  font-size: 10px;
+  font-size: calc(11px * var(--text-scale));
 }
 .statusProposed {
   background: #deebff;
@@ -81,12 +81,12 @@
   display: grid;
   gap: 3px;
   color: #5e6c84;
-  font-size: 11px;
+  font-size: calc(12px * var(--text-scale));
   white-space: pre-wrap;
 }
 .taskReview p strong {
   color: #42526e;
-  font-size: 9px;
+  font-size: calc(11px * var(--text-scale));
   text-transform: uppercase;
   letter-spacing: .04em;
 }
@@ -96,7 +96,7 @@
 }
 .createdTasks > strong {
   color: #006644;
-  font-size: 11px;
+  font-size: calc(12px * var(--text-scale));
 }
 .createdTasks ul {
   padding: 0;
@@ -125,7 +125,7 @@
 }
 .createdTasks code {
   color: #6b778c;
-  font-size: 9px;
+  font-size: calc(12px * var(--text-scale));
 }
 .item footer {
   display: flex;
@@ -134,7 +134,7 @@
 }
 .reviewComment {
   color: #5e6c84;
-  font-size: 12px;
+  font-size: calc(12px * var(--text-scale));
 }
 .empty {
   display: grid;
@@ -155,9 +155,15 @@
 }
 .empty strong {
   color: #42526e;
-  font-size: 13px;
+  font-size: calc(13px * var(--text-scale));
 }
 .empty small {
-  font-size: 11px;
+  font-size: calc(12px * var(--text-scale));
   line-height: 1.45;
+}
+
+@media (max-width: 650px) {
+  .taskReview p {
+    font-size: calc(14px * var(--text-scale));
+  }
 }
