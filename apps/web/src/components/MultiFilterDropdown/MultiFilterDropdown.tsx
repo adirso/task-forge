@@ -13,10 +13,13 @@ export function MultiFilterDropdown({
 }: MultiFilterDropdownProps) {
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
   const listId = useId();
 
   useEffect(() => {
     if (!open) return;
+    // Phones scroll the page behind the menu, so a short screen can show all of it.
+    if (window.matchMedia("(max-width: 650px)").matches) menuRef.current?.scrollIntoView({ block: "nearest" });
     function onPointerDown(event: MouseEvent) {
       if (!rootRef.current?.contains(event.target as Node)) setOpen(false);
     }
@@ -59,7 +62,7 @@ export function MultiFilterDropdown({
         <ChevronDown />
       </button>
       {open && (
-        <div className="multi-filter-menu" id={listId} role="listbox" aria-label={label} aria-multiselectable="true">
+        <div className="multi-filter-menu" ref={menuRef} id={listId} role="listbox" aria-label={label} aria-multiselectable="true">
           <div className="multi-filter-menu-head">
             <strong>{label}</strong>
             {value.length > 0 && <button type="button" onClick={() => onChange([])}>Clear</button>}
