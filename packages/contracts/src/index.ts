@@ -1003,6 +1003,8 @@ export interface AlertPreferences {
   enabled: boolean;
   /** Why the latest alert has not arrived, if it has not. */
   lastError: string | null;
+  /** Why TaskForge cannot read what people send to the bot, if it cannot. */
+  readError: string | null;
 }
 
 export interface AlertDelivery {

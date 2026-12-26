@@ -255,7 +255,7 @@ async function mockRequest<T>(path: string, options: Options = {}): Promise<T> {
   if (/^\/notifications\/[^/]+\/read$/.test(pathname) && method === "PATCH") return { notification: mockNotifications[0] } as T;
   if (pathname === "/inbox" && method === "GET") return { items: [] } as T;
   if (pathname === "/people/links" && method === "GET") return { links: [] } as T;
-  if (pathname === "/alerts" && method === "GET") return { alerts: { channel: "TELEGRAM", available: false, accountName: null, connected: false, destinationLabel: null, enabled: false, lastError: null } } as T;
+  if (pathname === "/alerts" && method === "GET") return { alerts: { channel: "TELEGRAM", available: false, accountName: null, connected: false, destinationLabel: null, enabled: false, lastError: null, readError: null } } as T;
   if (pathname === "/alerts/channel" && method === "GET") return { channel: null } as T;
   if (pathname === "/alerts/deliveries" && method === "GET") return { deliveries: [] } as T;
   if (pathname === "/dashboard/summary" && method === "GET") return mockDashboardSummary() as T;
@@ -618,7 +618,6 @@ export const api = {
   alerts: () => request<{ alerts: AlertPreferences }>("/alerts"),
   setAlertsEnabled: (enabled: boolean) => request<{ alerts: AlertPreferences }>("/alerts", { method: "PATCH", body: { enabled } }),
   startAlertLink: () => request<{ url: string; expiresAt: string }>("/alerts/link", { method: "POST" }),
-  checkAlertLink: () => request<{ alerts: AlertPreferences }>("/alerts/link/check", { method: "POST" }),
   disconnectAlerts: () => request<{ alerts: AlertPreferences }>("/alerts/link", { method: "DELETE" }),
   sendTestAlert: () => request<{ sent: true }>("/alerts/test", { method: "POST" }),
   alertChannel: () => request<{ channel: AlertChannelInfo | null }>("/alerts/channel"),

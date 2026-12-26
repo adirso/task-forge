@@ -172,17 +172,26 @@ Administrators manage people in **Settings > People**. No email server is needed
 
 TaskForge can message people when something new appears in their **Needs you** list, even with no tab open.
 
-1. In Telegram, message **@BotFather**, send `/newbot`, and copy the token. Use a bot made only for TaskForge: another app reading the same bot's messages breaks connecting.
+1. In Telegram, message **@BotFather**, send `/newbot`, and copy the token. Use a bot made only for TaskForge: another app reading the same bot's messages breaks connecting and answering.
 2. As an administrator, open **Settings > Alerts**, paste the token, and set the address people use to open TaskForge. Links in alerts use it, so choose one that works on a phone, not `localhost`.
-3. Each person opens **Settings > Alerts**, chooses **Connect Telegram**, and presses **Start** in the bot.
+3. Each person opens **Settings > Alerts**, chooses **Connect Telegram**, and presses **Start** in the bot. The bot confirms within a few seconds. The link works once, for 15 minutes.
+
+People can also answer from the chat:
+
+- **Agent questions:** open the link in the alert to read the question, then reply to that alert with a text message of up to 4,000 characters.
+- **Run-limit requests:** choose **Allow 2 more runs** or **Stop here** under the alert. To allow another number, open the link.
+- **Everything else**, including merging and plan approval, is decided in TaskForge.
 
 How it behaves:
 
-- The API checks every 10 seconds and needs outgoing HTTPS access to `api.telegram.org`. No incoming connection is needed.
+- The API looks for new items every 10 seconds and for messages to the bot every 3 seconds. It needs outgoing HTTPS access to `api.telegram.org`. No incoming connection is needed.
 - People are alerted only about items in their own **Needs you** list, and access is checked again before each retry. Administrators see every project there, so they are alerted about every project.
 - Each item is sent once. It is sent again only if it leaves the list and comes back. If the API stops, or the connection drops, in the moment between Telegram accepting a message and TaskForge recording it, that message can arrive twice.
 - A failed send is tried up to 5 times over about 8 minutes, or later if Telegram asks. Errors that cannot fix themselves, such as a blocked bot, are not retried. Administrators see recent alerts and failures in **Settings > Alerts**.
-- Messages pass through Telegram's servers. They contain the reason, task key, task title, and a link. The question, plan, or error is left out because it could contain a secret.
+- Messages pass through Telegram's servers. They contain the reason, task key, task title, and a link. The question, plan, or error is left out because it could contain a secret. Answers sent from the chat pass through Telegram too, so do not put secrets in them.
+- An answer counts only from the private chat that person connected. It needs the same access as answering in TaskForge, checked when it arrives, and is recorded as theirs. Groups are ignored.
+- Each question or request can be answered once. A repeated or late answer changes nothing, and the bot says so.
+- With several API servers, one at a time reads the bot's messages, using a lease in the database. If it crashes, another takes over within about a minute. If messages cannot be read, **Settings > Alerts** shows why, and TaskForge keeps trying, at most a minute apart unless Telegram asks for longer.
 - The bot token is encrypted with `TOKEN_ENCRYPTION_KEY`. Backups without secrets leave out the bot and everyone's connections.
 
 To add another channel, add its name to `ALERT_CHANNELS` in the contracts package and implement `AlertChannel` from `apps/api/src/application/alert-service.ts`. The delivery code and tables are shared, but the routes and settings page handle one channel today.

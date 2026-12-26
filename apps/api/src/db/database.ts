@@ -961,6 +961,18 @@ export const migrations: readonly Migration[] = [
       for (const [table, column, type] of columns) if (!(await hasColumn(executor, dialect, table, column))) await executor.run(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`, []);
     },
   },
+  {
+    version: "0044_alert_replies",
+    async up(executor, dialect) {
+      const mysql = dialect === "mysql";
+      const string = (length: number) => mysql ? `VARCHAR(${length})` : "TEXT";
+      // Identifies the sent message, so a reply to it can be matched to what it was about.
+      if (!(await hasColumn(executor, dialect, "alert_deliveries", "message_key"))) await executor.run(`ALTER TABLE alert_deliveries ADD COLUMN message_key ${string(64)} NULL`, []);
+      if (!(await hasIndex(executor, dialect, "alert_deliveries", "idx_alert_deliveries_message"))) await executor.run("CREATE INDEX idx_alert_deliveries_message ON alert_deliveries (message_key)", []);
+      // One server at a time reads each channel's messages.
+      await executor.run(`CREATE TABLE IF NOT EXISTS alert_readers (channel ${string(24)} NOT NULL PRIMARY KEY, holder ${string(36)} NOT NULL, expires_at ${string(30)} NOT NULL, last_error ${string(250)} NULL${mysql ? ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci" : ")"}`, []);
+    },
+  },
 ];
 
 async function validateMigrationLedger(adapter: Adapter, registry: readonly Migration[]) {

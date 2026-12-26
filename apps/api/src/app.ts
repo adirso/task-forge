@@ -10,6 +10,7 @@ import { db } from "./db/database.js";
 import { createUnitOfWork } from "./infrastructure/database.js";
 import { decryptSecret } from "./lib/token-crypto.js";
 import { AlertDispatcher } from "./application/alert-dispatcher.js";
+import { AlertReader } from "./application/alert-reader.js";
 import type { AlertChannel } from "./application/alert-service.js";
 import { TelegramChannel } from "./lib/telegram.js";
 import { WebhookDispatcher } from "./lib/webhook.js";
@@ -57,6 +58,9 @@ export async function buildApp(options: { startWebhookDispatcher?: boolean; forc
   const alertDispatcher = new AlertDispatcher(createUnitOfWork(db), alertChannel, (ciphertext) => decryptSecret(ciphertext, config.tokenEncryptionKey), {
     logger: { warn: (details, message) => app.log.warn(details, message) },
   });
+  const alertReader = new AlertReader(createUnitOfWork(db), alertChannel, (ciphertext) => decryptSecret(ciphertext, config.tokenEncryptionKey), {
+    logger: { warn: (details, message) => app.log.warn(details, message) },
+  });
   let runReaper: ReturnType<typeof setInterval> | null = null;
   await app.register(cors, { origin: config.corsOrigins });
   await app.register(swagger, {
@@ -74,6 +78,8 @@ export async function buildApp(options: { startWebhookDispatcher?: boolean; forc
   if (!process.env.TEST) {
     app.addHook("onReady", async () => alertDispatcher.start());
     app.addHook("onClose", async () => alertDispatcher.stop());
+    app.addHook("onReady", async () => alertReader.start());
+    app.addHook("onClose", async () => alertReader.stop());
     app.addHook("onReady", async () => {
       runReaper = setInterval(() => void expireAgentRuns().catch((error) => app.log.warn({ error }, "agent run expiry sweep failed")), 30_000);
     });

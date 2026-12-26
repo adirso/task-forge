@@ -15,6 +15,7 @@ const { buildApp } = await import("../src/app.js");
 const { createJwt } = await import("../src/lib/auth.js");
 const { createUnitOfWork } = await import("../src/infrastructure/database.js");
 const { AlertDispatcher, ALERT_MAX_ATTEMPTS } = await import("../src/application/alert-dispatcher.js");
+const { AlertReader } = await import("../src/application/alert-reader.js");
 const { TelegramChannel } = await import("../src/lib/telegram.js");
 const { decryptSecret } = await import("../src/lib/token-crypto.js");
 const { config } = await import("../src/config.js");
@@ -26,6 +27,8 @@ const telegram = {
   calls: [] as Array<{ url: string; method: string; body: Record<string, unknown> }>,
   updates: [] as unknown[],
   sendReplies: [] as Reply[],
+  readReplies: [] as Reply[],
+  messageId: 1000,
   bot: { id: 123456789, is_bot: true, username: "forge_test_bot" },
   fetch: (async (input: string | URL | Request, init?: RequestInit) => {
     const url = String(input);
@@ -35,13 +38,17 @@ const telegram = {
     const reply = (status: number, value: unknown) => new Response(JSON.stringify(value), { status });
     if (method === "getMe") return url.includes("wrong") ? reply(401, { ok: false, description: "Unauthorized" }) : reply(200, { ok: true, result: telegram.bot });
     if (method === "getUpdates") {
+      const failure = telegram.readReplies.shift();
+      if (failure instanceof Error) throw failure;
+      if (failure) return reply(failure.status, failure.body);
       const offset = Number(body.offset ?? 0);
       telegram.updates = telegram.updates.filter((update) => (update as { update_id: number }).update_id >= offset);
       return reply(200, { ok: true, result: telegram.updates });
     }
+    if (method !== "sendMessage") return reply(200, { ok: true, result: true });
     const next = telegram.sendReplies.shift();
     if (next instanceof Error) throw next;
-    return next ? reply(next.status, next.body) : reply(200, { ok: true, result: {} });
+    return next ? reply(next.status, next.body) : reply(200, { ok: true, result: { message_id: telegram.messageId += 1 } });
   }) as typeof fetch,
   sent: () => telegram.calls.filter((call) => call.method === "sendMessage"),
 };
@@ -53,6 +60,10 @@ const logs: unknown[] = [];
 const dispatcher = new AlertDispatcher(createUnitOfWork(db), channel, (value: string) => decryptSecret(value, config.tokenEncryptionKey), {
   now: () => new Date(clock), logger: { warn: (...entry: unknown[]) => { logs.push(entry); } },
 });
+const newReader = () => new AlertReader(createUnitOfWork(db), channel, (value: string) => decryptSecret(value, config.tokenEncryptionKey), {
+  now: () => new Date(clock), logger: { warn: (...entry: unknown[]) => { logs.push(entry); } },
+});
+let reader = newReader();
 
 type Person = { id: string; headers: { authorization: string } };
 const person = (role: "ADMIN" | "MEMBER"): Person => { const id = randomUUID(); return { id, headers: { authorization: `Bearer ${createJwt({ id, kind: "HUMAN", role })}` } }; };
@@ -78,8 +89,33 @@ const configure = () => call("PUT", "/alerts/channel", admin, { token: TOKEN, pu
 async function connect(who: Person, chatId: number) {
   const { url } = await call("POST", "/alerts/link", who);
   const code = new URL(url).searchParams.get("start");
-  telegram.updates.push({ update_id: updateId++, message: { text: `/start ${code}`, chat: { id: chatId, type: "private" }, from: { id: chatId, username: `user${chatId}` } } });
-  return (await call("POST", "/alerts/link/check", who)).alerts;
+  assert.match(await say(chatId, `/start ${code}`), /^Connected to TaskForge as /);
+  telegram.calls = [];
+  return (await call("GET", "/alerts", who)).alerts;
+}
+
+/** Deliver one update to the bot and return what it said back. */
+async function deliver(update: Record<string, unknown>) {
+  telegram.updates.push({ update_id: updateId++, ...update });
+  const before = telegram.sent().length;
+  await reader.tick();
+  return telegram.sent().slice(before).map((entry) => String(entry.body.text)).join("\n");
+}
+const from = (chatId: number) => ({ id: chatId, username: `user${chatId}` });
+const say = (chatId: number, text: string | undefined, replyTo?: number, chatType = "private") => deliver({ message: { message_id: telegram.messageId += 1, text, chat: { id: chatId, type: chatType }, from: from(chatId), ...(replyTo ? { reply_to_message: { message_id: replyTo } } : {}) } });
+const press = (chatId: number, messageId: number, data: string, chatType = "private") => deliver({ callback_query: { id: "press", data, from: from(chatId), message: { message_id: messageId, chat: { id: chatId, type: chatType } } } });
+
+/** A task whose agent waits for an answer. */
+async function ask(title: string, question = "Use key hunter2-question?") {
+  const task = await newTask(title, "IN_PROGRESS");
+  const [runId, now] = [randomUUID(), new Date().toISOString()];
+  await db.prepare("INSERT INTO agent_runs (id, task_id, project_id, requested_by_id, assigned_agent_id, kind, status, control_state, control_version, input_request, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 'IMPLEMENTATION', 'RUNNING', 'WAITING_FOR_INPUT', 2, ?, ?, ?)").run(runId, task.id, projectId, owner.id, agentId, question, now, now);
+  return { task, runId, run: async () => (await db.prepare("SELECT status, control_state, control_version, input_response FROM agent_runs WHERE id = ?").get(runId))! };
+}
+/** Send the waiting alerts and return the id of the last message. */
+async function alertMessage() {
+  await dispatcher.tick();
+  return telegram.messageId;
 }
 
 before(async () => {
@@ -92,11 +128,14 @@ before(async () => {
   projectId = project.id;
   await call("PATCH", `/projects/${projectId}`, owner, { availableStatuses: ["TODO", "IN_PROGRESS", "APPROVED", "PENDING_DECISION", "DONE"], defaultStatus: "TODO" });
   await call("POST", `/projects/${projectId}/members`, owner, { userId: agentId });
+  await db.prepare("UPDATE users SET webhook_url = 'https://agent.example/hook', webhook_secret_ciphertext = 'secret' WHERE id = ?").run(agentId);
 });
 
 beforeEach(async () => {
   for (const table of ["alert_deliveries", "alert_subscriptions", "alert_channels", "tasks"]) await db.prepare(`DELETE FROM ${table}`).run();
-  Object.assign(telegram, { calls: [], updates: [], sendReplies: [] });
+  await db.prepare("DELETE FROM alert_readers").run();
+  Object.assign(telegram, { calls: [], updates: [], sendReplies: [], readReplies: [] });
+  reader = newReader();
   logs.length = 0;
   clock = Date.now();
 });
@@ -275,27 +314,189 @@ test("each person can turn alerts off and on, send a test, and disconnect", asyn
   assert.equal(telegram.sent().length, 1);
 });
 
-test("a link code works once, only in a private chat, and only before it expires", async () => {
+test("pressing Start connects in the background, once, only in a private chat, and only before the code expires", async () => {
   await configure();
-  const code = new URL((await call("POST", "/alerts/link", owner)).url).searchParams.get("start")!;
-  const start = (chat: Record<string, unknown>, text = `/start ${code}`) => telegram.updates.push({ update_id: updateId++, message: { text, chat, from: { id: 1, first_name: "Someone" } } });
-  start({ id: -100, type: "group" });
-  start({ id: 42, type: "private" }, "/start not-the-code");
-  assert.equal((await call("POST", "/alerts/link/check", owner)).alerts.connected, false);
+  const newCode = async (who: Person) => new URL((await call("POST", "/alerts/link", who)).url).searchParams.get("start")!;
+  const connected = async (who: Person) => (await call("GET", "/alerts", who)).alerts.connected as boolean;
+  const code = await newCode(owner);
+  assert.equal(await say(-100, `/start ${code}`, undefined, "group"), "", "groups are ignored");
+  assert.match(await say(42, "/start"), /open TaskForge, go to Settings > Alerts/);
+  assert.match(await say(42, "/start not-the-code"), /already used or has expired.*Settings > Alerts/);
+  assert.match(await say(42, "/start two codes"), /Settings > Alerts/);
+  assert.match(await say(42, "hello"), /not connected.*Settings > Alerts/);
+  assert.match(await say(42, "yes", 7), /not connected/);
   await db.prepare("UPDATE alert_subscriptions SET link_expires_at = '2020-01-01T00:00:00.000Z'").run();
-  start({ id: 42, type: "private" });
-  assert.equal((await call("POST", "/alerts/link/check", owner)).alerts.connected, false);
+  assert.match(await say(42, `/start ${code}`), /has expired/);
+  assert.equal(await connected(owner), false);
 
-  // One person's check may collect another person's message.
-  const ownerCode = new URL((await call("POST", "/alerts/link", owner)).url).searchParams.get("start")!;
-  start({ id: 77, type: "private" }, `/start ${ownerCode}`);
-  await call("POST", "/alerts/link", outsider);
-  await call("POST", "/alerts/link/check", outsider);
-  assert.equal((await call("GET", "/alerts", owner)).alerts.connected, true);
-  start({ id: 78, type: "private" }, `/start ${ownerCode}`);
-  await call("POST", "/alerts/link/check", outsider);
-  const row = await db.prepare("SELECT destination FROM alert_subscriptions WHERE user_id = ?").get(owner.id);
-  assert.equal(row?.destination, "77");
+  const ownerCode = await newCode(owner);
+  await newCode(outsider);
+  assert.match(await say(77, `/start ${ownerCode}`), /^Connected to TaskForge as Owner\./);
+  assert.equal(telegram.sent().at(-1)!.body.chat_id, "77");
+  assert.deepEqual([await connected(owner), await connected(outsider)], [true, false]);
+  assert.match(await say(78, `/start ${ownerCode}`), /already used/);
+  assert.match(await say(77, `/start ${ownerCode}`), /already connected/);
+  assert.match(await say(77, "/start"), /already connected/);
+  assert.match(await say(77, "hello"), /reply to the alert/);
+  assert.equal((await db.prepare("SELECT destination FROM alert_subscriptions WHERE user_id = ?").get(owner.id))?.destination, "77");
+
+  const lateCode = await newCode(outsider);
+  await db.prepare("UPDATE users SET deactivated_at = ? WHERE id = ?").run(new Date().toISOString(), outsider.id);
+  assert.match(await say(79, `/start ${lateCode}`), /nothing was connected/, "a deactivated person cannot connect");
+  await db.prepare("UPDATE users SET deactivated_at = NULL WHERE id = ?").run(outsider.id);
+});
+
+test("a reply to a question alert answers the agent as that person, once", async () => {
+  await configure();
+  await connect(owner, 501);
+  const { task, runId, run } = await ask("Region");
+  const alert = await alertMessage();
+  const text = String(telegram.sent().at(-1)!.body.text);
+  assert.match(text, /reply to this message with your answer/);
+  assert.ok(text.includes(`task=ALR-${task.number}`) && !text.includes("hunter2"));
+
+  assert.match(await say(501, undefined, alert), /Only text answers/);
+  assert.match(await say(501, "x".repeat(4001), alert), /too long/);
+  assert.match(await say(501, "Use it", alert + 500), /not waiting for an answer/);
+  assert.equal((await run()).control_state, "WAITING_FOR_INPUT");
+
+  const response = await say(501, "Use eu-west-1, password=hunter2-answer", alert);
+  assert.match(response, new RegExp(`Your answer to ALR-${task.number} was sent`));
+  assert.deepEqual({ ...(await run()) }, { status: "PENDING", control_state: "ACTIVE", control_version: 3, input_response: "Use eu-west-1, password=[REDACTED]" });
+  assert.deepEqual((await db.prepare("SELECT actor_id, action FROM agent_run_interventions WHERE run_id = ?").all(runId)).map((row) => ({ ...row })), [{ actor_id: owner.id, action: "ANSWER" }]);
+  assert.equal((await db.prepare("SELECT actor_id FROM activity WHERE task_id = ? AND action = 'agent_run.intervention'").get(task.id))?.actor_id, owner.id);
+
+  assert.match(await say(501, "Use us-east-1", alert), /already answered.*Nothing was changed/);
+  // The same agent asks again: the old alert must not answer the new question.
+  await db.prepare("UPDATE agent_runs SET status = 'RUNNING', control_state = 'WAITING_FOR_INPUT', control_version = 5, input_response = NULL WHERE id = ?").run(runId);
+  assert.match(await say(501, "Late answer", alert), /already answered.*Nothing was changed/);
+  assert.equal((await run()).input_response, null);
+  assert.match(await say(501, "New answer", await alertMessage()), /was sent/);
+  assert.ok(!JSON.stringify([logs, telegram.sent().map((entry) => entry.body.text)]).includes("hunter2"));
+});
+
+test("an answer counts only from the connected private chat of someone who may still answer", async () => {
+  await configure();
+  await connect(owner, 501);
+  await connect(outsider, 601);
+  const { run } = await ask("Who may answer");
+  const alert = await alertMessage();
+  assert.match(await say(601, "From another chat", alert), /not waiting for an answer/);
+  assert.equal(await say(501, "From a group", alert, "group"), "");
+
+  await db.prepare("UPDATE projects SET owner_id = ? WHERE id = ?").run(admin.id, projectId);
+  assert.match(await say(501, "No longer the owner", alert), /no longer waiting for you/);
+  await db.prepare("UPDATE projects SET owner_id = ? WHERE id = ?").run(owner.id, projectId);
+
+  await db.prepare("UPDATE users SET deactivated_at = ? WHERE id = ?").run(new Date().toISOString(), owner.id);
+  assert.match(await say(501, "Deactivated", alert), /not connected/);
+  await db.prepare("UPDATE users SET deactivated_at = NULL WHERE id = ?").run(owner.id);
+
+  await connect(owner, 502);
+  assert.match(await say(501, "From the old chat", alert), /not connected/);
+  await db.prepare("UPDATE alert_subscriptions SET destination = '501' WHERE user_id = ?").run(outsider.id);
+  assert.match(await say(501, "Someone else now uses the old chat", alert), /no longer connected to this chat/);
+  assert.equal((await run()).control_state, "WAITING_FOR_INPUT");
+});
+
+test("plans, merges and other alerts cannot be answered from the chat", async () => {
+  await configure();
+  await connect(owner, 501);
+  const merge = await newTask("Merge", "APPROVED");
+  assert.match(await say(501, "merge it", await alertMessage()), /decided in TaskForge/);
+  await setStatus(merge.id, "DONE");
+  await newTask("Decision");
+  assert.match(await say(501, "option A", await alertMessage()), /cannot be answered from the chat/);
+});
+
+test("a run-limit request is answered with buttons, once", async () => {
+  await configure();
+  await connect(owner, 501);
+  await db.prepare("UPDATE projects SET management_policy = ? WHERE id = ?").run(JSON.stringify({ managerAgentId: randomUUID(), implementerAgentId: randomUUID(), reviewerAgentId: randomUUID(), maxActiveTasks: 1 }), projectId);
+  const phaseId = String((await db.prepare("SELECT id FROM phases WHERE project_id = ? AND is_active = 1").get(projectId))!.id);
+  const request = async (title: string) => {
+    const task = await newTask(title, "IN_PROGRESS");
+    await db.prepare("UPDATE tasks SET phase_id = ? WHERE id = ?").run(phaseId, task.id);
+    await db.prepare("INSERT INTO task_holds (task_id, id, kind, reason, request, held_at) VALUES (?, ?, 'RUN_LIMIT', 'hunter2-reason', ?, ?)").run(task.id, randomUUID(), JSON.stringify({ runCount: 6, runLimit: 6, fixRounds: 2, nextKind: "FIX", findings: ["hunter2-finding"] }), new Date().toISOString());
+    const alert = await alertMessage();
+    return { task, alert, hold: async () => (await db.prepare("SELECT stopped_at, released_at FROM task_holds WHERE task_id = ?").get(task.id))!, grants: () => db.prepare("SELECT actor_id, additional_runs FROM agent_cycle_grants WHERE task_id = ?").all(task.id) };
+  };
+  const allowed = await request("Allow");
+  const { body } = telegram.sent().at(-1)!;
+  assert.doesNotMatch(String(body.text), /hunter2/);
+  assert.deepEqual((body.reply_markup as { inline_keyboard: unknown }).inline_keyboard, [[{ text: "Allow 2 more runs", callback_data: "runs:allow" }, { text: "Stop here", callback_data: "runs:stop" }]]);
+  assert.match(await say(501, "yes", allowed.alert), /Use the buttons/);
+  assert.match(await press(501, allowed.alert, "runs:everything"), /Use the buttons/);
+  assert.match(await press(601, allowed.alert, "runs:allow"), /not connected/);
+  assert.equal(await press(501, allowed.alert, "runs:allow", "group"), "");
+  assert.equal((await allowed.grants()).length, 0);
+
+  telegram.calls = [];
+  assert.match(await press(501, allowed.alert, "runs:allow"), new RegExp(`Allowed 2 more runs for ALR-${allowed.task.number}`));
+  assert.deepEqual(telegram.calls.filter(({ method }) => method !== "getUpdates").map(({ method }) => method), ["answerCallbackQuery", "editMessageReplyMarkup", "sendMessage"]);
+  assert.match(await press(501, allowed.alert, "runs:allow"), /already answered/);
+  assert.match(await press(501, allowed.alert, "runs:stop"), /already answered/);
+  assert.deepEqual((await allowed.grants()).map((row) => ({ ...row })), [{ actor_id: owner.id, additional_runs: 2 }]);
+  assert.equal((await allowed.hold()).stopped_at, null);
+
+  const stopped = await request("Stop");
+  assert.match(await press(501, stopped.alert, "runs:stop"), /Stopped ALR-/);
+  assert.match(await press(501, stopped.alert, "runs:allow"), /already answered/);
+  assert.ok((await stopped.hold()).stopped_at);
+  assert.equal((await stopped.grants()).length, 0);
+  await db.prepare("UPDATE projects SET management_policy = NULL WHERE id = ?").run(projectId);
+});
+
+test("one server reads at a time, another takes over, and handled messages are dropped", async () => {
+  await configure();
+  const other = newReader();
+  const reads = () => telegram.calls.filter(({ method }) => method === "getUpdates").length;
+  await reader.tick();
+  assert.equal(reads(), 1);
+  await other.tick();
+  assert.equal(reads(), 1, "the lease keeps a second server from reading");
+  assert.match(await say(42, "/start"), /alert bot/);
+  assert.deepEqual(telegram.updates, [], "Telegram was told to drop the handled message");
+
+  clock += 61_000;
+  await other.tick();
+  const taken = reads();
+  await reader.tick();
+  assert.equal(reads(), taken, "the first server lost its lease");
+  await other.stop();
+  await reader.tick();
+  assert.equal(reads(), taken + 1, "a server that stops hands over at once");
+});
+
+test("reading problems are shown without the token, retried more slowly, and never repeat an answer", async () => {
+  await configure();
+  const reads = () => telegram.calls.filter(({ method }) => method === "getUpdates").length;
+  const readError = async () => (await call("GET", "/alerts", owner)).alerts.readError as string | null;
+  telegram.readReplies = [new Error(`connect failed for https://api.telegram.org/bot${TOKEN}/getUpdates`), { status: 409, body: { ok: false, description: TOKEN } }];
+  await reader.tick();
+  assert.equal(await readError(), "Could not reach Telegram");
+  await reader.tick();
+  assert.equal(reads(), 1, "waits before trying again");
+  clock += 3_000;
+  await reader.tick();
+  assert.match((await readError())!, /Another app is reading/);
+  await configure();
+  await reader.tick();
+  assert.equal(reads(), 3, "a newly saved bot is tried at once");
+  assert.equal(await readError(), null);
+
+  // The response is lost, and Telegram hands out the same message again.
+  await connect(owner, 501);
+  const { run } = await ask("Lost response");
+  const alert = await alertMessage();
+  telegram.sendReplies.push(new Error(`failed for ${TOKEN}`));
+  await say(501, "First", alert);
+  assert.equal((await run()).input_response, "First");
+  assert.match(await say(501, "First", alert), /already answered/);
+  assert.equal((await run()).control_version, 3);
+  assert.ok(logs.length > 0);
+  const stored = await db.prepare("SELECT * FROM alert_readers").all();
+  assert.ok(!JSON.stringify([logs, stored, telegram.sent().map((entry) => entry.body)]).includes(TOKEN));
 });
 
 test("only administrators manage the bot, agents have no alerts, and the token is never returned", async () => {
