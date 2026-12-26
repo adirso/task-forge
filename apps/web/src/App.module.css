@@ -19,7 +19,6 @@
 :global(.project-title-row h1) { margin: 0 0 5px; font-size: 26px; line-height: 1.1; color: #172b4d; letter-spacing: -.4px; }
 :global(.project-title-row p) { margin: 0; color: #7a869a; font-size: 13px; white-space: nowrap; max-width: 650px; overflow: hidden; text-overflow: ellipsis; }
 :global(.header-actions) { display: flex; align-items: center; gap: 8px; }
-:global(.mobile-notification-button), :global(.mobile-search-button), :global(.mobile-settings-button) { display: none; }
 :global(.project-tabs) { display: flex; align-items: center; gap: 12px; margin-top: 25px; }
 :global(.project-tabs button), :global(.project-tabs a) { height: 41px; border: 0; background: transparent; padding: 0 16px; display: flex; align-items: center; gap: 7px; color: #6b778c; font-weight: 600; font-size: 13px; text-decoration: none; position: relative; }
 :global(.project-tabs button:hover), :global(.project-tabs a:hover) { color: #403294; }
@@ -65,7 +64,9 @@
 }
 
 @media (max-width: 650px) {
-  :global(.workspace) { margin-left: 0; width: 100%; }
+  /* The workspace is the only vertical scroller on phones, so everything below the top bar scrolls away. Pages keep their own sideways overflow. */
+  :global(.workspace) { margin-left: 0; width: 100%; overflow: hidden auto; }
+  :global(.workspace > :not(header, .content-toolbar)) { flex: 1 0 auto; min-height: auto; overscroll-behavior: auto; }
   :global(.mobile-topbar) { position: sticky; top: 0; z-index: var(--z-topbar); flex: 0 0 auto; height: calc(56px + var(--safe-top)); display: flex; align-items: center; justify-content: space-between; gap: 10px; background: #111827; color: #e8edf6; padding: var(--safe-top) 12px 0; border-bottom: 1px solid #293449; }
   :global(.mobile-topbar strong) { font-size: 15px; letter-spacing: -.2px; }
   :global(.mobile-topbar > div) { display: flex; align-items: center; gap: 6px; }
@@ -74,7 +75,8 @@
   :global(.mobile-topbar-icon.active) { border-color: #8777d9; background: #5243aa; color: white; }
   :global(.mobile-topbar-icon i) { position: absolute; top: 3px; right: 3px; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 999px; background: #de350b; color: white; display: grid; place-items: center; font-style: normal; font-weight: 700; font-size: 9px; line-height: 1; }
   :global(.mobile-nav-scrim) { display: block; position: fixed; inset: 0; z-index: var(--z-nav-scrim); border: 0; background: rgba(9,30,66,.45); }
-  :global(.project-header) { padding: 14px 12px 0; }
+  /* Own layers keep open menus above the tasks but below the sticky top bar. */
+  :global(.project-header) { position: relative; z-index: 9; padding: 14px 12px 0; }
   :global(.breadcrumbs) { margin-bottom: 10px; }
   :global(.project-title-row) { align-items: flex-start; flex-direction: column; gap: 10px; }
   :global(.project-title-row > div:first-child) { width: 100%; align-items: flex-start; gap: 10px; }
@@ -83,12 +85,9 @@
   :global(.project-title-row p) { display: none; }
   :global(.header-actions) { width: 100%; justify-content: space-between; gap: 6px; }
   :global(.project-tabs) { margin-top: 12px; padding-bottom: 2px; border-top: 1px solid #ebecf0; padding-top: 8px; }
-  :global(.mobile-notification-button), :global(.mobile-search-button), :global(.mobile-settings-button) { position: relative; display: grid; place-items: center; width: 34px; height: 34px; border: 1px solid #dfe1e6; border-radius: 6px; background: white; color: #505f79; }
   :global(.button-project-delete) { width: 34px; padding: 0; font-size: 0; }
   :global(.button-project-delete svg) { width: 15px; }
-  :global(.mobile-notification-button svg), :global(.mobile-search-button svg), :global(.mobile-settings-button svg) { width: 15px; }
-  :global(.mobile-notification-button i) { position: absolute; top: -5px; right: -5px; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 999px; background: #de350b; color: white; display: grid; place-items: center; font-style: normal; font-weight: 700; font-size: 9px; line-height: 1; font-variant-numeric: tabular-nums; }
-  :global(.content-toolbar) { padding: 10px 12px; flex-wrap: wrap; }
+  :global(.content-toolbar) { position: relative; z-index: 8; padding: 10px 12px; flex-wrap: wrap; }
   :global(.search-field) { width: 100%; height: 44px; }
   :global(.search-field button) { width: 44px; height: 42px; margin-right: -10px; place-items: center; }
   :global(.estimate-filter) { height: 44px; }
@@ -105,6 +104,14 @@
   :global(.toolbar-filters.open .clear-filters) { justify-self: end; }
   :global(.task-total) { margin-left: auto; }
   :global(.content-area) { padding: 14px 12px calc(14px + var(--safe-bottom)); }
-  :global(.project-tabs) { overflow-x: auto; scrollbar-width: thin; }
-  :global(.project-tabs button), :global(.project-tabs a) { flex: 0 0 auto; }
+  /* The white covers travel with the tabs and hide the edge shadows, so a shadow shows only where more tabs are off-screen. */
+  :global(.project-tabs) {
+    position: relative; overflow-x: auto; scrollbar-width: none;
+    background:
+      linear-gradient(to right, white 40%, transparent) left / 40px 100% no-repeat local,
+      linear-gradient(to left, white 40%, transparent) right / 40px 100% no-repeat local,
+      linear-gradient(to right, rgba(9,30,66,.14), transparent) left / 14px 100% no-repeat scroll,
+      linear-gradient(to left, rgba(9,30,66,.14), transparent) right / 14px 100% no-repeat scroll;
+  }
+  :global(.project-tabs button), :global(.project-tabs a) { flex: 0 0 auto; height: 44px; }
 }

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type SetStateAction } from "react";
 import { phaseBranchName, type AuthResponse, type InboxItem, type Notification, type Phase, type Project, type Tag, type Task, type TaskCreate, type TaskPriority, type TaskSearchResult, type TaskStatus, type User } from "@taskforge/contracts";
-import { Archive, BarChart3, Bell, Filter, Flag, Inbox, Kanban, LayoutList, Link2, Menu, Search, Settings, Tag as TagIcon, X, Zap } from "lucide-react";
+import { Archive, BarChart3, Bell, Filter, Flag, Inbox, Kanban, LayoutList, Link2, Menu, Search, Tag as TagIcon, X, Zap } from "lucide-react";
 import { api, ApiError, SIGNED_OUT_EVENT } from "./lib/api";
 import { copyText } from "./lib/clipboard";
 import { AccountLinkPage } from "./pages/AccountLinkPage";
@@ -83,6 +83,7 @@ export default function App() {
   const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
   const [showMobileNav, setShowMobileNav] = useState(false);
   const mobileMenuButton = useRef<HTMLButtonElement>(null);
+  const workspace = useRef<HTMLElement>(null);
   const [showMobileFilters, setShowMobileFilters] = useState(false);
   const [phaseMergeDraft, setPhaseMergeDraft] = useState<{ phaseNumber: number; sourceBranch: string; title: string; body: string; compareUrl: string } | null>(null);
 
@@ -187,6 +188,14 @@ export default function App() {
   useEffect(() => {
     document.documentElement.dataset.textSize = textSize;
   }, [textSize]);
+
+  useEffect(() => {
+    // On phones every page shares the workspace scroller, so a new page has to start at its top.
+    workspace.current?.scrollTo(0, 0);
+    const tab = workspace.current?.querySelector<HTMLElement>(".project-tabs .active");
+    const tabs = tab?.parentElement;
+    if (tab && tabs) tabs.scrollTo({ left: tab.offsetLeft - (tabs.clientWidth - tab.offsetWidth) / 2 });
+  }, [loading, currentProject?.id, view, showSettings, showInbox]);
 
   useEffect(() => {
     if (!user || !showArchived) return;
@@ -421,7 +430,7 @@ export default function App() {
       <Sidebar projects={projects} archivedProjects={archivedProjects} showArchived={showArchived} onToggleArchived={() => setShowArchived((shown) => !shown)} currentId={showSettings || showInbox ? null : currentProject?.id ?? null} user={user} unreadCount={notifications.filter((item) => !item.readAt).length} inboxCount={inboxItems?.length ?? 0} inboxActive={showInbox && !showSettings} onInbox={openInbox} settingsActive={showSettings} dashboardActive={!showSettings && !showInbox && !currentProject} onSearch={() => setShowSearch(true)} onNotifications={() => setShowNotifications((shown) => !shown)} onSettings={() => { setSelectedTask(null); setShowSettings(true); }} onSelect={(id) => { leaveWorkspacePages(); setSelectedTask(null); loadProject(id).catch(() => flash("Could not load project")); }} onCreate={() => { leaveWorkspacePages(); setShowProjectModal(true); }} onLogout={() => setShowLogoutConfirm(true)} onReorder={(projectIds) => reorderProjects(projectIds).catch(() => undefined)} onHome={() => { leaveWorkspacePages(); setCurrentProject(null); setSelectedTask(null); }} />
       {showMobileNav && <button className="mobile-nav-scrim" type="button" tabIndex={-1} aria-hidden="true" onClick={closeMobileNav} />}
       <Sidebar className="mobile-sidebar" drawer={{ open: showMobileNav, onClose: closeMobileNav }} onNavigate={() => setShowMobileNav(false)} projects={projects} archivedProjects={archivedProjects} showArchived={showArchived} onToggleArchived={() => setShowArchived((shown) => !shown)} currentId={showSettings || showInbox ? null : currentProject?.id ?? null} user={user} unreadCount={notifications.filter((item) => !item.readAt).length} inboxCount={inboxItems?.length ?? 0} inboxActive={showInbox && !showSettings} onInbox={openInbox} settingsActive={showSettings} dashboardActive={!showSettings && !showInbox && !currentProject} onSearch={() => setShowSearch(true)} onNotifications={() => setShowNotifications((shown) => !shown)} onSettings={() => { setSelectedTask(null); setShowSettings(true); }} onSelect={(id) => { leaveWorkspacePages(); setSelectedTask(null); loadProject(id).catch(() => flash("Could not load project")); }} onCreate={() => { leaveWorkspacePages(); setShowProjectModal(true); }} onLogout={() => setShowLogoutConfirm(true)} onReorder={(projectIds) => reorderProjects(projectIds).catch(() => undefined)} onHome={() => { leaveWorkspacePages(); setCurrentProject(null); setSelectedTask(null); }} />
-      <main className="workspace">
+      <main className="workspace" ref={workspace}>
         <header className="mobile-topbar">
           <button type="button" ref={mobileMenuButton} className="mobile-topbar-menu" aria-label="Open navigation menu" aria-expanded={showMobileNav} onClick={() => setShowMobileNav(true)}><Menu /></button>
           <strong>TaskForge</strong>
@@ -437,9 +446,6 @@ export default function App() {
             <div className="project-title-row">
               <div><span className="project-logo" style={{ background: currentProject.color }}>{currentProject.key.slice(0, 1)}</span><div><h1>{currentProject.name}</h1><p>{currentProject.description}</p>{currentProject.managementPolicy && !currentProject.archivedAt && <ManagementBadge key={currentProject.id} policy={currentProject.managementPolicy} status={managementStatus} members={members} />}</div></div>
               <div className="header-actions">
-                <button className="mobile-settings-button" onClick={() => { setSelectedTask(null); setShowSettings(true); }} aria-label="Settings"><Settings /></button>
-                <button className="mobile-search-button" onClick={() => setShowSearch(true)} aria-label="Search all tasks"><Search /></button>
-                <button className="mobile-notification-button" onClick={() => setShowNotifications(true)} aria-label="Notifications"><Bell />{notifications.some((item) => !item.readAt) && <i>{notifications.filter((item) => !item.readAt).length}</i>}</button>
                 <ProjectHeaderActions
                   members={members}
                   canManageProject={user.role === "ADMIN" || currentProject.ownerId === user.id}
