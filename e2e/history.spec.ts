@@ -27,7 +27,8 @@ const taskSheet = (page: Page) => page.getByRole("dialog");
 const projectTab = (page: Page, name: string) => page.locator(".project-tabs").getByRole("button", { name, exact: true });
 const address = (page: Page) => { const url = new URL(page.url()); return url.search; };
 
-async function backClosesTask(page: Page, request: APIRequestContext, prefix: string) {
+/** `listItem` is what opens a task from List: a table row on wide screens, a card button on phones. */
+async function backClosesTask(page: Page, request: APIRequestContext, prefix: string, listItem: "row" | "button") {
   await signIn(page);
   const { key, name, phase, archive } = await createFixture(page, request, prefix);
   await page.goto(`/?project=${key}&view=board&phase=${phase}`);
@@ -50,7 +51,7 @@ async function backClosesTask(page: Page, request: APIRequestContext, prefix: st
   await expect(taskSheet(page)).toHaveCount(0);
 
   await projectTab(page, "List").click();
-  await page.getByRole("row", { name: /Walk back/ }).click();
+  await page.getByRole(listItem, { name: /Walk back/ }).click();
   await expect(taskSheet(page)).toBeVisible();
   await page.goBack();
   await expect(taskSheet(page)).toHaveCount(0);
@@ -106,7 +107,7 @@ async function backClosesTask(page: Page, request: APIRequestContext, prefix: st
 
 test.describe("workspace browser smoke", () => {
   test("Back closes a task and keeps the project view and filters", async ({ page, request }) => {
-    await backClosesTask(page, request, "HD");
+    await backClosesTask(page, request, "HD", "row");
   });
 
   test("Back and Forward restore Home, projects, Settings, and the inbox", async ({ page, request }) => {
@@ -192,7 +193,7 @@ test.describe("workspace browser smoke", () => {
 
 test.describe("mobile workspace smoke", () => {
   test("the Back gesture closes a task and keeps the project view and filters", async ({ page, request }) => {
-    await backClosesTask(page, request, "HM");
+    await backClosesTask(page, request, "HM", "button");
   });
 
   test("the status bar matches the top bar and the app is installable", async ({ page, request }) => {
