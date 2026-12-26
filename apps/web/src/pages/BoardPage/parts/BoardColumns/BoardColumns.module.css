@@ -31,7 +31,7 @@
 
 .column > header strong {
   text-transform: uppercase;
-  font-size: 11px;
+  font-size: calc(11px * var(--text-scale));
   letter-spacing: 0.055em;
 }
 
@@ -39,7 +39,7 @@
   background: #dfe1e6;
   padding: 1px 6px;
   border-radius: 8px;
-  font-size: 10px;
+  font-size: calc(11px * var(--text-scale));
   color: #6b778c;
 }
 
@@ -79,7 +79,7 @@
   align-items: center;
   gap: 5px;
   padding: 0 8px;
-  font-size: 11px;
+  font-size: calc(12px * var(--text-scale));
   text-align: left;
 }
 
@@ -114,7 +114,7 @@
 
   .addQuiet {
     height: 44px;
-    font-size: 13px;
+    font-size: calc(13px * var(--text-scale));
   }
 }
 
@@ -148,7 +148,7 @@
     border-radius: 22px;
     background: white;
     color: #42526e;
-    font-size: 13px;
+    font-size: calc(13px * var(--text-scale));
     font-weight: 600;
     white-space: nowrap;
   }
@@ -160,7 +160,7 @@
   }
 
   .strip b {
-    font-size: 12px;
+    font-size: calc(12px * var(--text-scale));
     opacity: 0.75;
   }
 
