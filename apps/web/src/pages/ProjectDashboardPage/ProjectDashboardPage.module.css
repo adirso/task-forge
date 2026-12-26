@@ -106,7 +106,7 @@
 
   .root:global(.project-dashboard-modular) :global(.dashboard-fab-area) {
     right: 12px;
-    bottom: 12px;
+    bottom: calc(12px + var(--safe-bottom));
   }
 
   .root:global(.project-dashboard-modular) :global(.widget-picker) {

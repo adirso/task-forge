@@ -87,9 +87,9 @@
 
 .message {
   position: fixed;
-  right: 24px;
-  bottom: 24px;
-  z-index: 200;
+  right: calc(24px + var(--safe-right));
+  bottom: calc(24px + var(--safe-bottom));
+  z-index: var(--z-toast);
   display: flex;
   align-items: center;
   gap: 6px;

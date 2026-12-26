@@ -9,7 +9,7 @@
 :global(.project-actions-menu) { position: relative; }
 :global(.project-menu-trigger) { width: 38px; padding: 0; }
 :global(.project-menu-trigger.open) { border-color: #8777d9; background: #efecff; color: #5243aa; }
-:global(.project-actions-dropdown) { position: absolute; top: calc(100% + 6px); right: 0; z-index: 40; min-width: 180px; border: 1px solid #dfe1e6; border-radius: 8px; background: white; box-shadow: 0 12px 28px rgba(9,30,66,.16); padding: 6px; display: grid; gap: 2px; }
+:global(.project-actions-dropdown) { position: absolute; top: calc(100% + 6px); right: 0; z-index: var(--z-dropdown); min-width: 180px; border: 1px solid #dfe1e6; border-radius: 8px; background: white; box-shadow: 0 12px 28px rgba(9,30,66,.16); padding: 6px; display: grid; gap: 2px; }
 :global(.project-actions-dropdown > button) { width: 100%; border: 0; border-radius: 6px; background: transparent; color: #42526e; display: flex; align-items: center; gap: 9px; padding: 9px 10px; text-align: left; font-size: 12px; font-weight: 650; }
 :global(.project-actions-dropdown > button:hover) { background: #f4f5f7; color: #172b4d; }
 :global(.project-actions-dropdown > button svg) { width: 14px; color: #6b778c; }
@@ -19,6 +19,8 @@
 
 @media (max-width: 650px) {
   :global(.avatar-stack) { flex: 1; justify-content: flex-start; min-width: 0; }
-  :global(.project-menu-trigger) { flex: 0 0 auto; }
+  :global(.project-menu-trigger) { flex: 0 0 auto; width: 44px; }
+  :global(.header-actions .button-primary) { padding-inline: 12px; }
+  :global(.project-actions-dropdown > button) { min-height: 44px; }
 }
 

@@ -23,4 +23,6 @@ export type SidebarProps = {
   onHome: () => void;
   className?: string;
   onNavigate?: () => void;
+  /** Makes this the mobile drawer: it gets a close button and stays inert until `open`. */
+  drawer?: { open: boolean; onClose: () => void };
 };

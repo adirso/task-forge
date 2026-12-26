@@ -9,7 +9,7 @@ async function signIn(page: Page, email = "demo@taskforge.local", password = "de
   await page.getByLabel("Email").fill(email);
   await page.getByLabel("Password").fill(password);
   await page.getByRole("button", { name: /continue/i }).click();
-  await expect(page.getByRole("button", { name: "Settings", exact: true })).toBeAttached();
+  await expect(page.locator("main.workspace")).toBeVisible();
 }
 const linkOn = async (page: Page, heading: string) => {
   await expect(page.getByText(heading)).toBeVisible();

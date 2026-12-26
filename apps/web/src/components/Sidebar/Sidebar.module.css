@@ -2,7 +2,7 @@
   /* CSS Modules ownership hook; rules live in :global below */
 }
 
-:global(.sidebar) { width: 244px; background: var(--sidebar); color: #c9d1df; display: flex; flex-direction: column; padding: 20px 14px 14px; position: fixed; inset: 0 auto 0 0; z-index: 20; }
+:global(.sidebar) { width: calc(244px + var(--safe-left)); background: var(--sidebar); color: #c9d1df; display: flex; flex-direction: column; padding: 20px 14px calc(14px + var(--safe-bottom)) calc(14px + var(--safe-left)); position: fixed; inset: 0 auto 0 0; z-index: var(--z-sidebar); }
 :global(.mobile-sidebar) { display: none; }
 :global(.main-nav) { margin: 20px 0 16px; display: grid; gap: 3px; }
 :global(.main-nav button), :global(.sidebar-bottom > button) { position: relative; background: transparent; border: 0; color: #aeb8c8; height: 38px; padding: 0 10px; border-radius: 7px; display: flex; align-items: center; gap: 11px; text-align: left; }
@@ -35,7 +35,7 @@
 :global(.profile-button > svg) { width: 14px !important; }
 
 @media (max-width: 900px) {
-  :global(.sidebar) { width: 72px; padding-inline: 10px; }
+  :global(.sidebar) { width: calc(72px + var(--safe-left)); padding-inline: calc(10px + var(--safe-left)) 10px; }
   :global(.sidebar .brand-lockup) { padding-inline: 11px; font-size: 0; }
   :global(.main-nav span), :global(.main-nav kbd), :global(.nav-section-title span), :global(.project-nav button > span:nth-child(2)), :global(.project-nav small), :global(.sidebar-bottom button > span), :global(.sidebar-bottom button > svg:last-child) { display: none; }
   :global(.main-nav button), :global(.sidebar-bottom > button) { justify-content: center; padding: 0; }
@@ -52,16 +52,24 @@
 
 @media (max-width: 650px) {
   :global(.sidebar) { display: none; }
-  :global(.mobile-sidebar) { display: flex; transform: translateX(-100%); transition: transform .16s ease-out; width: min(86vw, 320px); z-index: 30; }
+  :global(.mobile-sidebar) { display: flex; transform: translateX(-100%); transition: transform .16s ease-out; width: min(86vw, 320px); z-index: var(--z-nav-drawer); padding: calc(12px + var(--safe-top)) 14px calc(14px + var(--safe-bottom)) calc(14px + var(--safe-left)); }
   :global(.mobile-sidebar.mobile-open) { transform: translateX(0); }
-  :global(.mobile-sidebar .brand-lockup) { padding-inline: 9px; font-size: 18px; }
-  :global(.mobile-sidebar .main-nav span), :global(.mobile-sidebar .main-nav kbd), :global(.mobile-sidebar .nav-section-title span), :global(.mobile-sidebar .project-nav button > span:nth-child(2)), :global(.mobile-sidebar .project-nav small), :global(.mobile-sidebar .sidebar-bottom button > span), :global(.mobile-sidebar .sidebar-bottom button > svg:last-child) { display: initial; }
-  :global(.mobile-sidebar .main-nav button), :global(.mobile-sidebar .sidebar-bottom > button) { justify-content: flex-start; padding: 0 10px; }
-  :global(.mobile-sidebar .main-nav i) { top: 9px; right: 10px; }
-  :global(.mobile-sidebar .nav-section-title) { justify-content: space-between; padding-inline: 10px; }
-  :global(.mobile-sidebar .project-nav button) { justify-content: flex-start; padding: 0 10px; }
+  :global(.mobile-sidebar .brand-lockup) { padding: 0 0 0 9px; font-size: 18px; }
+  :global(.mobile-sidebar-close) { width: 44px; height: 44px; margin-left: auto; padding: 0; border: 0; border-radius: 8px; background: transparent; color: #dbe4f3; display: grid; place-items: center; }
+  :global(.mobile-sidebar-close:hover) { background: #1f2a3a; color: white; }
+  :global(.mobile-sidebar-close svg) { width: 20px; }
+  :global(.mobile-sidebar .main-nav span), :global(.mobile-sidebar .nav-section-title span), :global(.mobile-sidebar .project-nav button > span:nth-child(2)), :global(.mobile-sidebar .project-nav small), :global(.mobile-sidebar .sidebar-bottom button > span), :global(.mobile-sidebar .sidebar-bottom button > svg:last-child) { display: initial; }
+  :global(.mobile-sidebar .main-nav button), :global(.mobile-sidebar .sidebar-bottom > button) { justify-content: flex-start; height: 44px; padding: 0 10px; }
+  :global(.mobile-sidebar .main-nav i) { top: 13px; right: 10px; }
+  :global(.mobile-sidebar .nav-section-title) { justify-content: space-between; padding: 0 0 4px 10px; }
+  :global(.mobile-sidebar .nav-section-title button) { width: 44px; height: 44px; }
+  :global(.mobile-sidebar .project-nav button) { justify-content: flex-start; height: 44px; padding: 0 10px; }
   :global(.mobile-sidebar .project-nav-empty) { display: block; }
   :global(.mobile-sidebar .project-nav button.active) { box-shadow: inset 3px 0 #8777d9; }
   :global(.mobile-sidebar .profile-button .avatar) { margin: 0; }
+  :global(.mobile-sidebar .sidebar-bottom .profile-button > span) { display: grid; }
+  :global(.mobile-sidebar .profile-button strong), :global(.mobile-sidebar .profile-button small) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  :global(.mobile-sidebar .profile-button strong) { font-size: 14px; }
+  :global(.mobile-sidebar .profile-button small) { font-size: 12px; color: #9aa6b8; }
 }
 

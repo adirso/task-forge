@@ -1,7 +1,7 @@
 .root {
   width: min(1040px, 100%);
-  height: min(900px, calc(100vh - 32px));
-  max-height: calc(100vh - 32px);
+  height: min(900px, calc(100dvh - 32px - var(--safe-y)));
+  max-height: calc(100dvh - 32px - var(--safe-y));
   display: flex;
   flex-direction: column;
   overflow: hidden;

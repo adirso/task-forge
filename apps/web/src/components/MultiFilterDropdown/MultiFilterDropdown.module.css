@@ -10,7 +10,7 @@
 :global(.multi-filter-trigger > svg:last-child) { width: 11px; color: #6b778c; margin-left: auto; }
 :global(.multi-filter.open .multi-filter-trigger), :global(.multi-filter.has-value .multi-filter-trigger) { border-color: #c0b6f2; }
 :global(.multi-filter.open .multi-filter-trigger) { box-shadow: 0 0 0 3px rgba(101,84,192,.1); }
-:global(.multi-filter-menu) { position: absolute; z-index: 40; top: calc(100% + 6px); left: 0; width: min(260px, 70vw); border: 1px solid #dfe1e6; border-radius: 8px; background: white; box-shadow: 0 12px 28px rgba(9,30,66,.16); overflow: hidden; }
+:global(.multi-filter-menu) { position: absolute; z-index: var(--z-dropdown); top: calc(100% + 6px); left: 0; width: min(260px, 70vw); border: 1px solid #dfe1e6; border-radius: 8px; background: white; box-shadow: 0 12px 28px rgba(9,30,66,.16); overflow: hidden; }
 :global(.multi-filter-menu-head) { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 9px 11px; border-bottom: 1px solid #ebecf0; }
 :global(.multi-filter-menu-head strong) { color: #42526e; font-size: 11px; }
 :global(.multi-filter-menu-head button) { border: 0; background: transparent; color: #5243aa; font-size: 10px; font-weight: 650; }
@@ -24,6 +24,7 @@
 
 @media (max-width: 650px) {
   :global(.toolbar-filters.open .multi-filter) { min-width: 0; }
-  :global(.toolbar-filters.open .multi-filter-trigger) { width: 100%; max-width: none; }
+  :global(.toolbar-filters.open .multi-filter-trigger) { width: 100%; height: 44px; max-width: none; }
+  :global(.multi-filter-options > button) { min-height: 44px; }
 }
 

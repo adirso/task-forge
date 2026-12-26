@@ -28,7 +28,7 @@ async function openAlerts(page: Page) {
   await page.getByLabel("Email").fill("demo@taskforge.local");
   await page.getByLabel("Password").fill("demo1234");
   await page.getByRole("button", { name: /continue/i }).click();
-  await expect(page.getByRole("button", { name: "Create project", exact: true })).toBeVisible();
+  await expect(page.locator("main.workspace")).toBeVisible();
   await page.goto("/?settings=alerts");
 }
 
