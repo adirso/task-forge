@@ -25,7 +25,7 @@
   color: white;
   display: grid;
   place-items: center;
-  font-size: 16px;
+  font-size: calc(16px * var(--text-scale));
   font-weight: 750;
 }
 
@@ -46,7 +46,7 @@
   color: #6554c0;
   text-transform: uppercase;
   letter-spacing: 0.06em;
-  font-size: 8px;
+  font-size: calc(11px * var(--text-scale));
   font-weight: 750;
 }
 
@@ -56,20 +56,20 @@
 
 .banner strong {
   color: #253858;
-  font-size: 12px;
+  font-size: calc(12px * var(--text-scale));
 }
 
 .banner p {
   grid-column: 1 / -1;
   margin: 0;
   color: #6b778c;
-  font-size: 10px;
+  font-size: calc(12px * var(--text-scale));
 }
 
 .banner > small {
   flex: 0 0 auto;
   color: #7a869a;
-  font-size: 10px;
+  font-size: calc(12px * var(--text-scale));
 }
 
 .selector {
@@ -77,7 +77,7 @@
   display: grid;
   gap: 3px;
   color: #6b778c;
-  font-size: 8px;
+  font-size: calc(11px * var(--text-scale));
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.04em;
@@ -103,7 +103,7 @@
   background: transparent;
   padding: 0 7px 0 9px;
   color: #253858;
-  font-size: 11px;
+  font-size: calc(12px * var(--text-scale));
   font-weight: 650;
 }
 
@@ -143,5 +143,70 @@
 
   .banner :global(.button) {
     order: 4;
+  }
+}
+
+/* Two rows: phase, goal, and count, then the phase picker beside Manage phases. */
+@media (max-width: 650px) {
+  .banner {
+    min-height: 0;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 10px;
+    padding: 8px 10px;
+  }
+
+  .badge {
+    width: 28px;
+    height: 28px;
+    border-radius: 6px;
+    font-size: calc(13px * var(--text-scale));
+  }
+
+  .copy {
+    flex: 1 1 50%;
+    min-width: 0;
+    padding-top: 0;
+  }
+
+  .banner p {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .banner > small {
+    padding-top: 0;
+  }
+
+  .selector {
+    order: 4;
+    flex: 1 1 120px;
+    width: auto;
+  }
+
+  .selector > span {
+    display: none;
+  }
+
+  .selector > div {
+    height: 44px;
+    min-width: 0;
+  }
+
+  .selector select {
+    font-weight: 500;
+    text-overflow: ellipsis;
+  }
+
+  .banner > :global(.button) {
+    order: 6;
+    flex: 1 1 100%;
+  }
+
+  .banner > :global(.button):last-child {
+    order: 5;
+    flex: 0 0 auto;
+    padding: 0 10px;
   }
 }

@@ -30,7 +30,7 @@
   grid-template-columns: minmax(0, 1fr);
   gap: 7px;
   color: #42526e;
-  font-size: 12px;
+  font-size: calc(12px * var(--text-scale));
   font-weight: 650;
 }
 .dependencySection {
@@ -85,7 +85,7 @@
   color: #6b778c;
   padding: 1px 6px;
   border-radius: 9px;
-  font-size: 10px;
+  font-size: calc(11px * var(--text-scale));
 }
 .dropzone {
   min-height: 132px;
@@ -107,10 +107,10 @@
 }
 .dropzone strong {
   color: #403294;
-  font-size: 12px;
+  font-size: calc(12px * var(--text-scale));
 }
 .dropzone > span {
-  font-size: 10px;
+  font-size: calc(12px * var(--text-scale));
 }
 .dropzone.dragging {
   border-color: #6554c0;
@@ -121,7 +121,7 @@
   position: relative;
   margin-top: 2px;
   padding: 6px 10px;
-  font-size: 10px;
+  font-size: calc(12px * var(--text-scale));
 }
 .browse input {
   position: absolute;
@@ -139,7 +139,7 @@
 }
 .statusDuration :global(.section-heading) small {
   color: #6b778c;
-  font-size: 11px;
+  font-size: calc(12px * var(--text-scale));
   font-weight: 650;
 }
 .statusBar {
@@ -208,7 +208,7 @@
   gap: 8px;
   min-width: 0;
   color: #42526e;
-  font-size: 12px;
+  font-size: calc(12px * var(--text-scale));
 }
 .statusDurationLabel strong {
   overflow: hidden;
@@ -222,7 +222,7 @@
   background: #eae6ff;
   color: #403294;
   padding: 1px 5px;
-  font-size: 9px;
+  font-size: calc(11px * var(--text-scale));
   font-style: normal;
   font-weight: 750;
   text-transform: uppercase;
@@ -234,7 +234,7 @@
   align-items: baseline;
   gap: 8px;
   color: #6b778c;
-  font-size: 11px;
+  font-size: calc(12px * var(--text-scale));
 }
 .statusDurationMeta b {
   color: #253858;
@@ -260,7 +260,7 @@
 }
 .routingControl small {
   color: #6b778c;
-  font-size: 9px;
+  font-size: calc(12px * var(--text-scale));
   line-height: 1.4;
 }
 .routingControl input {
@@ -294,5 +294,5 @@
   .lead > * { margin: 0; }
   .more { order: 5; grid-template-columns: minmax(0, 1fr); }
   .prFieldsRow { grid-template-columns: minmax(0, 1fr); }
-  .dropzone > span, .routingControl small, .browse { font-size: 12px; }
+  .dropzone > span, .routingControl small, .browse { font-size: calc(12px * var(--text-scale)); }
 }

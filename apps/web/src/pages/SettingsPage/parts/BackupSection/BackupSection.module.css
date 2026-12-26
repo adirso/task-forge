@@ -13,13 +13,13 @@
 
 .heading h2 {
   margin: 0 0 5px;
-  font-size: 19px;
+  font-size: calc(19px * var(--text-scale));
 }
 
 .heading p {
   margin: 0;
   color: #6b778c;
-  font-size: 12px;
+  font-size: calc(12px * var(--text-scale));
 }
 
 .actions {
@@ -51,13 +51,13 @@
 
 .card h3 {
   color: #172b4d;
-  font-size: 13px;
+  font-size: calc(13px * var(--text-scale));
 }
 
 .card p {
   margin-top: 4px;
   color: #6b778c;
-  font-size: 11px;
+  font-size: calc(12px * var(--text-scale));
   line-height: 1.45;
 }
 
@@ -73,7 +73,7 @@
   border-radius: 999px;
   background: #e3fcef;
   color: #006644;
-  font-size: 11px;
+  font-size: calc(11px * var(--text-scale));
 }
 
 .card h3 .off {
@@ -91,7 +91,7 @@
   gap: 8px 16px;
   margin: 14px 0 0;
   color: #172b4d;
-  font-size: 12px;
+  font-size: calc(12px * var(--text-scale));
 }
 
 .facts dt {
@@ -107,7 +107,7 @@
   display: block;
   margin-top: 2px;
   color: #6b778c;
-  font-size: 11px;
+  font-size: calc(12px * var(--text-scale));
 }
 
 .card p.failure {
@@ -116,7 +116,7 @@
   border-radius: 6px;
   background: #ffebe6;
   color: #bf2600;
-  font-size: 12px;
+  font-size: calc(12px * var(--text-scale));
 }
 
 .card > label.button {

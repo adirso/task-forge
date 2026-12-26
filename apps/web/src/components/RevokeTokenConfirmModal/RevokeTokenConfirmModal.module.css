@@ -30,14 +30,14 @@
 .dialog h2 {
   margin: 17px 0 7px;
   color: #172b4d;
-  font-size: 22px;
+  font-size: calc(22px * var(--text-scale));
   letter-spacing: -0.35px;
 }
 
 .dialog > p {
   margin: 0 0 18px;
   color: #6b778c;
-  font-size: 12px;
+  font-size: calc(12px * var(--text-scale));
   line-height: 1.55;
 }
 
@@ -60,12 +60,12 @@
 
 .summary strong {
   color: #253858;
-  font-size: 12px;
+  font-size: calc(12px * var(--text-scale));
 }
 
 .summary small {
   color: #7a869a;
-  font-size: 10px;
+  font-size: calc(12px * var(--text-scale));
   overflow: hidden;
   text-overflow: ellipsis;
 }

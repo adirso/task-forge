@@ -74,7 +74,7 @@ test.describe("mobile workspace smoke", () => {
     await sheet.getByRole("button", { name: "Create task", exact: true }).click();
     await expect(sheet).toHaveCount(0);
 
-    await page.getByRole("cell", { name: TITLE }).click();
+    await page.getByRole("listitem").getByRole("button", { name: TITLE }).click();
     await expect.poll(() => sheet.boundingBox()).toEqual({ x: 0, y: 0, ...phone });
     await expect(sheet).toHaveCSS("border-radius", "0px");
     // Reading a task must not open the keyboard.
@@ -103,7 +103,7 @@ test.describe("mobile workspace smoke", () => {
     await sheet.getByLabel("Task name").fill(`${TITLE} now`);
     await sheet.getByRole("button", { name: "Save changes" }).click();
     await expect(sheet).toHaveCount(0);
-    await expect(page.getByRole("cell", { name: `${TITLE} now` })).toBeVisible();
+    await expect(page.getByRole("listitem").getByRole("button", { name: `${TITLE} now` })).toBeVisible();
   });
 
   test("task details, attachments, and previews fit a phone", async ({ page }, testInfo) => {

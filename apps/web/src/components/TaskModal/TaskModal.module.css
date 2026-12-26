@@ -41,7 +41,7 @@
 
 .root h2 {
   margin: 4px 0 0;
-  font-size: 23px;
+  font-size: calc(23px * var(--text-scale));
   letter-spacing: -0.3px;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -83,7 +83,7 @@
   align-items: center;
   gap: 7px;
   padding: 0 12px;
-  font-size: 12px;
+  font-size: calc(12px * var(--text-scale));
   font-weight: 700;
   white-space: nowrap;
 }
@@ -98,7 +98,7 @@
   background: #ebecf0;
   color: #6b778c;
   padding: 1px 6px;
-  font-size: 10px;
+  font-size: calc(11px * var(--text-scale));
   font-weight: 700;
 }
 .tabs button.active b { background: #eae6ff; color: #403294; }
@@ -113,7 +113,7 @@
   align-items: center;
   gap: 6px;
   padding: 0 10px;
-  font-size: 11px;
+  font-size: calc(12px * var(--text-scale));
   font-weight: 700;
 }
 .copyLink:hover { border-color: #c0b6f2; background: #f8f7ff; color: #403294; }
@@ -129,7 +129,7 @@
   align-items: center;
   gap: 6px;
   padding: 0 10px;
-  font-size: 11px;
+  font-size: calc(12px * var(--text-scale));
   font-weight: 750;
 }
 .sendToAI:hover { border-color: #8777d9; background: #eae6ff; }
@@ -139,7 +139,7 @@
   display: grid;
   gap: 7px;
   color: #42526e;
-  font-size: 12px;
+  font-size: calc(12px * var(--text-scale));
   font-weight: 650;
 }
 
@@ -153,7 +153,7 @@
   color: #172b4d;
   outline: none;
   padding: 10px 11px;
-  font-size: 13px;
+  font-size: calc(13px * var(--text-scale));
   resize: vertical;
 }
 
@@ -186,9 +186,9 @@
   /* A full-screen sheet over the dynamic viewport, minus whatever the virtual keyboard covers. */
   :global(.modal-backdrop).backdrop {
     bottom: auto;
-    height: calc(100dvh / var(--text-zoom));
+    height: 100dvh;
     place-items: stretch;
-    padding: calc(var(--viewport-top, 0px) / var(--text-zoom)) 0 calc(var(--keyboard-inset, 0px) / var(--text-zoom));
+    padding: var(--viewport-top, 0px) 0 var(--keyboard-inset, 0px);
   }
   .root {
     width: 100%;
@@ -212,13 +212,13 @@
     -webkit-line-clamp: 2;
     white-space: normal;
     overflow-wrap: anywhere;
-    font-size: 19px;
+    font-size: calc(19px * var(--text-scale));
     line-height: 1.25;
   }
   /* The task actions drop to their own row, so only the close button sits beside the title. */
   .headerActions { display: contents; }
   .headerActions > .close { grid-row: 1; grid-column: 4; }
-  .sendToAI, .copyLink { grid-row: 2; height: 40px; padding: 0 12px; font-size: 12px; }
+  .sendToAI, .copyLink { grid-row: 2; height: 40px; padding: 0 12px; font-size: calc(12px * var(--text-scale)); }
 
   .tabs {
     padding: 0 8px;
@@ -231,7 +231,7 @@
       linear-gradient(to left, rgba(82, 67, 170, 0.28), transparent) 100% 0 / 22px 100% no-repeat scroll,
       #fff;
   }
-  .tabs button { height: 44px; padding: 0 9px; gap: 5px; font-size: 13px; }
+  .tabs button { height: 44px; padding: 0 9px; gap: 5px; font-size: calc(13px * var(--text-scale)); }
   .tabs button svg, .tabDetail { display: none; }
 
   .root > .body { padding: 16px 16px 20px; }

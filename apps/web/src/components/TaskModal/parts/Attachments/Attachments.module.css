@@ -47,11 +47,11 @@ button.icon {
   text-overflow: ellipsis;
   white-space: nowrap;
   color: #253858;
-  font-size: 10px;
+  font-size: calc(12px * var(--text-scale));
 }
 .meta small {
   color: #8993a4;
-  font-size: 9px;
+  font-size: calc(12px * var(--text-scale));
 }
 .item > button:not(.icon),
 .dialogHeader button {
@@ -111,11 +111,11 @@ button.icon {
   text-overflow: ellipsis;
   white-space: nowrap;
   color: #253858;
-  font-size: 13px;
+  font-size: calc(13px * var(--text-scale));
 }
 .dialogHeader small {
   color: #6b778c;
-  font-size: 11px;
+  font-size: calc(12px * var(--text-scale));
 }
 .stage {
   position: relative;
@@ -150,11 +150,11 @@ button.icon {
   white-space: pre-wrap;
   word-break: break-word;
   color: #172b4d;
-  font-size: 12px;
+  font-size: calc(12px * var(--text-scale));
 }
 .placeholder {
   color: #6b778c;
-  font-size: 12px;
+  font-size: calc(12px * var(--text-scale));
   text-align: center;
 }
 .nav {
@@ -193,9 +193,9 @@ button.icon {
     -webkit-line-clamp: 2;
     white-space: normal;
     overflow-wrap: anywhere;
-    font-size: 12px;
+    font-size: calc(12px * var(--text-scale));
   }
-  .meta small { font-size: 11px; }
+  .meta small { font-size: calc(12px * var(--text-scale)); }
   .item > button:not(.icon) {
     width: 40px;
     height: 40px;

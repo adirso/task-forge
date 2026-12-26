@@ -36,7 +36,7 @@
 .status {
   border-radius: 999px;
   padding: 3px 8px;
-  font-size: 10px;
+  font-size: calc(11px * var(--text-scale));
 }
 .statusProposed {
   background: #deebff;
@@ -81,12 +81,12 @@
   display: grid;
   gap: 3px;
   color: #5e6c84;
-  font-size: 11px;
+  font-size: calc(12px * var(--text-scale));
   white-space: pre-wrap;
 }
 .taskReview p strong {
   color: #42526e;
-  font-size: 9px;
+  font-size: calc(11px * var(--text-scale));
   text-transform: uppercase;
   letter-spacing: .04em;
 }
@@ -96,7 +96,7 @@
 }
 .createdTasks > strong {
   color: #006644;
-  font-size: 11px;
+  font-size: calc(12px * var(--text-scale));
 }
 .createdTasks ul {
   padding: 0;
@@ -125,7 +125,7 @@
 }
 .createdTasks code {
   color: #6b778c;
-  font-size: 9px;
+  font-size: calc(12px * var(--text-scale));
 }
 .item footer {
   display: flex;
@@ -134,7 +134,7 @@
 }
 .reviewComment {
   color: #5e6c84;
-  font-size: 12px;
+  font-size: calc(12px * var(--text-scale));
 }
 .empty {
   display: grid;
@@ -155,26 +155,26 @@
 }
 .empty strong {
   color: #42526e;
-  font-size: 13px;
+  font-size: calc(13px * var(--text-scale));
 }
 .empty small {
-  font-size: 11px;
+  font-size: calc(12px * var(--text-scale));
   line-height: 1.45;
 }
 
 @media (max-width: 650px) {
   .root :global(.section-heading) { flex-direction: column; align-items: flex-start; gap: 4px; }
-  .root small { font-size: 12px; line-height: 1.4; }
+  .root small { font-size: calc(12px * var(--text-scale)); line-height: 1.4; }
   .item { padding: 12px; overflow-wrap: anywhere; }
-  .status { flex: 0 0 auto; font-size: 11px; }
+  .status { flex: 0 0 auto; font-size: calc(11px * var(--text-scale)); }
   .taskHeading { flex-direction: column; gap: 4px; }
   .taskReview { grid-template-columns: minmax(0, 1fr); }
-  .taskReview p { font-size: 13px; }
-  .taskReview p strong { font-size: 11px; }
-  .createdTasks > strong { font-size: 13px; }
+  .taskReview p { font-size: calc(14px * var(--text-scale)); }
+  .taskReview p strong { font-size: calc(12px * var(--text-scale)); }
+  .createdTasks > strong { font-size: calc(13px * var(--text-scale)); }
   .createdTasks li { grid-template-columns: minmax(0, 1fr); gap: 4px; padding: 10px; }
   .createdTasks a { white-space: normal; padding: 6px 0; }
-  .createdTasks code { font-size: 11px; }
+  .createdTasks code { font-size: calc(12px * var(--text-scale)); }
   .item footer { flex-wrap: wrap; }
   .item footer :global(.button) { flex: 1 1 auto; }
 }
