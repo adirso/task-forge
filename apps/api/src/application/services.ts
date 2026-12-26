@@ -83,7 +83,7 @@ export interface TaskGateService {
 export interface TaskFindingService {
   list(context: RequestContext, taskId: string): Promise<TaskFindingEntity[]>;
   create(context: RequestContext, taskId: string, input: { severity: FindingSeverity; title: string; body: string; filePath?: string | null; lineNumber?: number | null; runId?: string | null }): Promise<TaskFindingEntity>;
-  dispose(context: RequestContext, findingId: string, input: { disposition: FindingDisposition; reason?: string | null; decisionOwnerId?: string | null; dueAt?: string | null }): Promise<TaskFindingEntity>;
+  dispose(context: RequestContext, findingId: string, input: { disposition: FindingDisposition; reason?: string | null; decisionOwnerId?: string | null; dueAt?: string | null; headSha?: string | null }): Promise<TaskFindingEntity>;
 }
 
 export interface AttachmentService {

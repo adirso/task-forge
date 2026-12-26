@@ -260,6 +260,8 @@ export interface TaskFindingRepository {
   findById(id: string): Promise<TaskFindingEntity | null>;
   create(input: TaskFindingEntity): Promise<TaskFindingEntity>;
   dispose(id: string, disposition: TaskFindingEntity["disposition"], actorId: string, reason: string | null, decisionOwnerId: string | null, dueAt: string | null, updatedAt: string): Promise<TaskFindingEntity | null>;
+  /** Accepts a finding only while it is still waiting for its fix to be verified. */
+  acceptFix(id: string, actorId: string, reason: string, updatedAt: string): Promise<TaskFindingEntity | null>;
 }
 
 export interface InboxRepository {
