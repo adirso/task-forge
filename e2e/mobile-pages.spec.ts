@@ -110,7 +110,7 @@ test.describe("mobile workspace smoke", () => {
         const add = controls.getByRole("button", { name: "Add widget" });
         await add.click();
         const sheet = page.getByRole("dialog", { name: "Add widget" });
-        const box = await boxOf(sheet);
+        const box = await boxOf(page.locator(".widget-picker"));
         expect(box.y).toBeGreaterThan(0);
         expect(Math.round(box.width)).toBe(phone.width);
         expect(Math.round(box.y + box.height)).toBe(phone.height);
@@ -121,9 +121,34 @@ test.describe("mobile workspace smoke", () => {
         await add.click();
         await page.keyboard.press("Escape");
         await expect(sheet).toHaveCount(0);
+        await expect(add).toBeFocused();
+
+        // Focus stays in the sheet in both directions, so no key reaches the widgets behind it.
         const count = await cards.count();
+        const items = sheet.locator(".widget-picker-item");
+        const close = sheet.getByRole("button", { name: "Close widget picker" });
         await add.click();
-        await sheet.locator(".widget-picker-item").last().click();
+        await expect(close).toBeFocused();
+        await page.keyboard.press("Shift+Tab");
+        await expect(items.last()).toBeFocused();
+        await page.keyboard.press("Tab");
+        await expect(close).toBeFocused();
+        for (const key of ["Tab", "Shift+Tab"]) {
+          for (let press = (await items.count()) + 2; press > 0; press--) {
+            await page.keyboard.press(key);
+            await expect(sheet.locator(":focus")).toHaveCount(1);
+          }
+        }
+        // The page behind is inert, so its controls cannot take focus at all.
+        await page.getByRole("button", { name: /^Close .* widget$/, includeHidden: true }).last().evaluate((button) => button.focus());
+        await expect(sheet.locator(":focus")).toHaveCount(1);
+        await page.keyboard.press("Escape");
+        await expect(sheet).toHaveCount(0);
+        await expect(add).toBeFocused();
+        await expect(cards).toHaveCount(count);
+
+        await add.click();
+        await items.last().click();
         await expect(cards).toHaveCount(count + 1);
       }
     });

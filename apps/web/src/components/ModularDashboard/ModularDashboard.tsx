@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import ReactGridLayout, { useContainerWidth, type Layout } from "react-grid-layout";
 import { getCompactor } from "react-grid-layout/core";
 import { GridBackground } from "react-grid-layout/extras";
@@ -19,20 +19,30 @@ export function ModularDashboard<T extends string>({ catalog, load, save, defaul
   const [showPicker, setShowPicker] = useState(false);
   const isMobile = width > 0 && width < 700;
   const addButtonRef = useRef<HTMLButtonElement>(null);
+  const sheetRef = useRef<HTMLDialogElement>(null);
   const sheetOpen = isMobile && showPicker;
 
-  useEffect(() => {
+  // A native modal dialog makes the rest of the page inert and closes on Escape.
+  useLayoutEffect(() => {
     if (!sheetOpen) return;
     const trigger = addButtonRef.current;
-    function handleKey(event: KeyboardEvent) {
-      if (event.key === "Escape") setShowPicker(false);
-    }
-    window.addEventListener("keydown", handleKey);
-    return () => {
-      window.removeEventListener("keydown", handleKey);
-      trigger?.focus({ preventScroll: true });
-    };
+    sheetRef.current?.showModal();
+    return () => trigger?.focus({ preventScroll: true });
   }, [sheetOpen]);
+
+  function handleSheetKey(event: KeyboardEvent<HTMLDialogElement>) {
+    // App shortcuts such as search would open behind the sheet.
+    event.stopPropagation();
+    if (event.key !== "Tab") return;
+    // Wrap at both ends, where the browser would move focus out of the page.
+    const buttons = event.currentTarget.querySelectorAll("button");
+    const first = buttons[0];
+    const last = buttons[buttons.length - 1];
+    const active = document.activeElement;
+    if (active !== event.currentTarget && active !== (event.shiftKey ? first : last)) return;
+    event.preventDefault();
+    (event.shiftKey ? last : first)?.focus();
+  }
 
   const gridLayout = useMemo<Layout>(
     () => layout.widgets.map((widget) => {
@@ -105,10 +115,10 @@ export function ModularDashboard<T extends string>({ catalog, load, save, defaul
   }
 
   const picker = (
-    <div className={`${styles.picker} widget-picker`} {...(isMobile && { role: "dialog", "aria-modal": true, "aria-label": "Add widget" })}>
+    <div className={`${styles.picker} widget-picker`}>
       <div className={styles.pickerHeader}>
         <span>Add widget</span>
-        <button type="button" autoFocus={isMobile} onClick={() => setShowPicker(false)} className={styles.pickerClose} aria-label="Close widget picker"><X /></button>
+        <button type="button" onClick={() => setShowPicker(false)} className={styles.pickerClose} aria-label="Close widget picker"><X /></button>
       </div>
       <div className={styles.pickerList}>
         {(Object.keys(catalog) as T[]).map((type) => (
@@ -222,9 +232,16 @@ export function ModularDashboard<T extends string>({ catalog, load, save, defaul
 
       {!isMobile && actions}
       {sheetOpen && (
-        <div className={styles.sheetScrim} onClick={(event) => { if (event.target === event.currentTarget) setShowPicker(false); }}>
+        <dialog
+          ref={sheetRef}
+          className={styles.sheet}
+          aria-label="Add widget"
+          onClose={() => setShowPicker(false)}
+          onKeyDown={handleSheetKey}
+          onClick={(event) => { if (event.target === event.currentTarget) setShowPicker(false); }}
+        >
           {picker}
-        </div>
+        </dialog>
       )}
     </div>
   );

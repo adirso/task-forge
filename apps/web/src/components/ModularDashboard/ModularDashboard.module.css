@@ -278,17 +278,23 @@
   white-space: nowrap;
 }
 
-.sheetScrim {
+/* A native dialog that fills the screen as the scrim, with the browser's own sizing reset. */
+.sheet {
   position: fixed;
   inset: 0;
-  z-index: var(--z-modal);
   display: flex;
   align-items: flex-end;
-  padding-top: calc(24px + var(--safe-top));
+  width: 100%;
+  max-width: none;
+  height: 100%;
+  max-height: none;
+  margin: 0;
+  border: 0;
+  padding: calc(24px + var(--safe-top)) 0 0;
   background: rgba(9, 30, 66, 0.48);
 }
 
-.sheetScrim .picker {
+.sheet .picker {
   display: flex;
   flex-direction: column;
   width: 100%;
@@ -298,26 +304,26 @@
   border-radius: 16px 16px 0 0;
 }
 
-.sheetScrim .pickerHeader {
+.sheet .pickerHeader {
   flex: 0 0 auto;
   padding: 6px 8px 6px 16px;
   font-size: 15px;
 }
 
-.sheetScrim .pickerClose {
+.sheet .pickerClose {
   width: 44px;
   height: 44px;
   align-items: center;
   justify-content: center;
 }
 
-.sheetScrim .pickerList {
+.sheet .pickerList {
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
 }
 
-.sheetScrim .pickerItem {
+.sheet .pickerItem {
   flex: 0 0 auto;
   min-height: 44px;
 }
