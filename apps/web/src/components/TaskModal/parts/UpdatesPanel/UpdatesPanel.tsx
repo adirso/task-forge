@@ -80,6 +80,8 @@ export function UpdatesPanel({
   );
 }
 
+const shortSha = (value: unknown) => String(value ?? "").slice(0, 12);
+
 function activityLabel(action: string, metadata: Record<string, unknown>): string {
   switch (action) {
     case "task.created": return "created this task";
@@ -92,6 +94,12 @@ function activityLabel(action: string, metadata: Record<string, unknown>): strin
     case "task.agent_runs_granted": return `allowed ${String(metadata.additionalRuns)} more agent ${Number(metadata.additionalRuns) === 1 ? "run" : "runs"} (limit ${String(metadata.newLimit)})`;
     case "task.agent_runs_declined": return "declined more agent runs";
     case "task.agent_cycle_forced": return `authorized one additional agent cycle (${String(metadata.priorCount)} → limit ${String(metadata.newLimit)})`;
+    case "task.gate_approved": return `approved commit ${shortSha(metadata.headSha)}`;
+    case "task.merge_authorized": return `${metadata.retry ? "retried" : "authorized"} the merge of commit ${shortSha(metadata.headSha)}`;
+    case "task.merge_authorization_cleared": return `found a change to the pull request, so commit ${shortSha(metadata.headSha)} needs a new approval`;
+    case "task.merge_withdrawn": return "withdrew the merge authorization by changing the status";
+    case "task.merge_failed": return `could not merge commit ${shortSha(metadata.headSha)}: ${String(metadata.error)}`;
+    case "task.merge_confirmed": return `confirmed on GitHub that commit ${shortSha(metadata.headSha)} was merged`;
     case "agent_plan.proposed": return `proposed implementation plan v${String(metadata.version)}`;
     case "agent_plan.approved": return `approved implementation plan v${String(metadata.version)}`;
     case "agent_plan.rejected": return `rejected implementation plan v${String(metadata.version)}`;

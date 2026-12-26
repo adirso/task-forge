@@ -7,6 +7,7 @@ import type { RepositorySet, UnitOfWork } from "./repositories.js";
 import type { TaskCreateInput, TaskFilters, TaskService, TaskUpdateInput } from "./services.js";
 import { AutomationEngine, AutomationFailureError } from "./automation-service.js";
 import { decideFixEscalation, recordFixEscalation } from "./fix-escalation.js";
+import { approvedStatus, isMergeableStatus, recordReviewApproval } from "./gate-policy.js";
 import { createFixRun } from "./run-service.js";
 import { assertHandoffProof, assertVisualProofForTask, withVisualProofRequest } from "./visual-proof.js";
 import { managedHandOverRole, recordHandOver } from "./managed-hand-over.js";
@@ -78,8 +79,13 @@ export class TaskApplicationService implements TaskService {
       if (input.status && reviewStatuses.has(input.status) && !reviewStatuses.has(existing.status) && existing.creatorId !== context.actor.userId) await this.notify(repositories, existing.creatorId, { ...existing, ...task, title: input.title ?? existing.title }, context, "REVIEW_REQUESTED", "Review requested");
       const automated = await this.automationEngine.apply(repositories, context, existing, { ...task, updatedAt: now }, "TASK_UPDATED");
       if (automated.status !== existing.status) {
-        const approvedStatus = (await repositories.projects.findById(existing.projectId))?.agentWorkflow?.approved ?? "APPROVED";
-        if (automated.status === approvedStatus) await assertVisualProofForTask(repositories, taskId);
+        const project = (await repositories.projects.findById(existing.projectId))!;
+        if (automated.status === approvedStatus(project)) {
+          await assertVisualProofForTask(repositories, taskId);
+          await recordReviewApproval(repositories, context, project, automated, now);
+        }
+        // Taking work out of review also takes back a merge nobody has started.
+        if (!isMergeableStatus(project, automated.status) && await repositories.gates.withdrawMerge(taskId)) await repositories.activity.record({ projectId: project.id, taskId, actorId: context.actor.userId, action: "task.merge_withdrawn", metadata: { status: automated.status } });
       }
       const escalated = automated.status !== existing.status ? await this.escalateFixRequest(repositories, context, automated, assigneeChanged && context.actor.kind === "HUMAN") : null;
       if (escalated) {

@@ -1,0 +1,76 @@
+.root {
+  border: 1px solid #dfe1e6;
+  background: #fafbfc;
+  border-radius: 8px;
+  padding: 14px;
+  display: grid;
+  gap: 10px;
+  color: #42526e;
+  font-size: 12px;
+  line-height: 1.45;
+}
+.root p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.root > button {
+  justify-self: start;
+}
+.status {
+  border-radius: 9px;
+  padding: 2px 8px;
+  font-size: 10px;
+}
+.neutral { background: #ebecf0; color: #42526e; }
+.waiting { background: #deebff; color: #0747a6; }
+.ready, .done { background: #e3fcef; color: #006644; }
+.failed { background: #ffebe6; color: #bf2600; }
+.blockers {
+  margin: 0;
+  padding-left: 18px;
+  overflow-wrap: anywhere;
+}
+.facts {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 6px 14px;
+  margin: 0;
+}
+.facts dt {
+  color: #6b778c;
+}
+.facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.checks {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.checks li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.checks svg {
+  width: 14px;
+  height: 14px;
+  flex: 0 0 auto;
+}
+.checks small {
+  color: #6b778c;
+}
+.pass { color: #00875a; }
+.fail { color: #de350b; }
+.pending { color: #6b778c; }
+.error {
+  border-radius: 6px;
+  background: #ffebe6;
+  color: #bf2600;
+  padding: 8px 10px;
+  overflow-wrap: anywhere;
+}

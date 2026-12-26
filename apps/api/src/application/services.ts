@@ -1,4 +1,4 @@
-import type { AgentCapabilityProfile, AgentOpsEntry, AgentRoutingRequest, DashboardSummary, ProjectArchiveFilter, WebhookDelivery, WebhookDeliveryStatus } from "@taskforge/contracts";
+import type { AgentCapabilityProfile, AgentOpsEntry, AgentRoutingRequest, DashboardSummary, MergeFailureReason, MergeQueueItem, MergeReadiness, ProjectArchiveFilter, WebhookDelivery, WebhookDeliveryStatus } from "@taskforge/contracts";
 import type { ProjectContext, RequestContext } from "./context.js";
 import type { ActivityEntity, AgentHandoffEntity, AgentLogEntity, ApiTokenEntity, AttachmentEntity, FindingDisposition, FindingSeverity, NotificationEntity, Page, PageRequest, PhaseEntity, ProjectEntity, TaskEntity, TaskFindingEntity, TaskGateEntity, TaskUpdateEntity, UserEntity } from "./models.js";
 
@@ -67,11 +67,16 @@ export interface AgentLogService {
   append(context: RequestContext, taskId: string, input: Omit<AgentLogEntity, "id" | "taskId" | "createdAt">): Promise<AgentLogEntity | null>;
 }
 export interface AgentHandoffService { get(context: RequestContext, runId: string): Promise<AgentHandoffEntity | null>; save(context: RequestContext, runId: string, input: Omit<AgentHandoffEntity, "runId" | "taskId" | "createdAt" | "updatedAt">): Promise<AgentHandoffEntity>; validate(context: RequestContext, runId: string): Promise<AgentHandoffEntity>; }
+export type GateEvidence = Pick<TaskGateEntity, "headSha" | "requiredChecks" | "checks"> & Partial<Pick<TaskGateEntity, "requiredArtifactTypes" | "pullRequestUrl" | "baseRef">>;
+export type MergeResult = { headSha: string } & ({ outcome: "MERGED"; pullRequestUrl: string; mergeCommitSha?: string | null } | { outcome: "FAILED"; reason: MergeFailureReason; detail?: string | null });
 export interface TaskGateService {
-  get(context: RequestContext, taskId: string): Promise<TaskGateEntity | null>;
-  record(context: RequestContext, taskId: string, input: Pick<TaskGateEntity, "headSha" | "requiredChecks" | "checks"> & { requiredArtifactTypes?: TaskGateEntity["requiredArtifactTypes"] }): Promise<TaskGateEntity>;
+  get(context: RequestContext, taskId: string): Promise<{ gate: TaskGateEntity | null; readiness: MergeReadiness | null }>;
+  record(context: RequestContext, taskId: string, input: GateEvidence): Promise<TaskGateEntity>;
   approve(context: RequestContext, taskId: string, headSha: string): Promise<TaskGateEntity>;
   merge(context: RequestContext, taskId: string, headSha: string): Promise<TaskGateEntity>;
+  mergeQueue(context: RequestContext): Promise<MergeQueueItem[]>;
+  startMerge(context: RequestContext, taskId: string, headSha: string): Promise<TaskGateEntity>;
+  finishMerge(context: RequestContext, taskId: string, input: MergeResult): Promise<TaskGateEntity | null>;
 }
 export interface TaskFindingService {
   list(context: RequestContext, taskId: string): Promise<TaskFindingEntity[]>;

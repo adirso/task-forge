@@ -10,6 +10,7 @@ apps/
   web/        React/Vite client
   smithy/     Optional signed Beta runner for configured agent commands
   one-above-all/ Optional service that runs a project's active phase
+  merge-worker/ Optional service that reports CI results and merges authorized commits
   mcp/        Optional MCP server that gives agents typed TaskForge tools
 packages/
   contracts/  Shared Zod validation and TypeScript domain types
@@ -52,6 +53,7 @@ Workspace-specific commands use npm's workspace flag, for example `npm test -w @
 - `packages/contracts` contains shared Zod schemas and TypeScript contracts used by API and web.
 - `apps/smithy` is an optional loopback runner. It receives signed webhooks and executes operator-configured commands; the API never launches provider processes.
 - `apps/one-above-all` is an optional polling service for [managed projects](ONE_ABOVE_ALL.md). It uses only the HTTP API and stores nothing. `decide.ts` holds its rules as a pure function, and the API checks every action again. `test/loop.test.ts` runs it with the real API and Smithy.
+- `apps/merge-worker` is an optional polling service for [merging authorized commits](MERGE_WORKER.md). It is the only component with GitHub write access. It stores nothing, and the API checks every rule again before each merge.
 - `apps/mcp` is an optional stdio [MCP server](MCP.md). It calls the API with the agent's token and makes no authorization decisions of its own.
 - `apps/api/src/db/database.ts` applies ordered, ledgered migrations at startup.
 

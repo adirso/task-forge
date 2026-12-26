@@ -22,7 +22,9 @@ These rules cover agent tokens and run credentials. People can still move tasks 
 
 New projects require independent agent review by default. Project owners can configure the required reviewer count and optionally restrict approval to selected agent members in project settings. Task gates bind the implementation run, implementing agent, reviewer approvals, and CI evidence to one head SHA; a new head invalidates the approvals. The implementing agent cannot approve that head, and the current policy is checked again before a project owner or administrator authorizes a merge.
 
-Authorizing a merge and merging are separate steps. `POST /api/tasks/:taskId/gate/merge` records who authorized which head SHA, on the gate and in activity as `task.merge_authorized`. It does not contact GitHub or change the task's pull-request state. After the pull request is merged on GitHub, [Delivery Monitor](DELIVERY_MONITOR_RUNBOOK.md) confirms it and sets the state to `MERGED`.
+When a `REVIEW` or `RE_REVIEW` run moves its task to the approved status, that counts as the reviewer's approval of the newest commit published before the run was created. The same rules apply as for `POST /api/tasks/:taskId/gate/approve`: the implementing agent, an agent the policy does not allow, and unresolved P0 to P2 findings record no approval. A finding marked `FIX_NEEDED` stops blocking once a fix was published after that decision.
+
+Authorizing a merge and merging are separate steps. A project owner or administrator authorizes one commit under **Merge** on the task, or with `POST /api/tasks/:taskId/gate/merge`. This records who authorized which head SHA, on the gate and in activity as `task.merge_authorized`. It does not contact GitHub or change the task's pull-request state. The optional [Merge Worker](MERGE_WORKER.md) reports CI results, merges the authorized commit once its required checks pass, and sets the state to `MERGED` after GitHub confirms it. If you merge on GitHub yourself, the Merge Worker or [Delivery Monitor](DELIVERY_MONITOR_RUNBOOK.md) records that. A new commit, pull request, or target branch clears the approvals and the authorization.
 
 ## Task dependencies
 

@@ -4,6 +4,7 @@ import { priorityMeta, statusMeta, taskTypeMeta } from "../../../../lib/ui";
 import { TaskTagEditor } from "../../../TaskTags";
 import { TaskDependencyEditor } from "../../../TaskDependencies";
 import { AttachmentGallery } from "../Attachments";
+import { MergeGate } from "../MergeGate";
 import { assignableUsers, userLabel } from "../../../../lib/userKind";
 import type { DetailsPanelProps } from "./types";
 import styles from "./DetailsPanel.module.css";
@@ -100,6 +101,17 @@ export function DetailsPanel({
             </label>
           </div>
         </section>
+        {task?.pullRequestUrl && (
+          <MergeGate
+            key={task.id}
+            task={task}
+            taskKey={`${project.key}-${task.number}`}
+            members={members}
+            canAuthorize={currentUser.kind === "HUMAN" && (currentUser.role === "ADMIN" || currentUser.id === project.ownerId)}
+            // Saving the form later must not put the old state back.
+            onMerged={() => { if (form.pullRequestUrl === task.pullRequestUrl) set("pullRequestState", "MERGED"); }}
+          />
+        )}
         {task?.statusDurations && Object.keys(task.statusDurations).length > 0 && (
           <StatusDurationBreakdown durations={task.statusDurations} currentStatus={task.status} statusOrder={project.availableStatuses ?? []} />
         )}

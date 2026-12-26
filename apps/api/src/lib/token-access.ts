@@ -56,6 +56,9 @@ export const WRITE_PERMISSIONS: Record<string, Requirement> = {
   "PUT /api/tasks/:taskId/gate": "task:gate:evidence",
   "POST /api/tasks/:taskId/gate/approve": "task:gate:approve",
   "POST /api/tasks/:taskId/gate/merge": "UNRESTRICTED_ONLY",
+  // Performing a merge a person authorized, never authorizing one.
+  "POST /api/tasks/:taskId/gate/merge/start": "task:merge",
+  "POST /api/tasks/:taskId/gate/merge/result": "task:merge",
 
   "POST /api/tasks/:taskId/runs": "task:run",
   "POST /api/tasks/:taskId/runs/force-cycle": "task:run",

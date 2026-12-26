@@ -1,6 +1,6 @@
 {
   "name": "taskforge",
-  "version": "0.1.53",
+  "version": "0.1.54",
   "private": true,
   "license": "MIT",
   "workspaces": [
@@ -19,6 +19,7 @@
     "dev:agents": "npm run dev -w @taskforge/smithy",
     "dev:delivery-monitor": "npm run dev -w @taskforge/delivery-monitor",
     "dev:manager": "npm run dev -w @taskforge/one-above-all",
+    "dev:merge-worker": "npm run dev -w @taskforge/merge-worker",
     "delivery-monitor:sync": "npm run sync -w @taskforge/delivery-monitor",
     "test:version": "node --test scripts/check-version.test.mjs",
     "test:release-tag": "node --test scripts/release-tag.test.mjs",

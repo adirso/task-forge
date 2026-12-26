@@ -43,6 +43,8 @@ export class AgentRunCredentialApplicationService {
         return { token: this.decrypt(existing.ciphertext), expiresAt: existing.expiresAt };
       }
 
+      // A review run may record its approval on the merge gate, unless the token asking for it may not.
+      const mayApprove = (run.kind === "REVIEW" || run.kind === "RE_REVIEW") && (!context.actor.tokenScopes || context.actor.tokenScopes.includes("task:gate:approve"));
       const { token, prefix } = this.tokenAdapter.create();
       const timeoutAt = run.timeoutAt && run.timeoutAt > now ? Date.parse(run.timeoutAt) : Number.POSITIVE_INFINITY;
       const expiresAt = new Date(Math.min(Date.parse(now) + RUN_CREDENTIAL_TTL_MS, timeoutAt)).toISOString();
@@ -55,7 +57,7 @@ export class AgentRunCredentialApplicationService {
         prefix,
         hash: this.tokenAdapter.hash(token),
         ciphertext: this.tokenAdapter.encrypt(token),
-        permissions: [...RUN_CREDENTIAL_SCOPES],
+        permissions: [...RUN_CREDENTIAL_SCOPES, ...(mayApprove ? ["task:gate:approve" as const] : [])],
         expiresAt,
         lastUsedAt: null,
         revokedAt: null,

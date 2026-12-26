@@ -141,7 +141,10 @@ test("a database created with the original 0010 schema accepts FIX and RE_REVIEW
   }
 
   await db.reopen();
-  assert.deepEqual(await read((sql) => db.prepare(sql).all()), before);
+  // Later migrations may add columns; what was there before must be unchanged.
+  const upgraded = await read((sql) => db.prepare(sql).all());
+  const known = Object.fromEntries(Object.entries(upgraded).map(([table, rows]) => [table, rows.map((row) => Object.fromEntries(Object.entries(row as object).filter(([column]) => column in (before[table]![0] as object))))]));
+  assert.deepEqual(known, Object.fromEntries(Object.entries(before).map(([table, rows]) => [table, rows.map((row) => ({ ...(row as object) }))])));
   assert.deepEqual(await comparableSchema(), fresh, "the upgraded schema matches a new database");
 
   // The same state as a database whose table was already repaired by hand.

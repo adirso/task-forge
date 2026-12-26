@@ -235,7 +235,7 @@ export interface AgentArtifactRepository {
   listForTask(taskId: string, headSha?: string): Promise<AgentArtifactSummary[]>;
   create(input: AgentArtifactEntity): Promise<AgentArtifactEntity>;
 }
-export interface AgentHandoffRepository { findByRun(runId: string): Promise<AgentHandoffEntity | null>; findPublishedByTaskHead(taskId: string, headSha: string): Promise<AgentHandoffEntity | null>; save(input: AgentHandoffEntity): Promise<AgentHandoffEntity>; }
+export interface AgentHandoffRepository { findByRun(runId: string): Promise<AgentHandoffEntity | null>; findPublishedByTaskHead(taskId: string, headSha: string): Promise<AgentHandoffEntity | null>; findLatestPublished(taskId: string): Promise<AgentHandoffEntity | null>; save(input: AgentHandoffEntity): Promise<AgentHandoffEntity>; }
 export interface AgentPlanRepository {
   lockTask(taskId: string): Promise<void>;
   listForTask(taskId: string): Promise<AgentPlanEntity[]>;
@@ -246,12 +246,24 @@ export interface AgentPlanRepository {
   decide(id: string, expectedStatus: AgentPlanEntity["status"], input: Pick<AgentPlanEntity, "status" | "createdTaskIds" | "reviewedById" | "reviewComment" | "reviewedAt">): Promise<boolean>;
 }
 export interface DeliveryMonitorRepository { health(now: string, pollIntervalMs: number): Promise<DeliveryMonitorHealthEntity>; taskCheckpoint(taskId: string): Promise<Record<string, unknown> | null>; }
+export interface GateApprovalPolicy { requiredReviewerCount: number; excludedReviewerId: string | null; allowedReviewerIds: string[] }
 export interface TaskGateRepository {
   findByTask(taskId: string): Promise<TaskGateEntity | null>;
   save(input: TaskGateEntity): Promise<TaskGateEntity>;
   invalidateApprovals(taskId: string): Promise<void>;
-  approve(taskId: string, headSha: string, actorId: string, policy: { requiredReviewerCount: number; excludedReviewerId: string | null; allowedReviewerIds: string[] }, now: string): Promise<TaskGateEntity | null>;
+  approve(taskId: string, headSha: string, actorId: string, policy: GateApprovalPolicy, now: string): Promise<TaskGateEntity | null>;
+  /** Remember a review of a commit, even when no evidence for that commit has arrived yet. */
+  addApproval(taskId: string, headSha: string, reviewerId: string, now: string): Promise<void>;
+  /** Mark the head approved when its stored approvals satisfy the policy, and not approved otherwise. */
+  settleApproval(taskId: string, headSha: string, policy: GateApprovalPolicy, now: string): Promise<void>;
+  /** Record that a person authorized this commit. Returns null when it is not approved or a merge is already under way. */
   merge(taskId: string, headSha: string, actorId: string, now: string): Promise<TaskGateEntity | null>;
+  /** Claim an authorized merge for one worker. A claim older than `staleBefore` may be taken over. */
+  startMerge(taskId: string, headSha: string, now: string, staleBefore: string): Promise<boolean>;
+  finishMerge(taskId: string, headSha: string, result: { status: "MERGED" | "FAILED"; error: string | null; commitSha: string | null }, now: string): Promise<boolean>;
+  withdrawMerge(taskId: string): Promise<boolean>;
+  /** Tasks in the given projects whose pull request may still be merged. */
+  listOpenPullRequests(projectIds: string[]): Promise<Array<{ taskId: string; projectId: string; number: number; status: TaskEntity["status"]; pullRequestUrl: string; mergeStatus: TaskGateEntity["mergeStatus"] }>>;
 }
 export interface TaskFindingRepository {
   listForTask(taskId: string): Promise<TaskFindingEntity[]>;

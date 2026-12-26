@@ -1,4 +1,4 @@
-import { DEFAULT_AGENT_WORKFLOW, DEFAULT_DEPENDENCY_RESOLUTION_STATUSES, TASK_STATUSES, type ActivityEvent, type AlertChannelInfo, type AlertChannelInput, type AlertDelivery, type AlertPreferences, type AccountLink, type AccountLinkDetails, type CreatedAccountLink, type AgentArtifact, type AgentBudget, type AgentBudgetScope, type AgentBudgetUpsert, type AgentCapabilityProfile, type AgentOpsEntry, type AgentPerformanceReport, type AgentPlan, type AgentPlanDecision, type AgentRoutingRequest, type AgentUsageReport, type AgentUsageTotals, type AgentRunIntervention, type ApiTokenMetadata, type Attachment, type AuthResponse, type Automation, type AutomationCopy, type AutomationCopyResult, type AutomationCreate, type AutomationUpdate, type DashboardSummary, type DeliveryMonitorHealth, type InboxItem, ManagementStatus, RunLimitDecision, type Notification, type PageInfo, type Phase, type Project, type ProjectArchiveFilter, type Tag, type Task, type TaskCreate, type TaskNote, type TaskSearchResult, type TaskUpdate, type User, type UserRole, type WebhookDelivery, type WebhookDeliveryStatus } from "@taskforge/contracts";
+import { DEFAULT_AGENT_WORKFLOW, DEFAULT_DEPENDENCY_RESOLUTION_STATUSES, TASK_STATUSES, type ActivityEvent, type AlertChannelInfo, type AlertChannelInput, type AlertDelivery, type AlertPreferences, type AccountLink, type AccountLinkDetails, type CreatedAccountLink, type AgentArtifact, type AgentBudget, type AgentBudgetScope, type AgentBudgetUpsert, type AgentCapabilityProfile, type AgentOpsEntry, type AgentPerformanceReport, type AgentPlan, type AgentPlanDecision, type AgentRoutingRequest, type AgentUsageReport, type AgentUsageTotals, type AgentRunIntervention, type ApiTokenMetadata, type Attachment, type AuthResponse, type Automation, type AutomationCopy, type AutomationCopyResult, type AutomationCreate, type AutomationUpdate, type DashboardSummary, type DeliveryMonitorHealth, type InboxItem, ManagementStatus, RunLimitDecision, type Notification, type PageInfo, type Phase, type Project, type ProjectArchiveFilter, type Tag, type Task, type TaskCreate, type TaskNote, type TaskSearchResult, type TaskUpdate, type User, type UserRole, type WebhookDelivery, type WebhookDeliveryStatus, type MergeReadiness, type TaskGate } from "@taskforge/contracts";
 
 export interface AgentRun {
   id: string; taskId: string; projectId: string; requestedById: string; executedById: string | null; kind: "IMPLEMENTATION" | "REVIEW" | "RE_REVIEW" | "FIX";
@@ -392,6 +392,7 @@ async function mockRequest<T>(path: string, options: Options = {}): Promise<T> {
   if (/^\/tasks\/[^/]+\/updates$/.test(pathname) && method === "GET") return { updates: [] } as T;
   if (/^\/tasks\/[^/]+\/runs$/.test(pathname) && method === "GET") { const runs = mockRuns[pathname.split("/")[2]!] ?? []; return { runs, cycle: { count: runs.length, limit: 6, limitFailure: false } } as T; }
   if (/^\/tasks\/[^/]+\/artifacts$/.test(pathname) && method === "GET") return { artifacts: mockArtifacts[pathname.split("/")[2]!] ?? [] } as T;
+  if (/^\/tasks\/[^/]+\/gate$/.test(pathname) && method === "GET") return { gate: null, readiness: null } as T;
   if (/^\/tasks\/[^/]+\/plans$/.test(pathname) && method === "GET") return { plans: mockPlans[pathname.split("/")[2]!] ?? [] } as T;
   if (/^\/tasks\/[^/]+\/plans\/[^/]+\/decision$/.test(pathname) && method === "POST") {
     const plan = Object.values(mockPlans).flat().find((candidate) => candidate.id === pathname.split("/")[4]);
@@ -561,6 +562,8 @@ export const api = {
     if (!response.ok) throw new ApiError("Could not download agent artifact", response.status);
     return response.blob();
   },
+  taskGate: (id: string) => request<{ gate: TaskGate | null; readiness: MergeReadiness | null }>(`/tasks/${id}/gate`),
+  authorizeMerge: (id: string, headSha: string) => request<{ gate: TaskGate }>(`/tasks/${id}/gate/merge`, { method: "POST", body: { headSha } }),
   taskPlans: (id: string) => request<{ plans: AgentPlan[] }>(`/tasks/${id}/plans`),
   decideTaskPlan: (taskId: string, planId: string, input: AgentPlanDecision) => request<{ plan: AgentPlan; duplicate: boolean }>(`/tasks/${taskId}/plans/${planId}/decision`, { method: "POST", body: input }),
   interveneRun: (id: string, requestId: string, input: AgentRunIntervention) => request<{ run: AgentRun; duplicate: boolean }>(`/runs/${id}/interventions`, { method: "POST", headers: { "Idempotency-Key": requestId }, body: input }),

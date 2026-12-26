@@ -305,6 +305,52 @@ export interface AgentArtifact {
   name: string; mediaType: string; size: number; contentHash: string; metadata: AgentArtifactMetadata;
   createdById: string; createdAt: string; downloadUrl: string;
 }
+export const gateCheckStatusSchema = z.enum(["PASS", "FAIL", "PENDING"]);
+export type GateCheckStatus = z.infer<typeof gateCheckStatusSchema>;
+export interface GateCheck { name: string; status: GateCheckStatus; headSha: string; detailsUrl?: string | null }
+/** AUTHORIZED waits for the Merge Worker, MERGING is claimed by one, and MERGED was confirmed by GitHub. */
+export type MergeStatus = "AUTHORIZED" | "MERGING" | "MERGED" | "FAILED";
+export const mergeFailureReasonSchema = z.enum(["STALE_HEAD", "NOT_MERGEABLE", "CLOSED", "DRAFT", "AUTHENTICATION", "PERMISSION", "RATE_LIMIT", "NOT_FOUND", "NETWORK", "TIMEOUT"]);
+export type MergeFailureReason = z.infer<typeof mergeFailureReasonSchema>;
+export interface TaskGate {
+  taskId: string;
+  headSha: string;
+  /** The pull request and target branch this evidence is about. Null on evidence recorded without them. */
+  pullRequestUrl: string | null;
+  baseRef: string | null;
+  requiredChecks: string[];
+  requiredArtifactTypes: AgentArtifactType[];
+  checks: GateCheck[];
+  implementationRunId: string | null;
+  implementationAgentId: string | null;
+  approvals: Array<{ reviewerId: string; approvedAt: string }>;
+  approvedHeadSha: string | null;
+  approvedById: string | null;
+  approvedAt: string | null;
+  /** The commit a person authorized for merging, who did it, and when. This alone does not mean it was merged. */
+  mergedHeadSha: string | null;
+  mergedById: string | null;
+  mergedAt: string | null;
+  mergeStatus: MergeStatus | null;
+  mergeError: string | null;
+  mergeStartedAt: string | null;
+  mergeConfirmedAt: string | null;
+  mergeCommitSha: string | null;
+  updatedAt: string;
+}
+/** What still stands between the current pull request head and a merge. */
+export interface MergeReadiness {
+  /** Reasons a person cannot authorize this commit yet. */
+  blockers: string[];
+  failingChecks: string[];
+  /** A person may authorize while these run; the merge waits for them. */
+  pendingChecks: string[];
+  approvalCount: number;
+  requiredApprovalCount: number;
+}
+/** One pull request the Merge Worker should look at. */
+export interface MergeQueueItem { taskId: string; taskKey: string; pullRequestUrl: string }
+
 /** Whether a capture shows the UI before or after the change; older captures only say so in their name. */
 export function captureStage(artifact: Pick<AgentArtifact, "name" | "metadata">): CaptureStage {
   return (artifact.metadata as { stage?: CaptureStage }).stage ?? (/^before(?![a-z])/i.test(artifact.name) ? "BEFORE" : "AFTER");
@@ -653,6 +699,7 @@ export const TOKEN_SCOPES = [
   "task:update:meta",
   "task:gate:evidence",
   "task:gate:approve",
+  "task:merge",
   "task:plan",
   "task:artifact",
   "task:run",

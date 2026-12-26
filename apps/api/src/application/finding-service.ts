@@ -8,6 +8,7 @@ import { AutomationEngine, AutomationFailureError } from "./automation-service.j
 import { managedHandOverRole, recordHandOver } from "./managed-hand-over.js";
 import { enqueueTaskStatusWebhook } from "./transition-effects.js";
 import { decideFixEscalation, recordFixEscalation } from "./fix-escalation.js";
+import { CLEARED_GATE } from "./gate-service.js";
 import { createFixRun } from "./run-service.js";
 
 export class TaskFindingApplicationService implements TaskFindingService {
@@ -47,10 +48,9 @@ export class TaskFindingApplicationService implements TaskFindingService {
         const fixStatus = project.availableStatuses.includes("FIX_NEEDED") ? "FIX_NEEDED" : project.availableStatuses.includes("IN_PROGRESS") ? "IN_PROGRESS" : null;
         if (!fixStatus) throw new ValidationError("Project workflow must enable FIX_NEEDED or IN_PROGRESS before requesting fixes");
         const gate = await r.gates.findByTask(task.id);
-        if (gate) {
-          await r.gates.invalidateApprovals(task.id);
-          await r.gates.save({ ...gate, approvals: [], approvedHeadSha: null, approvedById: null, approvedAt: null, mergedHeadSha: null, mergedById: null, mergedAt: null, updatedAt: now });
-        }
+        // A review can be recorded before any gate evidence, so clear approvals even without a gate.
+        await r.gates.invalidateApprovals(task.id);
+        if (gate) await r.gates.save({ ...gate, ...CLEARED_GATE, updatedAt: now });
         const changed = await r.tasks.update(task.id, { status: fixStatus });
         const cycle = await r.runs.cycleState(task.id);
         const managedRole = await managedHandOverRole(r, project, changed);

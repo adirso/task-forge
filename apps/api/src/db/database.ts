@@ -961,6 +961,23 @@ export const migrations: readonly Migration[] = [
       for (const [table, column, type] of columns) if (!(await hasColumn(executor, dialect, table, column))) await executor.run(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`, []);
     },
   },
+  {
+    version: "0044_verified_merges",
+    async up(executor, dialect) {
+      const mysql = dialect === "mysql";
+      // merge_status stays null for authorizations made before merges were performed, so an upgrade never merges them.
+      const columns = [
+        ["pull_request_url", mysql ? "VARCHAR(2048)" : "TEXT"],
+        ["base_ref", mysql ? "VARCHAR(255)" : "TEXT"],
+        ["merge_status", mysql ? "VARCHAR(16)" : "TEXT"],
+        ["merge_error", "TEXT"],
+        ["merge_started_at", mysql ? "VARCHAR(30)" : "TEXT"],
+        ["merge_confirmed_at", mysql ? "VARCHAR(30)" : "TEXT"],
+        ["merge_commit_sha", mysql ? "VARCHAR(64)" : "TEXT"],
+      ] as const;
+      for (const [column, type] of columns) if (!(await hasColumn(executor, dialect, "task_gate_evidence", column))) await executor.run(`ALTER TABLE task_gate_evidence ADD COLUMN ${column} ${type} NULL`, []);
+    },
+  },
 ];
 
 async function validateMigrationLedger(adapter: Adapter, registry: readonly Migration[]) {

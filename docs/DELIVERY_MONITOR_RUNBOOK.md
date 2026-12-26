@@ -3,7 +3,9 @@
 The Delivery Monitor is an optional, separate worker. It polls pull requests on
 tasks in a project's configured workflow approval status and moves only terminal
 states through the TaskForge transition service. It never approves or merges a
-pull request.
+pull request, and its GitHub access stays read-only. Merging authorized commits
+is the job of the separate [Merge Worker](MERGE_WORKER.md), which has its own
+credentials.
 
 ## Install and configure
 
@@ -66,7 +68,8 @@ in the approval status. A merged PR transitions to `DONE`; a closed but
 unmerged PR transitions to `CANCELLED`.
 
 Authorizing a merge in TaskForge does not merge the PR or mark it `MERGED`. The
-PR keeps its current state until the monitor sees the merge on GitHub.
+PR keeps its current state until the monitor or the
+[Merge Worker](MERGE_WORKER.md) sees the merge on GitHub.
 
 If a lease is active, allow it to expire before starting another worker. If a
 worker stopped after a commit, inspect the checkpoint and TaskForge run evidence

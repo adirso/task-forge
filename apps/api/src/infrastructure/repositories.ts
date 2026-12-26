@@ -580,7 +580,7 @@ function createInboxRepository(db: DatabasePort): InboxRepository {
       return (await Promise.all([
         list("AGENT_QUESTION", `${run}, r.input_request AS detail, COALESCE(r.input_requested_at, r.updated_at) AS waiting_since`, "JOIN agent_runs r ON r.task_id = t.id", "r.control_state = 'WAITING_FOR_INPUT'"),
         list("PLAN_APPROVAL", `pl.id AS source_id, ${noRun}, pl.summary AS detail, pl.created_at AS waiting_since`, "JOIN agent_plans pl ON pl.task_id = t.id", `pl.status = 'PROPOSED' AND ${open}`),
-        list("MERGE_DECISION", `t.id AS source_id, ${noRun}, NULL AS detail, CASE WHEN t.status = 'APPROVED' THEN ${statusSince} ELSE g.approved_at END AS waiting_since`, "LEFT JOIN task_gate_evidence g ON g.task_id = t.id", "(t.status = 'APPROVED' OR (t.status IN ('READY_FOR_REVIEW', 'IN_REVIEW', 'RE_REVIEW') AND g.approved_head_sha = g.head_sha)) AND g.merged_head_sha IS NULL AND COALESCE(t.pull_request_state, '') NOT IN ('MERGED', 'CLOSED')"),
+        list("MERGE_DECISION", `t.id AS source_id, ${noRun}, g.merge_error AS detail, CASE WHEN g.merge_status = 'FAILED' THEN g.updated_at WHEN t.status = 'APPROVED' THEN ${statusSince} ELSE g.approved_at END AS waiting_since`, "LEFT JOIN task_gate_evidence g ON g.task_id = t.id", "(t.status = 'APPROVED' OR (t.status IN ('READY_FOR_REVIEW', 'IN_REVIEW', 'RE_REVIEW') AND g.approved_head_sha = g.head_sha)) AND (g.merge_status IS NULL OR g.merge_status = 'FAILED') AND COALESCE(t.pull_request_state, '') NOT IN ('MERGED', 'CLOSED')"),
         list("PENDING_DECISION", `t.id AS source_id, ${noRun}, NULL AS detail, ${statusSince} AS waiting_since`, "", "t.status = 'PENDING_DECISION'"),
         ...([["TASK_STUCK", "<> 'RUN_LIMIT'"], ["RUN_LIMIT_REQUEST", "= 'RUN_LIMIT'"]] as const).map(([type, kind]) => list(type, `h.id AS source_id, ${noRun}, h.reason AS detail, h.request, h.kind AS hold_kind, h.held_at AS waiting_since`, "JOIN task_holds h ON h.task_id = t.id", `h.kind ${kind} AND h.stopped_at IS NULL AND h.released_at IS NULL AND ${managed} AND ${open}`)),
         // A newer run on the same task supersedes an older failure. The manager retries failures itself and holds the task when it cannot.
@@ -810,7 +810,15 @@ function createAgentContextPackRepository(db: DatabasePort): AgentContextPackRep
 
 function toTaskGate(row: Row, approvals: TaskGateEntity["approvals"] = []): TaskGateEntity {
   const parse = (value: unknown) => { try { return JSON.parse(String(value ?? "[]")); } catch { return []; } };
-  return { taskId: text(row.task_id), headSha: text(row.head_sha), requiredChecks: parse(row.required_checks) as string[], requiredArtifactTypes: parse(row.required_artifact_types) as AgentArtifactType[], checks: parse(row.checks_json) as TaskGateEntity["checks"], implementationRunId: nullableText(row.implementation_run_id), implementationAgentId: nullableText(row.implementation_agent_id), approvals, approvedHeadSha: nullableText(row.approved_head_sha), approvedById: nullableText(row.approved_by_id), approvedAt: nullableText(row.approved_at), mergedHeadSha: nullableText(row.merged_head_sha), mergedById: nullableText(row.merged_by_id), mergedAt: nullableText(row.merged_at), updatedAt: text(row.updated_at) };
+  return {
+    taskId: text(row.task_id), headSha: text(row.head_sha), pullRequestUrl: nullableText(row.pull_request_url), baseRef: nullableText(row.base_ref),
+    requiredChecks: parse(row.required_checks) as string[], requiredArtifactTypes: parse(row.required_artifact_types) as AgentArtifactType[], checks: parse(row.checks_json) as TaskGateEntity["checks"],
+    implementationRunId: nullableText(row.implementation_run_id), implementationAgentId: nullableText(row.implementation_agent_id),
+    approvals, approvedHeadSha: nullableText(row.approved_head_sha), approvedById: nullableText(row.approved_by_id), approvedAt: nullableText(row.approved_at),
+    mergedHeadSha: nullableText(row.merged_head_sha), mergedById: nullableText(row.merged_by_id), mergedAt: nullableText(row.merged_at),
+    mergeStatus: nullableText(row.merge_status) as TaskGateEntity["mergeStatus"], mergeError: nullableText(row.merge_error), mergeStartedAt: nullableText(row.merge_started_at), mergeConfirmedAt: nullableText(row.merge_confirmed_at), mergeCommitSha: nullableText(row.merge_commit_sha),
+    updatedAt: text(row.updated_at),
+  };
 }
 
 function createTaskGateRepository(db: DatabasePort): TaskGateRepository {
@@ -818,27 +826,55 @@ function createTaskGateRepository(db: DatabasePort): TaskGateRepository {
     async findByTask(taskId) { const row = await db.prepare("SELECT * FROM task_gate_evidence WHERE task_id = ?").get(taskId); if (!row) return null; const approvals = await db.prepare("SELECT reviewer_id, approved_at FROM task_gate_approvals WHERE task_id = ? AND head_sha = ? ORDER BY approved_at, reviewer_id").all(taskId, row.head_sha); return toTaskGate(row, approvals.map((approval) => ({ reviewerId: text(approval.reviewer_id), approvedAt: text(approval.approved_at) }))); },
     async save(input) {
       const existing = await db.prepare("SELECT task_id, head_sha, approved_head_sha FROM task_gate_evidence WHERE task_id = ?").get(input.taskId);
-      const values = [input.headSha, JSON.stringify(input.requiredChecks), JSON.stringify(input.requiredArtifactTypes ?? []), JSON.stringify(input.checks), input.implementationRunId, input.implementationAgentId, input.approvedHeadSha, input.approvedById, input.approvedAt, input.mergedHeadSha, input.mergedById, input.mergedAt, input.updatedAt, input.taskId];
-      if (existing) await db.prepare("UPDATE task_gate_evidence SET head_sha = ?, required_checks = ?, required_artifact_types = ?, checks_json = ?, implementation_run_id = ?, implementation_agent_id = ?, approved_head_sha = ?, approved_by_id = ?, approved_at = ?, merged_head_sha = ?, merged_by_id = ?, merged_at = ?, updated_at = ? WHERE task_id = ?").run(...values);
-      else await db.prepare("INSERT INTO task_gate_evidence (head_sha, required_checks, required_artifact_types, checks_json, implementation_run_id, implementation_agent_id, approved_head_sha, approved_by_id, approved_at, merged_head_sha, merged_by_id, merged_at, updated_at, task_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)").run(...values);
-      if (existing && (text(existing.head_sha) !== input.headSha || (nullableText(existing.approved_head_sha) !== null && input.approvedHeadSha === null))) await db.prepare("DELETE FROM task_gate_approvals WHERE task_id = ?").run(input.taskId);
+      const columns: Record<string, unknown> = {
+        head_sha: input.headSha, pull_request_url: input.pullRequestUrl, base_ref: input.baseRef,
+        required_checks: JSON.stringify(input.requiredChecks), required_artifact_types: JSON.stringify(input.requiredArtifactTypes ?? []), checks_json: JSON.stringify(input.checks),
+        implementation_run_id: input.implementationRunId, implementation_agent_id: input.implementationAgentId,
+        approved_head_sha: input.approvedHeadSha, approved_by_id: input.approvedById, approved_at: input.approvedAt,
+        merged_head_sha: input.mergedHeadSha, merged_by_id: input.mergedById, merged_at: input.mergedAt,
+        merge_status: input.mergeStatus, merge_error: input.mergeError, merge_started_at: input.mergeStartedAt, merge_confirmed_at: input.mergeConfirmedAt, merge_commit_sha: input.mergeCommitSha,
+        updated_at: input.updatedAt,
+      };
+      const names = Object.keys(columns);
+      const values = [...Object.values(columns), input.taskId];
+      if (existing) await db.prepare(`UPDATE task_gate_evidence SET ${names.map((name) => `${name} = ?`).join(", ")} WHERE task_id = ?`).run(...values);
+      else await db.prepare(`INSERT INTO task_gate_evidence (${names.join(", ")}, task_id) VALUES (${values.map(() => "?").join(", ")})`).run(...values);
+      // A review can be recorded before the evidence for its commit, so keep approvals of the new head.
+      if (existing && text(existing.head_sha) !== input.headSha) await db.prepare("DELETE FROM task_gate_approvals WHERE task_id = ? AND head_sha <> ?").run(input.taskId, input.headSha);
+      else if (existing && nullableText(existing.approved_head_sha) !== null && input.approvedHeadSha === null) await this.invalidateApprovals(input.taskId);
       return this.findByTask(input.taskId) as Promise<TaskGateEntity>;
     },
     async invalidateApprovals(taskId) { await db.prepare("DELETE FROM task_gate_approvals WHERE task_id = ?").run(taskId); },
+    async addApproval(taskId, headSha, reviewerId, now) { await db.prepare(db.dialect === "mysql" ? "INSERT IGNORE INTO task_gate_approvals (task_id, head_sha, reviewer_id, approved_at) VALUES (?, ?, ?, ?)" : "INSERT OR IGNORE INTO task_gate_approvals (task_id, head_sha, reviewer_id, approved_at) VALUES (?, ?, ?, ?)").run(taskId, headSha, reviewerId, now); },
     async approve(taskId, headSha, actorId, policy, now) {
       const gate = await db.prepare("SELECT task_id FROM task_gate_evidence WHERE task_id = ? AND head_sha = ?").get(taskId, headSha);
       if (!gate) return null;
-      await db.prepare(db.dialect === "mysql" ? "INSERT IGNORE INTO task_gate_approvals (task_id, head_sha, reviewer_id, approved_at) VALUES (?, ?, ?, ?)" : "INSERT OR IGNORE INTO task_gate_approvals (task_id, head_sha, reviewer_id, approved_at) VALUES (?, ?, ?, ?)").run(taskId, headSha, actorId, now);
-      const eligibility = ["task_id = ?", "head_sha = ?"];
-      const eligibilityParams: unknown[] = [taskId, headSha];
-      if (policy.excludedReviewerId) { eligibility.push("reviewer_id <> ?"); eligibilityParams.push(policy.excludedReviewerId); }
-      if (policy.allowedReviewerIds.length) { eligibility.push(`reviewer_id IN (${policy.allowedReviewerIds.map(() => "?").join(", ")})`); eligibilityParams.push(...policy.allowedReviewerIds); }
-      const count = Number((await db.prepare(`SELECT COUNT(*) AS count FROM task_gate_approvals WHERE ${eligibility.join(" AND ")}`).get(...eligibilityParams))?.count ?? 0);
-      if (count >= policy.requiredReviewerCount) await db.prepare("UPDATE task_gate_evidence SET approved_head_sha = head_sha, approved_by_id = ?, approved_at = ?, updated_at = ? WHERE task_id = ? AND head_sha = ?").run(actorId, now, now, taskId, headSha);
-      else await db.prepare("UPDATE task_gate_evidence SET approved_head_sha = NULL, approved_by_id = NULL, approved_at = NULL, updated_at = ? WHERE task_id = ? AND head_sha = ?").run(now, taskId, headSha);
+      await this.addApproval(taskId, headSha, actorId, now);
+      await this.settleApproval(taskId, headSha, policy, now);
       return this.findByTask(taskId);
     },
-    async merge(taskId, headSha, actorId, now) { const result = await db.prepare("UPDATE task_gate_evidence SET merged_head_sha = head_sha, merged_by_id = ?, merged_at = ?, updated_at = ? WHERE task_id = ? AND head_sha = ? AND approved_head_sha = ?").run(actorId, now, now, taskId, headSha, headSha); return result.changes ? this.findByTask(taskId) : null; },
+    async settleApproval(taskId, headSha, policy, now) {
+      const eligibility = ["task_id = ?", "head_sha = ?"];
+      const params: unknown[] = [taskId, headSha];
+      if (policy.excludedReviewerId) { eligibility.push("reviewer_id <> ?"); params.push(policy.excludedReviewerId); }
+      if (policy.allowedReviewerIds.length) { eligibility.push(`reviewer_id IN (${policy.allowedReviewerIds.map(() => "?").join(", ")})`); params.push(...policy.allowedReviewerIds); }
+      const eligible = await db.prepare(`SELECT reviewer_id, approved_at FROM task_gate_approvals WHERE ${eligibility.join(" AND ")} ORDER BY approved_at DESC, reviewer_id DESC`).all(...params);
+      const latest = eligible.length >= policy.requiredReviewerCount ? eligible[0] : undefined;
+      await db.prepare("UPDATE task_gate_evidence SET approved_head_sha = ?, approved_by_id = ?, approved_at = ?, updated_at = ? WHERE task_id = ? AND head_sha = ?").run(latest ? headSha : null, latest?.reviewer_id ?? null, latest?.approved_at ?? null, now, taskId, headSha);
+    },
+    async merge(taskId, headSha, actorId, now) { const result = await db.prepare("UPDATE task_gate_evidence SET merged_head_sha = head_sha, merged_by_id = ?, merged_at = ?, merge_status = 'AUTHORIZED', merge_error = NULL, merge_started_at = NULL, updated_at = ? WHERE task_id = ? AND head_sha = ? AND approved_head_sha = ? AND (merge_status IS NULL OR merge_status = 'FAILED')").run(actorId, now, now, taskId, headSha, headSha); return result.changes ? this.findByTask(taskId) : null; },
+    async startMerge(taskId, headSha, now, staleBefore) { return Boolean((await db.prepare("UPDATE task_gate_evidence SET merge_status = 'MERGING', merge_started_at = ?, updated_at = ? WHERE task_id = ? AND head_sha = ? AND merged_head_sha = ? AND (merge_status = 'AUTHORIZED' OR (merge_status = 'MERGING' AND merge_started_at < ?))").run(now, now, taskId, headSha, headSha, staleBefore)).changes); },
+    async finishMerge(taskId, headSha, result, now) {
+      // GitHub's confirmation always counts; a failure only answers the attempt that is under way.
+      const expected = result.status === "FAILED" ? "merge_status = 'MERGING'" : "(merge_status IS NULL OR merge_status <> 'MERGED')";
+      return Boolean((await db.prepare(`UPDATE task_gate_evidence SET merge_status = ?, merge_error = ?, merge_confirmed_at = ?, merge_commit_sha = ?, updated_at = ? WHERE task_id = ? AND head_sha = ? AND ${expected}`).run(result.status, result.error, result.status === "MERGED" ? now : null, result.commitSha, now, taskId, headSha)).changes);
+    },
+    async withdrawMerge(taskId) { return Boolean((await db.prepare("UPDATE task_gate_evidence SET merged_head_sha = NULL, merged_by_id = NULL, merged_at = NULL, merge_status = NULL, merge_error = NULL, merge_started_at = NULL WHERE task_id = ? AND merge_status IN ('AUTHORIZED', 'FAILED')").run(taskId)).changes); },
+    async listOpenPullRequests(projectIds) {
+      if (!projectIds.length) return [];
+      const rows = await db.prepare(`SELECT t.id, t.project_id, t.number, t.status, t.pull_request_url, g.merge_status FROM tasks t LEFT JOIN task_gate_evidence g ON g.task_id = t.id WHERE t.project_id IN (${projectIds.map(() => "?").join(", ")}) AND t.pull_request_url IS NOT NULL AND (COALESCE(t.pull_request_state, 'OPEN') NOT IN ('MERGED', 'CLOSED') OR g.merge_status = 'MERGING') ORDER BY t.created_at, t.id`).all(...projectIds);
+      return rows.map((row) => ({ taskId: text(row.id), projectId: text(row.project_id), number: Number(row.number), status: row.status as TaskEntity["status"], pullRequestUrl: text(row.pull_request_url), mergeStatus: nullableText(row.merge_status) as TaskGateEntity["mergeStatus"] }));
+    },
   };
 }
 
@@ -856,7 +892,7 @@ function createTaskFindingRepository(db: DatabasePort): TaskFindingRepository {
 }
 
 function toAgentHandoff(row: Row): AgentHandoffEntity { return { runId: text(row.run_id), taskId: text(row.task_id), branch: nullableText(row.branch), headSha: nullableText(row.head_sha), branchPublished: Boolean(row.branch_published), pullRequestUrl: nullableText(row.pull_request_url), pullRequestTitle: nullableText(row.pull_request_title), pullRequestState: nullableText(row.pull_request_state) as AgentHandoffEntity["pullRequestState"], status: row.status as AgentHandoffEntity["status"], lastError: nullableText(row.last_error), createdAt: date(row.created_at), updatedAt: date(row.updated_at) }; }
-function createAgentHandoffRepository(db: DatabasePort): AgentHandoffRepository { return { async findByRun(runId) { const row = await db.prepare("SELECT * FROM agent_run_handoffs WHERE run_id = ?").get(runId); return row ? toAgentHandoff(row) : null; }, async findPublishedByTaskHead(taskId, headSha) { const row = await db.prepare("SELECT h.* FROM agent_run_handoffs h JOIN agent_runs r ON r.id = h.run_id WHERE h.task_id = ? AND h.head_sha = ? AND h.status = 'PUBLISHED' AND r.kind IN ('IMPLEMENTATION', 'FIX') ORDER BY h.updated_at DESC LIMIT 1").get(taskId, headSha); return row ? toAgentHandoff(row) : null; }, async save(input) { const exists = await db.prepare("SELECT run_id FROM agent_run_handoffs WHERE run_id = ?").get(input.runId); const values = [input.taskId, input.branch, input.headSha, input.branchPublished ? 1 : 0, input.pullRequestUrl, input.pullRequestTitle, input.pullRequestState, input.status, input.lastError, input.createdAt, input.updatedAt, input.runId]; if (exists) await db.prepare("UPDATE agent_run_handoffs SET task_id=?, branch=?, head_sha=?, branch_published=?, pull_request_url=?, pull_request_title=?, pull_request_state=?, status=?, last_error=?, created_at=?, updated_at=? WHERE run_id=?").run(...values); else await db.prepare("INSERT INTO agent_run_handoffs (task_id,branch,head_sha,branch_published,pull_request_url,pull_request_title,pull_request_state,status,last_error,created_at,updated_at,run_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)").run(...values); return input; } }; }
+function createAgentHandoffRepository(db: DatabasePort): AgentHandoffRepository { return { async findByRun(runId) { const row = await db.prepare("SELECT * FROM agent_run_handoffs WHERE run_id = ?").get(runId); return row ? toAgentHandoff(row) : null; }, async findPublishedByTaskHead(taskId, headSha) { const row = await db.prepare("SELECT h.* FROM agent_run_handoffs h JOIN agent_runs r ON r.id = h.run_id WHERE h.task_id = ? AND h.head_sha = ? AND h.status = 'PUBLISHED' AND r.kind IN ('IMPLEMENTATION', 'FIX') ORDER BY h.updated_at DESC LIMIT 1").get(taskId, headSha); return row ? toAgentHandoff(row) : null; }, async findLatestPublished(taskId) { const row = await db.prepare("SELECT h.* FROM agent_run_handoffs h JOIN agent_runs r ON r.id = h.run_id WHERE h.task_id = ? AND h.status = 'PUBLISHED' AND r.kind IN ('IMPLEMENTATION', 'FIX') ORDER BY h.updated_at DESC LIMIT 1").get(taskId); return row ? toAgentHandoff(row) : null; }, async save(input) { const exists = await db.prepare("SELECT run_id FROM agent_run_handoffs WHERE run_id = ?").get(input.runId); const values = [input.taskId, input.branch, input.headSha, input.branchPublished ? 1 : 0, input.pullRequestUrl, input.pullRequestTitle, input.pullRequestState, input.status, input.lastError, input.createdAt, input.updatedAt, input.runId]; if (exists) await db.prepare("UPDATE agent_run_handoffs SET task_id=?, branch=?, head_sha=?, branch_published=?, pull_request_url=?, pull_request_title=?, pull_request_state=?, status=?, last_error=?, created_at=?, updated_at=? WHERE run_id=?").run(...values); else await db.prepare("INSERT INTO agent_run_handoffs (task_id,branch,head_sha,branch_published,pull_request_url,pull_request_title,pull_request_state,status,last_error,created_at,updated_at,run_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)").run(...values); return input; } }; }
 
 function toAgentPlan(row: Row): AgentPlanEntity {
   const parse = <T>(value: unknown, fallback: T): T => { try { return (typeof value === "string" ? JSON.parse(value) : value) as T; } catch { return fallback; } };

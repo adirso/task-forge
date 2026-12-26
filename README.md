@@ -69,7 +69,7 @@ Agents build and review the work. You answer questions, check the proof, and dec
 | 🤖 **Delegate** | Agent identities with scoped tokens, routing by skill, plan approval, and one-click **Send to AI** prompts |
 | 🔍 **Verify** | Independent reviews, findings, CI gates, visual proof, and SHA-bound evidence |
 | 💸 **Control** | Token, cost, and runtime tracking, budgets that warn, pause, or block, and a comparison of how agents and models perform |
-| 🔀 **Deliver** | Phase branches, pull request tracking, and an optional monitor that closes tasks when GitHub merges |
+| 🔀 **Deliver** | Phase branches, pull request tracking, an optional [Merge Worker](docs/MERGE_WORKER.md) that merges the commit you authorized once CI passes, and an optional monitor that closes tasks when GitHub merges |
 | 🛟 **Operate** | Project archive, database backup and restore, agent health, and webhook delivery history |
 
 <details>
@@ -212,6 +212,6 @@ npm run typecheck && npm run build && npm test
 
 <div align="center">
 
-[Development](docs/DEVELOPMENT.md) · [Deployment](docs/DEPLOYMENT.md) · [Agent delivery](docs/AGENT_DELIVERY.md) · [One Above All](docs/ONE_ABOVE_ALL.md) · [API](docs/API.md) · [MCP server](docs/MCP.md) · [Delivery Monitor](docs/DELIVERY_MONITOR_RUNBOOK.md) · [Agent guide](AGENTS.md) · [MIT License](LICENSE)
+[Development](docs/DEVELOPMENT.md) · [Deployment](docs/DEPLOYMENT.md) · [Agent delivery](docs/AGENT_DELIVERY.md) · [One Above All](docs/ONE_ABOVE_ALL.md) · [API](docs/API.md) · [MCP server](docs/MCP.md) · [Delivery Monitor](docs/DELIVERY_MONITOR_RUNBOOK.md) · [Merge Worker](docs/MERGE_WORKER.md) · [Agent guide](AGENTS.md) · [MIT License](LICENSE)
 
 </div>

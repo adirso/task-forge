@@ -1,4 +1,4 @@
-import type { AccountLinkKind, AgentArtifactMetadata, AgentArtifactType, AgentBudget, AgentCapabilityProfile, AgentContextPack, AgentPlanItem, AgentPlanStatus, AgentRunControlState, AgentRunEscalationStatus, AgentRunInterventionAction, AgentUsageEventInput, AgentWorkflow, DependencyResolutionStatus, ManagementHold, ManagementRole, RunLimitRequest, ProjectEscalationPolicy, ProjectManagementPolicy, ProjectMergeTarget, ProjectReviewPolicy, PullRequestState, TaskPriority, TaskStatus, TaskType, UserKind, UserRole, WebhookDeliveryStatus, WebhookEventType, AlertChannelId, InboxItem } from "@taskforge/contracts";
+import type { AccountLinkKind, AgentArtifactMetadata, AgentArtifactType, AgentBudget, AgentCapabilityProfile, AgentContextPack, AgentPlanItem, AgentPlanStatus, AgentRunControlState, AgentRunEscalationStatus, AgentRunInterventionAction, AgentUsageEventInput, AgentWorkflow, DependencyResolutionStatus, ManagementHold, ManagementRole, RunLimitRequest, TaskGate, ProjectEscalationPolicy, ProjectManagementPolicy, ProjectMergeTarget, ProjectReviewPolicy, PullRequestState, TaskPriority, TaskStatus, TaskType, UserKind, UserRole, WebhookDeliveryStatus, WebhookEventType, AlertChannelId, InboxItem } from "@taskforge/contracts";
 
 export interface UserEntity {
   id: string;
@@ -173,24 +173,7 @@ export interface DeliveryMonitorLeaseEntity { runId: string; ownerId: string; ac
 export interface DeliveryMonitorFailureEntity { runId: string; taskId: string; pullRequestUrl: string; retryCount: number; nextRetryAt: string | null; lastObservedAt: string | null; state: string | null; errorCategory: string | null; }
 export interface DeliveryMonitorHealthEntity { status: "healthy" | "stale" | "idle" | "unavailable"; lastSweepAt: string | null; activeLeaseCount: number; processedCount: number; nextRetryAt: string | null; failures: DeliveryMonitorFailureEntity[]; activeLeases: DeliveryMonitorLeaseEntity[]; }
 
-export type GateCheckStatus = "PASS" | "FAIL" | "PENDING";
-export interface TaskGateEntity {
-  taskId: string;
-  headSha: string;
-  requiredChecks: string[];
-  requiredArtifactTypes: AgentArtifactType[];
-  checks: Array<{ name: string; status: GateCheckStatus; headSha: string; detailsUrl?: string | null }>;
-  implementationRunId: string | null;
-  implementationAgentId: string | null;
-  approvals: Array<{ reviewerId: string; approvedAt: string }>;
-  approvedHeadSha: string | null;
-  approvedById: string | null;
-  approvedAt: string | null;
-  mergedHeadSha: string | null;
-  mergedById: string | null;
-  mergedAt: string | null;
-  updatedAt: string;
-}
+export type TaskGateEntity = TaskGate;
 
 export type FindingSeverity = "P0" | "P1" | "P2" | "P3";
 export type FindingDisposition = "OPEN" | "ACCEPTED" | "FIX_NEEDED" | "DEFERRED" | "REJECTED" | "ESCALATED";

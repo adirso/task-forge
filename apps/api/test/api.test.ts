@@ -2392,6 +2392,163 @@ test("inbox lists approved work until its merge is decided", async () => {
   assert.deepEqual(await f.inbox(f.ownerToken), []);
 });
 
+/** A task whose review run approved the published commit, plus a Merge Worker token. */
+async function mergeFixture(label: string) {
+  const f = await inboxFixture(label);
+  const headSha = "c".repeat(40);
+  const pullRequestUrl = "https://github.com/example/repo/pull/134";
+  await f.call(f.ownerToken, "PATCH", `/projects/${f.project.id}`, { reviewPolicy: { requireIndependentReview: true, requiredReviewerCount: 1, allowedReviewerAgentIds: [] } });
+  const addAgent = async (name: string, permissions?: string[]) => {
+    const id = randomUUID();
+    await db.prepare("INSERT INTO users (id, email, name, kind, role, created_at) VALUES (?, ?, ?, 'AGENT', 'MEMBER', ?)").run(id, `${id}@example.com`, name, new Date().toISOString());
+    await db.prepare("INSERT INTO project_members (project_id, user_id, role, created_at) VALUES (?, ?, 'MEMBER', ?)").run(f.project.id, id, new Date().toISOString());
+    return { id, token: (await f.call(f.adminToken, "POST", `/users/${id}/tokens`, { name, permissions })).token as string };
+  };
+  const reviewer = await addAgent("Reviewer");
+  const worker = await addAgent("Merge Worker", ["task:gate:evidence", "task:merge"]);
+  const task = await f.createTask("Merge the approved commit", { status: "IN_PROGRESS" });
+  const send = (token: string, method: "GET" | "POST" | "PATCH" | "PUT", url: string, payload?: object) => app.inject({ method, url: `/api${url}`, headers: { authorization: `Bearer ${token}` }, ...(payload ? { payload } : {}) });
+  const publish = async (commit: string) => {
+    const run = await f.startRun(task.id);
+    await f.call(f.inboxAgentToken, "PUT", `/runs/${run.id}/handoff`, { branch: "agent/merge", headSha: commit, branchPublished: true, pullRequestUrl, pullRequestTitle: "Merge me", pullRequestState: "OPEN", status: "PUBLISHED" });
+    await f.call(f.inboxAgentToken, "POST", `/runs/${run.id}/complete`, { status: "SUCCEEDED", controlVersion: run.controlVersion });
+    await f.call(f.ownerToken, "PATCH", `/tasks/${task.id}`, { status: "IN_REVIEW" });
+  };
+  /** Approve the way Smithy's reviewers do: a status change made with the run credential. */
+  const review = async (agentToken = reviewer.token) => {
+    const { run } = await f.call(f.ownerToken, "POST", `/tasks/${task.id}/runs`, { kind: "REVIEW" });
+    await db.prepare("UPDATE agent_runs SET assigned_agent_id = NULL WHERE id = ?").run(run.id);
+    const claimed = (await f.call(agentToken, "POST", `/runs/${run.id}/claim`, { leaseMs: 60_000 })).run;
+    const credential = (await f.call(agentToken, "POST", `/runs/${run.id}/credential`)).credential.token as string;
+    await f.call(credential, "PATCH", `/tasks/${task.id}`, { status: "APPROVED", runId: run.id });
+    await f.call(agentToken, "POST", `/runs/${run.id}/complete`, { status: "SUCCEEDED", controlVersion: claimed.controlVersion });
+  };
+  const evidence = async (status: "PASS" | "FAIL" | "PENDING", commit = headSha) => (await f.call(worker.token, "PUT", `/tasks/${task.id}/gate`, { headSha: commit, pullRequestUrl, baseRef: "main", requiredChecks: ["Quality"], checks: [{ name: "Quality", status, headSha: commit }] })).gate;
+  const gate = () => f.call(f.ownerToken, "GET", `/tasks/${task.id}/gate`);
+  const authorize = (commit = headSha) => send(f.ownerToken, "POST", `/tasks/${task.id}/gate/merge`, { headSha: commit });
+  const start = (commit = headSha) => send(worker.token, "POST", `/tasks/${task.id}/gate/merge/start`, { headSha: commit });
+  const result = (payload: object) => send(worker.token, "POST", `/tasks/${task.id}/gate/merge/result`, { headSha, ...payload });
+  const queue = async () => (await f.call(worker.token, "GET", "/merge-queue")).items as Array<{ taskId: string; taskKey: string; pullRequestUrl: string }>;
+  return { ...f, headSha, pullRequestUrl, reviewer, worker, task, send, publish, review, evidence, gate, authorize, start, result, queue };
+}
+
+test("a review run's approval, a person's authorization and passing checks lead to one confirmed merge", async () => {
+  const f = await mergeFixture("MRGA");
+  await f.publish(f.headSha);
+  // The approval arrives before any CI evidence and still counts for this commit.
+  await f.review();
+  assert.equal((await f.gate()).gate, null);
+  assert.deepEqual(await f.queue(), [{ taskId: f.task.id, taskKey: `MRGA-${f.task.number}`, pullRequestUrl: f.pullRequestUrl }]);
+  const waiting = await f.evidence("PENDING");
+  assert.equal(waiting.approvedHeadSha, f.headSha);
+  assert.deepEqual(waiting.approvals.map((approval: { reviewerId: string }) => approval.reviewerId), [f.reviewer.id]);
+  assert.deepEqual((await f.gate()).readiness, { blockers: [], failingChecks: [], pendingChecks: ["Quality"], approvalCount: 1, requiredApprovalCount: 1 });
+
+  assert.equal((await f.start()).statusCode, 409, "nobody authorized it yet");
+  assert.equal((await f.send(f.worker.token, "POST", `/tasks/${f.task.id}/gate/merge`, { headSha: f.headSha })).statusCode, 403, "the worker cannot authorize");
+  assert.equal((await f.send(f.outsiderToken, "POST", `/tasks/${f.task.id}/gate/merge`, { headSha: f.headSha })).statusCode, 403, "members cannot authorize");
+  assert.equal((await f.authorize()).json().gate.mergeStatus, "AUTHORIZED");
+  assert.deepEqual(await f.inbox(f.ownerToken), []);
+
+  const early = await f.start();
+  assert.equal(early.statusCode, 409);
+  assert.match(early.json().error, /have not passed: Quality/);
+  await f.evidence("FAIL");
+  assert.equal((await f.start()).statusCode, 409, "a failing check stops an authorized merge");
+  const passed = await f.evidence("PASS");
+  assert.equal(passed.mergeStatus, "AUTHORIZED");
+  const { updatedAt } = await f.evidence("PASS");
+  assert.equal(updatedAt, passed.updatedAt, "repeated evidence changes nothing");
+
+  for (const token of [f.inboxAgentToken, f.ownerToken]) assert.equal((await f.send(token, "POST", `/tasks/${f.task.id}/gate/merge/start`, { headSha: f.headSha })).statusCode, 403);
+  const [first, second] = await Promise.all([f.start(), f.start()]);
+  assert.deepEqual([first.statusCode, second.statusCode].sort(), [200, 409], "only one worker may merge");
+  assert.equal((await f.call(f.ownerToken, "GET", `/tasks/${f.task.id}`)).task.pullRequestState, "OPEN");
+
+  const confirmation = { outcome: "MERGED", pullRequestUrl: f.pullRequestUrl, mergeCommitSha: "d".repeat(40) };
+  for (let attempt = 0; attempt < 2; attempt += 1) assert.equal((await f.result(confirmation)).statusCode, 200);
+  assert.equal((await f.call(f.ownerToken, "GET", `/tasks/${f.task.id}`)).task.pullRequestState, "MERGED");
+  const { gate } = await f.gate();
+  assert.equal(gate.mergeStatus, "MERGED");
+  assert.equal(gate.mergeCommitSha, "d".repeat(40));
+  assert.equal((await db.prepare("SELECT id FROM activity WHERE task_id = ? AND action = 'task.merge_confirmed'").all(f.task.id)).length, 1);
+  assert.deepEqual(await f.queue(), []);
+});
+
+test("a failed merge returns to the owner and can be retried", async () => {
+  const f = await mergeFixture("MRGF");
+  await f.publish(f.headSha);
+  await f.review();
+  await f.evidence("PASS");
+  await f.authorize();
+  assert.equal((await f.result({ outcome: "FAILED", reason: "NETWORK" })).statusCode, 409, "no merge was started");
+  await f.start();
+  const failed = await f.result({ outcome: "FAILED", reason: "NOT_MERGEABLE", detail: "Merge conflict token=do-not-store ghs_abc123" });
+  assert.equal(failed.json().gate.mergeStatus, "FAILED");
+  assert.match(failed.json().gate.mergeError, /GitHub refused to merge the pull request: Merge conflict/);
+  assert.doesNotMatch(failed.json().gate.mergeError, /do-not-store|ghs_abc123/);
+  assert.equal((await f.call(f.ownerToken, "GET", `/tasks/${f.task.id}`)).task.pullRequestState, "OPEN");
+  const [item] = await f.inbox(f.ownerToken);
+  assert.equal(item?.type, "MERGE_DECISION");
+  assert.match(item!.detail!, /Merge conflict/);
+
+  assert.equal((await f.start()).statusCode, 409, "a failure is not retried without a person");
+  assert.equal((await f.authorize()).json().gate.mergeStatus, "AUTHORIZED");
+  assert.equal((await f.start()).statusCode, 200);
+  // The worker stopped here. After the timeout another attempt may take over.
+  assert.equal((await f.start()).statusCode, 409);
+  await db.prepare("UPDATE task_gate_evidence SET merge_started_at = '2026-01-01T00:00:00.000Z' WHERE task_id = ?").run(f.task.id);
+  assert.equal((await f.start()).statusCode, 200);
+});
+
+test("a new commit after authorization needs a new review and a new authorization", async () => {
+  const f = await mergeFixture("MRGN");
+  const next = "e".repeat(40);
+  await f.publish(f.headSha);
+  await f.review();
+  await f.evidence("PASS");
+  await f.authorize();
+  const changed = await f.evidence("PASS", next);
+  assert.deepEqual([changed.approvals, changed.mergedHeadSha, changed.mergeStatus], [[], null, null]);
+  assert.equal((await f.call(f.ownerToken, "GET", `/tasks/${f.task.id}`)).task.status, "IN_REVIEW");
+  assert.equal((await db.prepare("SELECT id FROM activity WHERE task_id = ? AND action = 'task.merge_authorization_cleared'").all(f.task.id)).length, 1);
+  assert.equal((await f.start()).statusCode, 400, "the old commit is no longer the head");
+  assert.equal((await f.start(next)).statusCode, 409);
+  assert.match((await f.authorize(next)).json().error, /requires 1 eligible agent approval/);
+
+  await f.publish(next);
+  await f.review();
+  await f.evidence("PASS", next);
+  assert.equal((await f.authorize(next)).statusCode, 200);
+});
+
+test("review runs cannot approve their own work, and leaving review takes back an authorization", async () => {
+  const f = await mergeFixture("MRGS");
+  await f.publish(f.headSha);
+  await f.review(f.inboxAgentToken);
+  assert.deepEqual((await f.evidence("PASS")).approvals, []);
+  assert.match((await f.authorize()).json().error, /requires 1 eligible agent approval/);
+
+  await f.call(f.ownerToken, "PATCH", `/tasks/${f.task.id}`, { status: "IN_REVIEW" });
+  await f.review();
+  assert.equal((await f.authorize()).statusCode, 200);
+  await f.call(f.ownerToken, "PATCH", `/tasks/${f.task.id}`, { status: "IN_PROGRESS" });
+  const { gate, readiness } = await f.gate();
+  assert.deepEqual([gate.mergedHeadSha, gate.mergeStatus], [null, null]);
+  assert.match(readiness.blockers.join(), /must be approved or in review/);
+  assert.deepEqual(await f.queue(), []);
+});
+
+test("an authorization made before merges were performed is not acted on", async () => {
+  const f = await mergeFixture("MRGL");
+  await f.publish(f.headSha);
+  await f.review();
+  await f.evidence("PASS");
+  await db.prepare("UPDATE task_gate_evidence SET merged_head_sha = head_sha, merged_by_id = ?, merged_at = ? WHERE task_id = ?").run(f.ownerId, new Date().toISOString(), f.task.id);
+  assert.equal((await f.start()).statusCode, 409);
+  assert.equal((await f.authorize()).json().gate.mergeStatus, "AUTHORIZED");
+});
+
 test("authorizing a merge keeps the pull request state until Delivery Monitor confirms the merge", async () => {
   const f = await inboxFixture("GATEM");
   const pullRequestUrl = "https://github.com/example/repo/pull/142";

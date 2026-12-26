@@ -116,6 +116,7 @@ curl -sS -X POST "$TASKFORGE_URL/api/users/$AGENT_ID/tokens" \
 | `task:plan` | `POST /tasks/:taskId/plans`. A plan that needs no approval creates its tasks right away. |
 | `task:gate:evidence` | `PUT /tasks/:taskId/gate` |
 | `task:gate:approve` | `POST /tasks/:taskId/gate/approve` |
+| `task:merge` | `POST /tasks/:taskId/gate/merge/start`, `POST /tasks/:taskId/gate/merge/result`, and reading `GET /merge-queue`. Only for the [Merge Worker](MERGE_WORKER.md), and only when the token lists it. It does not allow authorizing a merge. |
 | `task:run` | `POST /tasks/:taskId/runs`, `POST /tasks/:taskId/runs/force-cycle`, `POST /runs/:id/claim`, `POST /runs/:id/heartbeat`, `PUT /runs/:id/model`, `POST /runs/:id/complete`, `POST /runs/:id/interventions`, `POST /runs/:id/context-pack/refresh`, `PUT /runs/:id/handoff`, `POST /runs/:id/handoff/validate`, `POST /runs/:id/usage`, `DELETE /runs/:id/credential` |
 | `task:artifact` | `POST /runs/:id/artifacts` |
 | `task:orchestrate` | `POST /tasks/:id/management`, only for the manager agent chosen in the project's One Above All settings |
@@ -124,7 +125,7 @@ curl -sS -X POST "$TASKFORGE_URL/api/users/$AGENT_ID/tokens" \
 | `automation:manage` | `POST /projects/:projectId/automations`, `POST /projects/:projectId/automations/copy`, `PATCH /automations/:id`, `DELETE /automations/:id` |
 | `notification:manage` | `PATCH /notifications/:id/read`, `POST /notifications/read-all` |
 
-`POST /runs/:id/credential` needs everything the run credential can do: `task:run`, `task:finding`, `task:read`, `task:update:status`, `task:update:notes`, `task:update:branch`, `task:plan`, and `task:artifact`. A token for Smithy needs the same list, or no list. Run credentials themselves keep their [own limits](AGENT_DELIVERY.md#credentials-and-sandboxing).
+`POST /runs/:id/credential` needs everything the run credential can do: `task:run`, `task:finding`, `task:read`, `task:update:status`, `task:update:notes`, `task:update:branch`, `task:plan`, and `task:artifact`. A token for Smithy needs the same list, or no list. If the list also has `task:gate:approve`, or there is no list, credentials for review runs can record the reviewer's approval. Run credentials themselves keep their [own limits](AGENT_DELIVERY.md#credentials-and-sandboxing).
 
 **No permission allows these.** They need a signed-in person or a token without a list, so a limited token cannot give itself more access or approve its own work:
 
