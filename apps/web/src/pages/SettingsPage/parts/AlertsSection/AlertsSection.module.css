@@ -18,9 +18,9 @@
 .toggle strong { color: #172b4d; font-size: 13px; }
 .toggle small { color: #6b778c; font-size: 12px; line-height: 1.45; }
 
-.steps { display: grid; gap: 14px; margin: 0; padding-left: 20px; color: #42526e; font-size: 13px; }
-.steps span { display: block; margin-bottom: 8px; }
-.steps a { width: fit-content; text-decoration: none; }
+.linking { display: grid; justify-items: start; gap: 12px; color: #42526e; font-size: 13px; line-height: 1.5; }
+.linking p { margin: 0; }
+.linking a { text-decoration: none; }
 .problem { margin: 0; border-radius: 6px; background: #fffae6; color: #7a4b00; padding: 10px 12px; font-size: 12px; line-height: 1.45; }
 
 .deliveries { margin: 0; padding: 0; list-style: none; }

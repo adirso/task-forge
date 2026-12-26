@@ -10,6 +10,17 @@ const LINK_LIFETIME_MS = 15 * 60_000;
 
 export interface AlertLink { code: string; destination: string; label: string; }
 
+/** A button under an alert. */
+export interface AlertAction { id: string; label: string; }
+
+/** Something a person did in their private chat with the bot. `alertId` is the message they answered. */
+export type AlertIncoming = { destination: string; label: string; messageId: string } & (
+  | { type: "START"; code: string | null }
+  | { type: "REPLY"; alertId: string; text: string | null }
+  | { type: "ACTION"; alertId: string; action: string; actionId: string }
+  | { type: "OTHER" }
+);
+
 /** One way to reach people outside the browser. Failures must be thrown as AlertSendError. */
 export interface AlertChannel {
   readonly id: AlertChannelId;
@@ -17,9 +28,16 @@ export interface AlertChannel {
   identify(credential: string): Promise<{ accountId: string; accountName: string }>;
   /** Where a person goes to prove a destination is theirs. */
   linkUrl(accountName: string, code: string): string;
-  /** Hand over everyone who has used their link since the last call. */
-  collectLinks(credential: string, handle: (links: AlertLink[]) => Promise<void>): Promise<void>;
-  send(credential: string, destination: string, text: string): Promise<void>;
+  /**
+   * What people sent after `cursor`, oldest first. Passing a cursor also drops everything up to it, so pass
+   * one only once it has been handled. `message` is null for anything that is not from a private chat.
+   */
+  read(credential: string, cursor: string | null): Promise<Array<{ cursor: string; message: AlertIncoming | null }>>;
+  /** Returns the id of the sent message, if the channel gives one. */
+  send(credential: string, destination: string, text: string, options?: { replyTo?: string; actions?: AlertAction[] }): Promise<string | null>;
+  /** Tell the person's app that their button press arrived. */
+  confirmAction(credential: string, actionId: string): Promise<void>;
+  removeActions(credential: string, destination: string, messageId: string): Promise<void>;
 }
 
 /** The message is stored and shown to people, so it must never contain a credential. */
@@ -35,6 +53,8 @@ export class AlertSendError extends Error {
 }
 
 const hashCode = (code: string) => createHash("sha256").update(code).digest("hex");
+/** Names one message in one chat with one bot. Message ids repeat between chats and bots. */
+export const alertMessageKey = (accountId: string, destination: string, messageId: string) => hashCode(`${accountId}:${destination}:${messageId}`);
 
 export class AlertApplicationService {
   constructor(
@@ -53,6 +73,7 @@ export class AlertApplicationService {
         channel: this.channel.id, available: Boolean(channel), accountName: channel?.accountName ?? null, connected,
         destinationLabel: subscription?.destinationLabel ?? null, enabled: Boolean(connected && subscription?.enabled),
         lastError: connected ? await alerts.findLastError(userId, this.channel.id) : null,
+        readError: channel ? await alerts.findReaderError(this.channel.id) : null,
       };
     });
   }
@@ -80,16 +101,6 @@ export class AlertApplicationService {
       });
       return { url: this.channel.linkUrl(channel.accountName, code), expiresAt };
     });
-  }
-
-  /** Reads everyone's pending messages, because Telegram hands each one out only once. */
-  async checkLink(context: RequestContext) {
-    this.person(context);
-    const channel = this.required(await this.unitOfWork.run(({ alerts }) => alerts.findChannel(this.channel.id)));
-    await this.reportFailure(this.channel.collectLinks(this.secrets.decrypt(channel.credentialCiphertext), async (links) => {
-      for (const link of links) await this.connect(link);
-    }));
-    return this.preferences(context);
   }
 
   async disconnect(context: RequestContext) {
@@ -141,27 +152,32 @@ export class AlertApplicationService {
     return this.unitOfWork.run(({ alerts }) => alerts.listDeliveries(50));
   }
 
-  private async connect(link: AlertLink) {
+  /** Finish connecting whoever the code was made for. Returns null if the code is unknown, used or expired. */
+  async connect(link: AlertLink): Promise<{ userName: string } | null> {
     const now = this.now().toISOString();
     const found = await this.unitOfWork.run(async (repositories) => {
       const subscription = await repositories.alerts.findSubscriptionByLinkCode(this.channel.id, hashCode(link.code), now);
       const user = subscription && await repositories.users.findById(subscription.userId);
-      return user?.kind === "HUMAN" ? { subscription: subscription!, user } : null;
+      return user?.kind === "HUMAN" && !user.deactivatedAt ? { subscription: subscription!, user } : null;
     });
-    if (!found) return;
-    await this.save({ actor: { userId: found.user.id, kind: found.user.kind, role: found.user.role, tokenScopes: null } }, {
+    if (!found) return null;
+    const connected = await this.save({ actor: { userId: found.user.id, kind: found.user.kind, role: found.user.role, tokenScopes: null } }, {
       ...found.subscription, enabled: true, destination: link.destination, destinationLabel: link.label, linkCodeHash: null, linkExpiresAt: null,
-    });
+    }, hashCode(link.code));
+    return connected ? { userName: found.user.name } : null;
   }
 
   /** Save, and start from a clean slate: whatever is already waiting is known, not new. */
-  private async save(context: RequestContext, subscription: AlertSubscriptionEntity) {
+  private async save(context: RequestContext, subscription: AlertSubscriptionEntity, codeHash?: string) {
     const waiting = subscription.enabled ? await listAlertItems(this.unitOfWork, context) : [];
-    const now = this.now().toISOString();
-    await this.unitOfWork.run(async ({ alerts }: RepositorySet) => {
+    return this.unitOfWork.run(async ({ alerts }: RepositorySet) => {
+      const now = this.now().toISOString();
+      const updated = { ...subscription, updatedAt: now };
+      if (codeHash && !await alerts.consumeLink(updated, codeHash)) return false;
       await alerts.closeItems(subscription.userId, this.channel.id, now);
       for (const item of waiting) await alerts.openItem({ id: randomUUID(), userId: subscription.userId, channel: this.channel.id, itemId: item.id, itemType: item.type, taskId: item.taskId, phaseId: item.phase?.id ?? null, alert: false, now });
-      await alerts.saveSubscription({ ...subscription, updatedAt: now });
+      if (!codeHash) await alerts.saveSubscription(updated);
+      return true;
     });
   }
 

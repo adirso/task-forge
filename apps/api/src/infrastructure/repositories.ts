@@ -644,6 +644,13 @@ function createAlertRepository(db: DatabasePort): AlertRepository {
     },
     async findSubscription(userId, channel) { const row = await db.prepare("SELECT * FROM alert_subscriptions WHERE user_id = ? AND channel = ?").get(userId, channel); return row ? toSubscription(row) : null; },
     async findSubscriptionByLinkCode(channel, codeHash, now) { const row = await db.prepare("SELECT * FROM alert_subscriptions WHERE channel = ? AND link_code_hash = ? AND link_expires_at > ?").get(channel, codeHash, now); return row ? toSubscription(row) : null; },
+    async consumeLink(input, codeHash) {
+      const result = await db.prepare(`UPDATE alert_subscriptions SET enabled = 1, destination = ?, destination_label = ?,
+        link_code_hash = NULL, link_expires_at = NULL, updated_at = ?
+        WHERE user_id = ? AND channel = ? AND link_code_hash = ? AND link_expires_at > ?`)
+        .run(input.destination, input.destinationLabel, input.updatedAt, input.userId, input.channel, codeHash, input.updatedAt);
+      return result.changes === 1;
+    },
     async saveSubscription(input) {
       await db.prepare("DELETE FROM alert_subscriptions WHERE user_id = ? AND channel = ?").run(input.userId, input.channel);
       await db.prepare("INSERT INTO alert_subscriptions (user_id, channel, enabled, destination, destination_label, link_code_hash, link_expires_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)").run(input.userId, input.channel, input.enabled ? 1 : 0, input.destination, input.destinationLabel, input.linkCodeHash, input.linkExpiresAt, input.updatedAt);
@@ -669,7 +676,20 @@ function createAlertRepository(db: DatabasePort): AlertRepository {
       if (!claimed.changes) return null;
       return Number((await db.prepare("SELECT attempt_count FROM alert_deliveries WHERE id = ?").get(id))?.attempt_count);
     },
-    async markDelivered(id, now) { await db.prepare("UPDATE alert_deliveries SET status = 'DELIVERED', delivered_at = ?, last_error = NULL, locked_until = NULL, updated_at = ? WHERE id = ?").run(now, now, id); },
+    async markDelivered(id, now, messageKey) { await db.prepare("UPDATE alert_deliveries SET status = 'DELIVERED', delivered_at = ?, message_key = ?, last_error = NULL, locked_until = NULL, updated_at = ? WHERE id = ?").run(now, messageKey, now, id); },
+    async findByMessage(messageKey) {
+      const row = await db.prepare("SELECT user_id, item_id, item_type FROM alert_deliveries WHERE message_key = ?").get(messageKey);
+      return row ? { userId: text(row.user_id), itemId: text(row.item_id), itemType: row.item_type as AlertItemType } : null;
+    },
+    async isConnected(channel, destination) { return Boolean(await db.prepare("SELECT 1 AS found FROM alert_subscriptions s JOIN users u ON u.id = s.user_id WHERE s.channel = ? AND s.destination = ? AND u.deactivated_at IS NULL LIMIT 1").get(channel, destination)); },
+    async holdReader(channel, holder, now, expiresAt) {
+      const held = await db.prepare("UPDATE alert_readers SET holder = ?, expires_at = ? WHERE channel = ? AND (holder = ? OR expires_at <= ?)").run(holder, expiresAt, channel, holder, now);
+      return held.changes > 0 || (await db.prepare("INSERT OR IGNORE INTO alert_readers (channel, holder, expires_at) VALUES (?, ?, ?)").run(channel, holder, expiresAt)).changes > 0;
+    },
+    // The row stays, so the last error survives. An empty date is always in the past.
+    async releaseReader(channel, holder) { await db.prepare("UPDATE alert_readers SET expires_at = '' WHERE channel = ? AND holder = ?").run(channel, holder); },
+    async saveReaderError(channel, holder, error) { await db.prepare("UPDATE alert_readers SET last_error = ? WHERE channel = ? AND holder = ?").run(error, channel, holder); },
+    async findReaderError(channel) { return nullableText((await db.prepare("SELECT last_error FROM alert_readers WHERE channel = ?").get(channel))?.last_error); },
     async markFailedAttempt(id, input) {
       // An alert cancelled while it was being sent stays cancelled.
       await db.prepare("UPDATE alert_deliveries SET status = ?, next_attempt_at = COALESCE(?, next_attempt_at), last_error = ?, locked_until = NULL, updated_at = ? WHERE id = ? AND status IN ('PENDING', 'RETRYING')").run(input.nextAttemptAt ? "RETRYING" : "FAILED", input.nextAttemptAt, input.error, input.now, id);

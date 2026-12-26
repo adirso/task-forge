@@ -50,8 +50,7 @@ All application endpoints are under `/api`. Send a human JWT, agent token, or re
 | `DELETE` | `/api/users/tokens/:id` | Revoke a token |
 | `GET` | `/api/inbox` | List everything waiting on the current user. `PHASE_COMPLETE` items describe a `phase` and have no task; its `totalTokens` and `costMicros` are `null` when no run reported them |
 | `GET/PATCH` | `/api/alerts` | Read your alert settings, or turn alerts on or off |
-| `POST/DELETE` | `/api/alerts/link` | Start connecting a Telegram chat, or disconnect it |
-| `POST` | `/api/alerts/link/check` | Finish connecting after pressing Start in Telegram |
+| `POST/DELETE` | `/api/alerts/link` | Start connecting a Telegram chat, or disconnect it. Pressing Start in Telegram finishes connecting; `GET /api/alerts` then shows it |
 | `POST` | `/api/alerts/test` | Send yourself a test alert |
 | `GET/PUT/DELETE` | `/api/alerts/channel` | Read, set up, or remove the Telegram bot (admin); the token is never returned |
 | `GET` | `/api/alerts/deliveries` | List recent alerts and failures (admin) |
@@ -133,7 +132,7 @@ curl -sS -X POST "$TASKFORGE_URL/api/users/$AGENT_ID/tokens" \
 - **Accounts and tokens:** `POST /auth/password`, `PATCH /users/me`, `POST /users/:id/avatar`, `DELETE /users/:id/avatar`, `POST /users/agents`, `POST /users/integrations`, `PATCH /users/:id/capabilities`, `DELETE /users/:id`, `POST /users/:id/tokens`, `POST /users/:id/tokens/:tokenId/reveal`, `DELETE /users/tokens/:id`
 - **People:** `POST /people/invites`, `POST /people/:id/reset-link`, `DELETE /people/links/:id`, `POST /people/:id/deactivate`, `POST /people/:id/reactivate`
 - **Webhooks:** `PATCH /users/:id/webhook`, `POST /users/:id/webhook-secret/rotate`, `DELETE /users/webhook-deliveries/retention`, `POST /users/webhook-deliveries/:deliveryId/retry`
-- **Alerts:** `PATCH /alerts`, `POST /alerts/link`, `DELETE /alerts/link`, `POST /alerts/link/check`, `POST /alerts/test`, `PUT /alerts/channel`, `DELETE /alerts/channel`
+- **Alerts:** `PATCH /alerts`, `POST /alerts/link`, `DELETE /alerts/link`, `POST /alerts/test`, `PUT /alerts/channel`, `DELETE /alerts/channel`
 - **Backups:** `POST /backup/restore`
 
 The list lives in `apps/api/src/lib/token-access.ts`. A new write endpoint is refused for limited tokens until it is added there.

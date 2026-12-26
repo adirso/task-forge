@@ -983,7 +983,19 @@ export const migrations: readonly Migration[] = [
     },
   },
   {
-    version: "0045_scheduled_backups",
+    version: "0045_alert_replies",
+    async up(executor, dialect) {
+      const mysql = dialect === "mysql";
+      const string = (length: number) => mysql ? `VARCHAR(${length})` : "TEXT";
+      // Identifies the sent message, so a reply to it can be matched to what it was about.
+      if (!(await hasColumn(executor, dialect, "alert_deliveries", "message_key"))) await executor.run(`ALTER TABLE alert_deliveries ADD COLUMN message_key ${string(64)} NULL`, []);
+      if (!(await hasIndex(executor, dialect, "alert_deliveries", "idx_alert_deliveries_message"))) await executor.run("CREATE INDEX idx_alert_deliveries_message ON alert_deliveries (message_key)", []);
+      // One server at a time reads each channel's messages.
+      await executor.run(`CREATE TABLE IF NOT EXISTS alert_readers (channel ${string(24)} NOT NULL PRIMARY KEY, holder ${string(36)} NOT NULL, expires_at ${string(30)} NOT NULL, last_error ${string(250)} NULL${mysql ? ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci" : ")"}`, []);
+    },
+  },
+  {
+    version: "0046_scheduled_backups",
     async up(executor, dialect) {
       const mysql = dialect === "mysql";
       const table = mysql ? ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci" : ")";
@@ -997,7 +1009,7 @@ export const migrations: readonly Migration[] = [
     },
   },
   {
-    version: "0046_pending_backup",
+    version: "0047_pending_backup",
     async up(executor, dialect) {
       if (!(await hasColumn(executor, dialect, "backup_schedule", "pending_file_name"))) {
         await executor.run("ALTER TABLE backup_schedule ADD COLUMN pending_file_name VARCHAR(120) NULL", []);

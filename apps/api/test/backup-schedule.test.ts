@@ -30,8 +30,9 @@ let failure: Error | null = null;
 const logs: unknown[] = [];
 const sent: Array<{ destination: string; text: string }> = [];
 const channel: AlertChannel = {
-  id: "TELEGRAM", identify: async () => ({ accountId: "1", accountName: "bot" }), linkUrl: () => "", collectLinks: async () => undefined,
-  send: async (_credential, destination, text) => { sent.push({ destination, text }); },
+  id: "TELEGRAM", identify: async () => ({ accountId: "1", accountName: "bot" }), linkUrl: () => "", read: async () => [],
+  confirmAction: async () => undefined, removeActions: async () => undefined,
+  send: async (_credential, destination, text) => { sent.push({ destination, text }); return String(sent.length); },
 };
 const now = () => new Date(clock);
 const createArchive = async (outputPath: string) => {
@@ -234,6 +235,12 @@ test("a failure is shown and alerts active administrators once until a backup su
   assert.deepEqual((await notified()).sort(), [people.admin, people.second].sort());
   assert.deepEqual(sent, [{ destination: "admin-chat", text: "The scheduled database backup failed\n\nOpen Settings to see why.\nhttp://tasks.example/?settings=backup" }]);
   assert.doesNotMatch(JSON.stringify([failed, sent, logs]), /hunter2/);
+  const { AlertConversation } = await import("../src/application/alert-conversation.js");
+  const unit = createUnitOfWork(db);
+  const account = await unit.run(({ alerts }) => alerts.findChannel("TELEGRAM"));
+  const conversation = new AlertConversation(unit, async () => null);
+  const reply = await conversation.respond(account!, { type: "REPLY", alertId: "1", messageId: "2", destination: "admin-chat", label: "Admin", text: "Status?" });
+  assert.match(reply.text, /Open Settings/);
   const deliveries = await app.inject({ url: "/api/alerts/deliveries", headers: { authorization: `Bearer ${createJwt({ id: people.admin, kind: "HUMAN", role: "ADMIN" })}` } });
   assert.deepEqual(deliveries.json().deliveries.map((entry: Record<string, unknown>) => [entry.itemType, entry.projectKey, entry.taskNumber, entry.status]), [["BACKUP_FAILED", null, null, "DELIVERED"]]);
 

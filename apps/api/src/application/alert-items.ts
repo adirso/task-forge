@@ -28,7 +28,8 @@ function alertText(item: InboxItem, publicUrl: string) {
   if (item.phase) return `Phase complete\n\n${item.projectKey} Phase ${item.phase.number}: ${redactArtifactText(item.phase.goal).slice(0, 200)}\n${phaseFigures(item.phase)}\n\n${publicUrl}/?view=inbox`;
   const key = `${item.projectKey}-${item.taskNumber}`;
   const link = `${publicUrl}/?view=board&project=${encodeURIComponent(item.projectKey)}&task=${encodeURIComponent(key)}`;
-  return `${item.reason}\n\n${key}: ${redactArtifactText(item.taskTitle).slice(0, 200)}\n${link}`;
+  const hint = item.type === "AGENT_QUESTION" ? "\n\nOpen the link to read the question, then reply to this message with your answer." : "";
+  return `${item.reason}\n\n${key}: ${redactArtifactText(item.taskTitle).slice(0, 200)}\n${link}${hint}`;
 }
 
 const amount = (value: number, word: string) => `${value.toLocaleString("en-US")} ${word}${value === 1 ? "" : "s"}`;

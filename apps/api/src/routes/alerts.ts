@@ -32,7 +32,6 @@ export async function alertRoutes(app: FastifyInstance, options: { channel: Aler
   app.get("/", { schema: { tags: ["Alerts"], summary: "Read the current person's alert settings" } }, async (request) => ({ alerts: await service.preferences(context(request)) }));
   app.patch("/", { schema: { tags: ["Alerts"], summary: "Turn the current person's alerts on or off" } }, async (request) => ({ alerts: await service.setEnabled(context(request), alertPreferenceSchema.parse(request.body).enabled) }));
   app.post("/link", { schema: { tags: ["Alerts"], summary: "Start connecting a Telegram chat" } }, async (request) => service.startLink(context(request)));
-  app.post("/link/check", { schema: { tags: ["Alerts"], summary: "Finish connecting after pressing Start in Telegram" } }, async (request) => ({ alerts: await service.checkLink(context(request)) }));
   app.delete("/link", { schema: { tags: ["Alerts"], summary: "Disconnect the Telegram chat" } }, async (request) => ({ alerts: await service.disconnect(context(request)) }));
   app.post("/test", { schema: { tags: ["Alerts"], summary: "Send a test alert to yourself" } }, async (request) => { await service.sendTest(context(request)); return { sent: true }; });
 
