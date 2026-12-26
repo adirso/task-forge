@@ -445,6 +445,11 @@ test("only the owner or an administrator can start the next phase, and only once
     await call("POST", `/projects/${projectId}/phases`, who, { number: 9, goal: "Sneak", isActive: true }, 403);
     await call("DELETE", `/phases/${finished.id}`, who, { taskAction: "delete" }, 403);
   }
+  await call("PATCH", `/tasks/${done.id}`, owner, { phaseId: next.id });
+  assert.deepEqual(await phaseItems(), []);
+  await call("PATCH", `/phases/${next.id}`, owner, start, 409);
+  assert.equal((await phases()).find((phase) => phase.isActive)!.id, finished.id);
+  await call("PATCH", `/tasks/${done.id}`, owner, { phaseId: finished.id });
   await setStatus(done.id, "TODO");
   await call("PATCH", `/phases/${next.id}`, owner, start, 409);
   await setStatus(done.id, "DONE");

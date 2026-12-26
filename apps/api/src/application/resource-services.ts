@@ -197,6 +197,7 @@ export class PhaseApplicationService implements PhaseService {
         assertCanStartPhase(context, project);
         if (afterPhaseId) {
           if (phases.find((phase) => phase.isActive)?.id !== afterPhaseId) throw new ConflictError("Another phase was already started");
+          if ((await repositories.tasks.countByPhase(afterPhaseId)) === 0) throw new ConflictError("The current phase has no tasks");
           if (await repositories.tasks.hasIncompleteByPhase(afterPhaseId)) throw new ConflictError("The current phase has unfinished work again");
         }
         await repositories.phases.deactivateOthers(existing.projectId, phaseId);
