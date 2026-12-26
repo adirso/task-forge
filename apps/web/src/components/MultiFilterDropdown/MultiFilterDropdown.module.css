@@ -25,6 +25,10 @@
 @media (max-width: 650px) {
   :global(.toolbar-filters.open .multi-filter) { min-width: 0; }
   :global(.toolbar-filters.open .multi-filter-trigger) { width: 100%; height: 44px; max-width: none; }
+  /* Menus span both filter columns (8px gap); the right column grows leftwards to stay on screen. */
+  :global(.toolbar-filters.open .multi-filter-menu) { width: calc(200% + 8px); }
+  :global(.toolbar-filters.open .multi-filter:nth-child(even) .multi-filter-menu) { left: auto; right: 0; }
+  :global(.multi-filter-menu-head button) { min-height: 44px; margin: -9px -11px -9px 0; padding: 0 11px; font-size: 12px; }
   :global(.multi-filter-options > button) { min-height: 44px; }
 }
 
