@@ -3,7 +3,14 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <meta name="theme-color" content="#f7f8fa" />
+    <!-- Phones show the dark .mobile-topbar, so the status bar matches it; keep the width in step with App.module.css. -->
+    <meta name="theme-color" media="(max-width: 650px)" content="#111827" />
+    <meta name="theme-color" media="not all and (max-width: 650px)" content="#f7f8fa" />
+    <meta name="apple-mobile-web-app-title" content="TaskForge" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+    <link rel="icon" href="/icon-192.png" type="image/png" sizes="192x192" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <title>TaskForge</title>
   </head>
   <body>
