@@ -8,7 +8,12 @@ export const ALERT_ITEM_LABELS: Record<InboxItemType, string> = {
   RUN_LIMIT_REQUEST: "More agent runs",
   TASK_STUCK: "Stuck task",
   FAILED_RUN: "Failed run",
+  PHASE_COMPLETE: "Phase complete",
 };
+
+export function alertSubject({ projectKey, taskNumber, phaseNumber }: Pick<AlertDelivery, "projectKey" | "taskNumber" | "phaseNumber">): string {
+  return phaseNumber === null ? `${projectKey}-${taskNumber}` : `${projectKey} Phase ${phaseNumber}`;
+}
 
 export function describeAlertDelivery({ status, attemptCount, lastError }: AlertDelivery): string {
   const attempts = `${attemptCount} ${attemptCount === 1 ? "attempt" : "attempts"}`;

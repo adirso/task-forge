@@ -363,6 +363,33 @@ for (const driver of ["sqlite", "mysql"] as const) {
     });
   });
 
+  test(`existing alerts survive and phase alerts can be stored on ${driver}`, { skip: driver === "mysql" && !mysqlTestUrl }, async () => {
+    await withFixture(driver, async (adapter) => {
+      const now = "2026-12-26T00:00:00.000Z";
+      const index = migrations.findIndex((migration) => migration.version === "0044_phase_alerts");
+      assert.ok(index > 0);
+      await runMigrations(adapter, driver, migrations.slice(0, index));
+      await adapter.run("INSERT INTO users (id, email, name, kind, role, created_at) VALUES ('owner-alert', 'alert@example.test', 'Owner', 'HUMAN', 'ADMIN', ?)", [now]);
+      await adapter.run("INSERT INTO projects (id, `key`, name, description, owner_id, created_at, updated_at) VALUES ('project-alert', 'ALT', 'Alerts', '', 'owner-alert', ?, ?)", [now, now]);
+      await adapter.run("INSERT INTO phases (id, project_id, number, goal, is_active, created_at, updated_at) VALUES ('phase-alert', 'project-alert', 1, 'Goal', 1, ?, ?)", [now, now]);
+      await adapter.run("INSERT INTO tasks (id, project_id, number, title, description, definition_of_done, status, creator_id, created_at, updated_at) VALUES ('task-alert', 'project-alert', 1, 'Task', '', '', 'TODO', 'owner-alert', ?, ?)", [now, now]);
+      const insert = (id: string, column: "task_id" | "phase_id", value: string, key: string) => adapter.run(`INSERT INTO alert_deliveries (id, user_id, channel, item_id, item_type, ${column}, open_key, status, next_attempt_at, created_at, updated_at) VALUES (?, 'owner-alert', 'TELEGRAM', 'item', 'TYPE', ?, ?, 'DELIVERED', ?, ?, ?)`, [id, value, key, now, now, now]);
+      await insert("old", "task_id", "task-alert", "open-1");
+      // Simulate a crash after MySQL committed the first ALTER but before the ledger row was written.
+      await adapter.run("ALTER TABLE phases ADD COLUMN work_version INTEGER NOT NULL DEFAULT 0", []);
+
+      await runMigrations(adapter, driver);
+      await insert("new", "phase_id", "phase-alert", "open-2");
+      await assert.rejects(insert("again", "phase_id", "phase-alert", "open-2"), /UNIQUE|Duplicate/i);
+      assert.deepEqual((await adapter.all<Record<string, unknown>>("SELECT id, task_id, phase_id, open_key FROM alert_deliveries ORDER BY id", [])).map((row) => ({ ...row })), [
+        { id: "new", task_id: null, phase_id: "phase-alert", open_key: "open-2" }, { id: "old", task_id: "task-alert", phase_id: null, open_key: "open-1" },
+      ]);
+      await adapter.run("DELETE FROM phases WHERE id = 'phase-alert'", []);
+      await adapter.run("DELETE FROM tasks WHERE id = 'task-alert'", []);
+      assert.equal((await adapter.all("SELECT id FROM alert_deliveries", [])).length, 0);
+    });
+  });
+
   test(`unsafe and inconsistent migration states fail safely on ${driver}`, { skip: driver === "mysql" && !mysqlTestUrl }, async (t) => {
     await t.test("a migration failure never writes its ledger entry", async () => {
       await withFixture(driver, async (adapter) => {

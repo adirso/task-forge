@@ -10,5 +10,7 @@ export type PhaseListChange = {
 export interface PhasesPageProps {
   project: Project;
   phases: Phase[];
+  /** Only the project owner or an administrator may start a phase. */
+  canStart: boolean;
   onChange: (change: PhaseListChange) => void;
 }

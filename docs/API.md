@@ -26,7 +26,7 @@ All application endpoints are under `/api`. Send a human JWT, agent token, or re
 | `GET/POST` | `/api/projects/:id/tasks` | List or create project tasks |
 | `POST` | `/api/projects/:id/tasks/claim` | Atomically claim the next unassigned task whose dependencies satisfy the project policy |
 | `GET/POST` | `/api/projects/:id/phases` | List or create project phases |
-| `PATCH/DELETE` | `/api/phases/:id` | Activate, edit, or delete a phase |
+| `PATCH/DELETE` | `/api/phases/:id` | Start, edit, or delete a phase. Only the project owner or an administrator can start one, or delete the active one, which starts another; agents get `403`. Send `afterPhaseId` with `isActive: true` to get `409` if that phase is no longer the active, finished one |
 | `GET/PATCH/DELETE` | `/api/tasks/:id` | Read, update, or delete a task |
 | `GET/POST` | `/api/tasks/:id/updates` | Read or post task notes and progress updates |
 | `GET/POST` | `/api/tasks/:id/runs` | List or create autonomous agent runs |
@@ -48,7 +48,7 @@ All application endpoints are under `/api`. Send a human JWT, agent token, or re
 | `POST` | `/api/users/integrations` | Create a read-only integration identity (admin) |
 | `POST/GET` | `/api/users/:id/tokens` | Issue or list token metadata |
 | `DELETE` | `/api/users/tokens/:id` | Revoke a token |
-| `GET` | `/api/inbox` | List everything waiting on the current user |
+| `GET` | `/api/inbox` | List everything waiting on the current user. `PHASE_COMPLETE` items describe a `phase` and have no task; its `totalTokens` and `costMicros` are `null` when no run reported them |
 | `GET/PATCH` | `/api/alerts` | Read your alert settings, or turn alerts on or off |
 | `POST/DELETE` | `/api/alerts/link` | Start connecting a Telegram chat, or disconnect it |
 | `POST` | `/api/alerts/link/check` | Finish connecting after pressing Start in Telegram |
