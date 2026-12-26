@@ -297,6 +297,6 @@
   padding: 22px 14px;
   text-align: center;
   color: #6b778c;
-  font-size: 12px;
+  font-size: calc(12px * var(--text-scale));
   background: #fafbfc;
 }
