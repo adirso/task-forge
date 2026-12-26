@@ -37,7 +37,7 @@
   align-items: center;
   gap: 4px;
   color: #6b778c;
-  font-size: 11px;
+  font-size: calc(12px * var(--text-scale));
 }
 
 .subtaskLabel svg,
@@ -53,7 +53,7 @@
   padding: 0;
   background: none;
   color: #253858;
-  font-size: 14px;
+  font-size: calc(14px * var(--text-scale));
   font-weight: 600;
   line-height: 1.4;
   text-align: left;
@@ -90,7 +90,7 @@
   gap: 5px;
   margin: 0;
   color: #bf2600;
-  font-size: 12px;
+  font-size: calc(12px * var(--text-scale));
   line-height: 1.4;
   overflow-wrap: anywhere;
 }
@@ -103,7 +103,7 @@
 
 .meta {
   color: #6b778c;
-  font-size: 12px;
+  font-size: calc(12px * var(--text-scale));
 }
 
 .assignee {
@@ -124,7 +124,7 @@
   min-height: 44px;
   margin-block: -12px;
   padding-left: 8px;
-  font-size: 12px;
+  font-size: calc(12px * var(--text-scale));
   font-weight: 700;
   text-decoration: none;
 }
