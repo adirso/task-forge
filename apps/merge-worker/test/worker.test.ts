@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { TaskGate } from "@taskforge/contracts";
-import { syncTask } from "../src/worker.js";
+import { needsSync, syncTask } from "../src/worker.js";
 
 const head = "a".repeat(40), url = "https://github.com/example/repo/pull/1";
 function fixture() {
@@ -81,4 +81,46 @@ test("policy errors stop GitHub writes", async () => {
     return f.api(path, method, body);
   }));
   assert.equal(f.merged(), 0);
+});
+
+test("a failed first pull request lookup is recorded once against the authorized commit and can be retried", async () => {
+  const f = fixture(); const lookup = f.github.pullRequest;
+  f.github.pullRequest = async () => { throw new Error("401 sensitive upstream body"); };
+  await assert.rejects(syncTask({ id: "task", pullRequestUrl: url }, f.github, f.api), /synchronization failed/);
+  assert.deepEqual(f.results, [{ headSha: head, pullRequestUrl: url, baseRef: "main", status: "FAILED", error: "GITHUB_ERROR" }]);
+  f.gate.delivery!.status = "FAILED";
+  await assert.rejects(syncTask({ id: "task", pullRequestUrl: url }, f.github, f.api));
+  assert.equal(f.results.length, 1);
+  // Access is restored, but only a person's retry may resume the merge.
+  f.github.pullRequest = lookup;
+  await syncTask({ id: "task", pullRequestUrl: url }, f.github, f.api);
+  assert.equal(f.merged(), 0);
+  f.gate.delivery!.status = "WAITING";
+  await syncTask({ id: "task", pullRequestUrl: url }, f.github, f.api);
+  assert.equal(f.merged(), 1); assert.equal(f.results.at(-1).status, "MERGED");
+});
+
+test("a failed lookup without a current authorization records nothing", async () => {
+  for (const change of [
+    (gate: TaskGate) => { gate.mergedHeadSha = null; },
+    (gate: TaskGate) => { gate.mergedHeadSha = "b".repeat(40); },
+    (gate: TaskGate) => { gate.delivery!.pullRequestUrl = "https://github.com/example/repo/pull/2"; },
+    (gate: TaskGate) => { gate.delivery!.status = "MERGED"; },
+    (gate: TaskGate) => { gate.delivery = null; },
+  ]) {
+    const f = fixture(); change(f.gate);
+    f.github.pullRequest = async () => { throw new Error("503"); };
+    await assert.rejects(syncTask({ id: "task", pullRequestUrl: url }, f.github, f.api), /synchronization failed/);
+    assert.equal(f.results.length, 0);
+  }
+});
+
+test("the sweep skips cancelled tasks and finished pull requests", () => {
+  const open = { pullRequestUrl: url, pullRequestState: "OPEN", status: "IN_REVIEW" };
+  assert.equal(needsSync(open), true);
+  assert.equal(needsSync({ ...open, pullRequestState: null }), true);
+  assert.equal(needsSync({ ...open, status: "CANCELLED" }), false);
+  assert.equal(needsSync({ ...open, pullRequestState: "MERGED" }), false);
+  assert.equal(needsSync({ ...open, pullRequestState: "CLOSED" }), false);
+  assert.equal(needsSync({ ...open, pullRequestUrl: null }), false);
 });

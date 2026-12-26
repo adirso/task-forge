@@ -2,7 +2,7 @@ import { setTimeout } from "node:timers/promises";
 import { readFileSync } from "node:fs";
 import { installationToken } from "./credentials.js";
 import { GithubClient } from "./github.js";
-import { syncTask, type TaskforgeRequest } from "./worker.js";
+import { needsSync, syncTask, type TaskforgeRequest } from "./worker.js";
 
 const env = process.env;
 for (const name of ["MERGE_WORKER_TASKFORGE_TOKEN", "TASKFORGE_API_URL", "TASKFORGE_PROJECT_ID"]) if (!env[name]) throw new Error(`${name} is required`);
@@ -27,7 +27,7 @@ async function sweep() {
     const result = await api(`/api/projects/${encodeURIComponent(env.TASKFORGE_PROJECT_ID!)}/tasks?${query}`);
     for (const task of result.tasks ?? []) {
       if (controller.signal.aborted) return;
-      if (!task.pullRequestUrl || ["MERGED", "CLOSED"].includes(task.pullRequestState)) continue;
+      if (!needsSync(task)) continue;
       try { await syncTask(task, github, api); }
       catch { process.stderr.write(`Merge Worker: synchronization failed for task ${task.id}\n`); }
     }

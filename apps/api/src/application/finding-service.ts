@@ -6,6 +6,7 @@ import type { RepositorySet, UnitOfWork } from "./repositories.js";
 import type { TaskFindingService } from "./services.js";
 import { AutomationEngine, AutomationFailureError } from "./automation-service.js";
 import { managedHandOverRole, recordHandOver } from "./managed-hand-over.js";
+import { revokeMergeOnCancellation } from "./merge-authorization.js";
 import { enqueueTaskStatusWebhook } from "./transition-effects.js";
 import { decideFixEscalation, recordFixEscalation } from "./fix-escalation.js";
 import { createFixRun } from "./run-service.js";
@@ -74,6 +75,7 @@ export class TaskFindingApplicationService implements TaskFindingService {
       } else if (input.disposition === "ESCALATED") {
         const changed = await r.tasks.update(task.id, { status: "PENDING_DECISION" });
         const automated = await this.automationEngine.apply(r, context, task, changed, "TASK_UPDATED");
+        await revokeMergeOnCancellation(r, context, task, automated, now);
         await enqueueTaskStatusWebhook(r, automated, task.status, context, null, this.newId, this.now);
       }
       await r.activity.record({ projectId: task.projectId, taskId: task.id, actorId: context.actor.userId, action: "task.finding_disposed", metadata: { findingId, disposition: input.disposition, reason, decisionOwnerId: input.decisionOwnerId ?? null, dueAt: input.dueAt ?? null } }); return updated;

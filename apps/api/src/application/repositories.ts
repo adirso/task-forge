@@ -252,6 +252,8 @@ export interface TaskGateRepository {
   invalidateApprovals(taskId: string): Promise<void>;
   approve(taskId: string, headSha: string, actorId: string, policy: { requiredReviewerCount: number; excludedReviewerId: string | null; allowedReviewerIds: string[] }, now: string): Promise<TaskGateEntity | null>;
   merge(taskId: string, headSha: string, actorId: string, now: string): Promise<TaskGateEntity | null>;
+  /** Clears an authorization GitHub has not confirmed as merged. Returns the head it covered, or null when there was none. */
+  revokeMergeAuthorization(taskId: string, now: string): Promise<string | null>;
 }
 export interface TaskFindingRepository {
   listForTask(taskId: string): Promise<TaskFindingEntity[]>;

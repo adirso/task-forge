@@ -16,7 +16,7 @@ export class TaskGateApplicationService implements TaskGateService {
 
   async record(context: RequestContext, taskId: string, input: Pick<TaskGateEntity, "headSha" | "requiredChecks" | "checks"> & { requiredArtifactTypes?: AgentArtifactType[]; pullRequestUrl?: string; baseRef?: string }) {
     return this.unitOfWork.run(async (r) => {
-      const task = await r.tasks.findById(taskId); if (!task) throw new NotFoundError("Task"); const project = await this.authorize(r, context, task.projectId);
+      const task = await this.lockedTask(r, taskId); const project = await this.authorize(r, context, task.projectId);
       if (!(context.actor.role === "ADMIN" || context.actor.userId === project.ownerId || (context.actor.kind === "AGENT" && context.actor.tokenScopes?.includes("task:gate:evidence")))) throw new ForbiddenError("Only the project owner, administrator, or authorized CI agent can record gate evidence");
       this.validateEvidence(input);
       if (input.pullRequestUrl && input.pullRequestUrl !== task.pullRequestUrl) throw new ValidationError("Gate PR does not match the task");
@@ -35,7 +35,8 @@ export class TaskGateApplicationService implements TaskGateService {
       const saved = await r.gates.save(gate);
       if (changedHead) {
         const reviewStatus = project.availableStatuses.includes("IN_REVIEW") ? "IN_REVIEW" : project.availableStatuses.includes("READY_FOR_REVIEW") ? "READY_FOR_REVIEW" : null;
-        if (reviewStatus && task.status !== reviewStatus) {
+        // New commits on a cancelled task must not put it back into review.
+        if (reviewStatus && task.status !== reviewStatus && task.status !== "CANCELLED") {
           const changed = await r.tasks.update(taskId, { status: reviewStatus });
           await enqueueTaskStatusWebhook(r, changed, task.status, context, null, undefined, this.now);
         }
@@ -64,8 +65,9 @@ export class TaskGateApplicationService implements TaskGateService {
 
   async merge(context: RequestContext, taskId: string, headSha: string) {
     return this.unitOfWork.run(async (r) => {
-      const task = await r.tasks.findById(taskId); if (!task) throw new NotFoundError("Task"); const project = await this.authorize(r, context, task.projectId);
+      const task = await this.lockedTask(r, taskId); const project = await this.authorize(r, context, task.projectId);
       if (context.actor.kind !== "HUMAN" || (context.actor.role !== "ADMIN" && context.actor.userId !== project.ownerId)) throw new ForbiddenError("Only a project owner or administrator can authorize a merge");
+      this.assertNotCancelled(task);
       await this.requireReady(r, taskId, headSha, false); await assertVisualProof(r, taskId, headSha); const gate = await r.gates.findByTask(taskId); if (!gate?.approvedHeadSha || gate.approvedHeadSha !== headSha) throw new ValidationError("A Codex approval for the current PR head is required before merging");
       const eligibleApprovals = this.eligibleApprovals(gate, project.reviewPolicy);
       if (project.reviewPolicy.requireIndependentReview && !gate.implementationAgentId) throw new ValidationError("Independent review requires recorded implementation provenance for the current PR head");
@@ -81,9 +83,10 @@ export class TaskGateApplicationService implements TaskGateService {
   /** Dedicated worker capability cannot approve or authorize a merge. */
   async execute(context: RequestContext, taskId: string, input: { headSha: string; pullRequestUrl: string; baseRef: string }) {
     return this.unitOfWork.run(async (r) => {
-      const task = await r.tasks.findById(taskId); if (!task) throw new NotFoundError("Task");
+      const task = await this.lockedTask(r, taskId);
       const project = await this.authorize(r, context, task.projectId);
       this.assertWorker(context);
+      this.assertNotCancelled(task);
       const gate = await this.requireReady(r, taskId, input.headSha);
       this.assertBinding(gate, task.pullRequestUrl, input);
       if (gate.delivery?.status === "FAILED") throw new ValidationError("A human must retry the failed merge before execution");
@@ -101,12 +104,14 @@ export class TaskGateApplicationService implements TaskGateService {
 
   async result(context: RequestContext, taskId: string, input: { headSha: string; pullRequestUrl: string; baseRef: string; status: "FAILED" | "MERGED"; error?: string }) {
     return this.unitOfWork.run(async (r) => {
-      const task = await r.tasks.findById(taskId); if (!task) throw new NotFoundError("Task");
+      const task = await this.lockedTask(r, taskId);
       await this.authorize(r, context, task.projectId); this.assertWorker(context);
       const gate = await r.gates.findByTask(taskId);
       if (!gate || gate.headSha !== input.headSha) throw new ValidationError("PR head changed before the merge result");
       this.assertBinding(gate, task.pullRequestUrl, input);
-      if (gate.mergedHeadSha !== input.headSha) throw new ValidationError("Merge was not authorized for this head");
+      // Cancelling revokes the authorization, but GitHub may already have accepted the merge. Record what GitHub confirmed.
+      const mergedDuringCancellation = input.status === "MERGED" && task.status === "CANCELLED" && gate.approvedHeadSha === input.headSha;
+      if (gate.mergedHeadSha !== input.headSha && !mergedDuringCancellation) throw new ValidationError("Merge was not authorized for this head");
       // Concurrent workers and delayed callbacks must never demote a confirmed merge.
       if (gate.delivery?.status === "MERGED") return gate;
       const saved = await r.gates.save({ ...gate, delivery: { ...gate.delivery!, status: input.status, error: input.status === "FAILED" ? input.error ?? "GitHub merge failed" : null, confirmedAt: input.status === "MERGED" ? this.now() : null }, updatedAt: this.now() });
@@ -116,6 +121,15 @@ export class TaskGateApplicationService implements TaskGateService {
     });
   }
 
+  /** Locks the task first, so a concurrent cancellation is either visible here or applied after this change. */
+  private async lockedTask(r: Parameters<Parameters<UnitOfWork["run"]>[0]>[0], taskId: string) {
+    await r.plans.lockTask(taskId);
+    const task = await r.tasks.findById(taskId); if (!task) throw new NotFoundError("Task");
+    return task;
+  }
+  private assertNotCancelled(task: { status: string }) {
+    if (task.status === "CANCELLED") throw new ValidationError("The task is cancelled. Reopen it and authorize the merge again");
+  }
   private assertWorker(context: RequestContext) {
     if (context.actor.kind !== "AGENT" || !context.actor.tokenScopes?.includes("task:gate:execute")) throw new ForbiddenError("Only the dedicated merge worker can execute merges");
   }

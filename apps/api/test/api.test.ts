@@ -2392,6 +2392,63 @@ test("inbox lists approved work until its merge is decided", async () => {
   assert.deepEqual(await f.inbox(f.ownerToken), []);
 });
 
+test("cancelling a task revokes its pending merge until a person authorizes it again", async () => {
+  const f = await inboxFixture("GATEC");
+  const pullRequestUrl = "https://github.com/example/repo/pull/134";
+  const headSha = "a".repeat(40), nextSha = "b".repeat(40);
+  const binding = { headSha, pullRequestUrl, baseRef: "main" };
+  const token = async (name: string, permissions: string[]) => (await f.call(f.adminToken, "POST", `/users/${f.inboxAgentId}/tokens`, { name, permissions })).token;
+  const approver = await token("Gate approver", ["task:gate:approve"]);
+  const worker = await token("Merge worker", ["task:read", "task:gate:evidence", "task:gate:execute"]);
+  const evidence = (sha: string, status: string) => ({ headSha: sha, pullRequestUrl, baseRef: "main", requiredChecks: ["ci"], checks: [{ name: "ci", status, headSha: sha }] });
+  const send = (credential: string, path: string, payload: unknown) => app.inject({ method: "POST", url: `/api${path}`, headers: { authorization: `Bearer ${credential}` }, payload: payload as object });
+  const authorizeDuringRerun = async (title: string) => {
+    const task = await f.createTask(title, { status: "APPROVED", pullRequestUrl, pullRequestState: "OPEN" });
+    await f.call(worker, "PUT", `/tasks/${task.id}/gate`, evidence(headSha, "PASS"));
+    await f.call(approver, "POST", `/tasks/${task.id}/gate/approve`, { headSha });
+    await f.call(worker, "PUT", `/tasks/${task.id}/gate`, evidence(headSha, "PENDING"));
+    await f.call(f.ownerToken, "POST", `/tasks/${task.id}/gate/merge`, { headSha });
+    return task;
+  };
+  const task = await authorizeDuringRerun("Cancelled while CI reruns");
+  await f.call(f.ownerToken, "PATCH", `/tasks/${task.id}`, { status: "CANCELLED" });
+  const cancelled = (await f.call(f.ownerToken, "GET", `/tasks/${task.id}/gate`)).gate;
+  assert.equal(cancelled.mergedHeadSha, null);
+  assert.equal(cancelled.mergedById, null);
+  assert.equal(cancelled.approvals.length, 1);
+  assert.equal((await db.prepare("SELECT metadata FROM activity WHERE task_id = ? AND action = 'task.merge_revoked'").all(task.id)).length, 1);
+
+  await f.call(worker, "PUT", `/tasks/${task.id}/gate`, evidence(headSha, "PASS"));
+  assert.match((await send(worker, `/tasks/${task.id}/gate/execute`, binding)).body, /task is cancelled/);
+  assert.match((await send(f.ownerToken, `/tasks/${task.id}/gate/merge`, { headSha })).body, /task is cancelled/);
+
+  // Reopening alone does not bring the old authorization back.
+  await f.call(f.ownerToken, "PATCH", `/tasks/${task.id}`, { status: "IN_REVIEW" });
+  assert.match((await send(worker, `/tasks/${task.id}/gate/execute`, binding)).body, /Human authorization/);
+  await f.call(f.ownerToken, "POST", `/tasks/${task.id}/gate/merge`, { headSha });
+  await f.call(worker, "POST", `/tasks/${task.id}/gate/execute`, binding);
+
+  // Cancelled after execution was allowed: GitHub's confirmation is still the truth, a failure is not.
+  await f.call(f.ownerToken, "PATCH", `/tasks/${task.id}`, { status: "CANCELLED" });
+  assert.match((await send(worker, `/tasks/${task.id}/gate/result`, { ...binding, status: "FAILED", error: "GITHUB_ERROR" })).body, /not authorized/);
+  await f.call(worker, "POST", `/tasks/${task.id}/gate/result`, { ...binding, status: "MERGED" });
+  const merged = (await f.call(f.ownerToken, "GET", `/tasks/${task.id}`)).task;
+  assert.equal(merged.pullRequestState, "MERGED");
+  assert.equal(merged.status, "CANCELLED");
+
+  const moved = await authorizeDuringRerun("Head moves after cancellation");
+  await f.call(f.ownerToken, "PATCH", `/tasks/${moved.id}`, { status: "CANCELLED" });
+  await f.call(worker, "PUT", `/tasks/${moved.id}/gate`, evidence(nextSha, "PASS"));
+  assert.equal((await f.call(f.ownerToken, "GET", `/tasks/${moved.id}`)).task.status, "CANCELLED");
+
+  // An automation that cancels the task revokes the merge too.
+  const automated = await authorizeDuringRerun("Cancelled by an automation");
+  await f.call(f.ownerToken, "POST", `/projects/${automated.projectId}/automations`, { name: "Cancel paused work", conditions: [{ field: "status", operator: "changed_to", value: "TODO" }], actions: [{ field: "status", valueType: "static", value: "CANCELLED" }] });
+  await f.call(f.ownerToken, "PATCH", `/tasks/${automated.id}`, { status: "TODO" });
+  assert.equal((await f.call(f.ownerToken, "GET", `/tasks/${automated.id}`)).task.status, "CANCELLED");
+  assert.equal((await f.call(f.ownerToken, "GET", `/tasks/${automated.id}/gate`)).gate.mergedHeadSha, null);
+});
+
 test("authorizing a merge keeps the pull request state until Delivery Monitor confirms the merge", async () => {
   const f = await inboxFixture("GATEM");
   const pullRequestUrl = "https://github.com/example/repo/pull/142";

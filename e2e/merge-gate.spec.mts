@@ -21,6 +21,7 @@ for (const suite of ["workspace browser smoke", "mobile workspace smoke"]) test(
   const workerToken = (await call("POST", `/users/${worker.id}/tokens`, { name: "Merge execution", permissions: ["task:read", "task:gate:evidence", "task:gate:execute"] })).token;
   const { task } = await call("POST", `/projects/${project.id}/tasks`, { title: "Reviewed commit awaits merge", status: "IN_REVIEW", pullRequestUrl: "https://github.com/example/repo/pull/1", pullRequestState: "OPEN" });
   const binding = { headSha: "a".repeat(40), pullRequestUrl: task.pullRequestUrl, baseRef: "main" };
+  let failLookup = false;
   let failMerge = true;
   let mergeRequests = 0;
   const github = new GithubClient("test-only", async (input, init) => {
@@ -33,6 +34,7 @@ for (const suite of ["workspace browser smoke", "mobile workspace smoke"]) test(
       mergeRequests++;
       return failMerge ? Response.json({ message: "Upstream error" }, { status: 503 }) : Response.json({ merged: true });
     }
+    if (failLookup) return Response.json({ message: "Bad credentials" }, { status: 401 });
     return Response.json({ head: { sha: binding.headSha }, base: { ref: "main" }, state: "open", merged: false, draft: false });
   });
   const synchronize = () => syncTask(task, github, (path, method = "GET", body) => call(method, path.replace(/^\/api/, ""), body, workerToken));
@@ -49,12 +51,33 @@ for (const suite of ["workspace browser smoke", "mobile workspace smoke"]) test(
   await panel.getByRole("button", { name: "Authorize merge" }).click();
   await expect(panel.getByRole("status")).toContainText("Merge authorized");
   expect((await call("GET", `/tasks/${task.id}`)).task.pullRequestState).toBe("OPEN");
+  // Losing GitHub access before the pull request can be read is visible and retryable.
+  failLookup = true;
+  await expect(synchronize()).rejects.toThrow("Merge synchronization failed");
+  expect(mergeRequests).toBe(0);
+  await expect(panel.getByRole("status")).toContainText("Merge failed", { timeout: 10_000 });
+  failLookup = false;
+  await panel.getByRole("button", { name: "Retry merge" }).click();
+  await expect(panel.getByRole("status")).toContainText("Merge authorized");
   await expect(synchronize()).rejects.toThrow("Merge synchronization failed");
   expect(mergeRequests).toBe(1);
   await expect(panel.getByRole("button", { name: "Retry merge" })).toBeVisible({ timeout: 10_000 });
   await panel.getByRole("button", { name: "Retry merge" }).click();
   await expect(panel.getByRole("status")).toContainText("Merge authorized");
   failMerge = false;
+  // Cancelling revokes the authorization, and reopening does not restore it.
+  await call("PATCH", `/tasks/${task.id}`, { status: "CANCELLED" });
+  await synchronize();
+  expect(mergeRequests).toBe(1);
+  expect((await call("GET", `/tasks/${task.id}`)).task.status).toBe("CANCELLED");
+  await page.reload();
+  await expect(panel.getByRole("status")).toContainText("Task cancelled");
+  await expect(panel.getByRole("button")).toHaveCount(0);
+  await call("PATCH", `/tasks/${task.id}`, { status: "IN_REVIEW" });
+  await page.reload();
+  await expect(panel.getByRole("status")).toContainText("Awaiting human merge authorization");
+  await panel.getByRole("button", { name: "Authorize merge" }).click();
+  await expect(panel.getByRole("status")).toContainText("Merge authorized");
   await synchronize();
   expect(mergeRequests).toBe(2);
   await expect(panel.getByRole("status")).toContainText("confirmed by GitHub", { timeout: 10_000 });

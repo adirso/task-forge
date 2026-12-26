@@ -890,6 +890,15 @@ function createTaskGateRepository(db: DatabasePort): TaskGateRepository {
       return this.findByTask(taskId);
     },
     async merge(taskId, headSha, actorId, now) { const result = await db.prepare("UPDATE task_gate_evidence SET merged_head_sha = head_sha, merged_by_id = ?, merged_at = ?, updated_at = ? WHERE task_id = ? AND head_sha = ? AND approved_head_sha = ?").run(actorId, now, now, taskId, headSha, headSha); return result.changes ? this.findByTask(taskId) : null; },
+    async revokeMergeAuthorization(taskId, now) {
+      // The locking read sees evidence committed after this transaction's snapshot, so nothing newer is overwritten.
+      const row = await db.prepare(`SELECT merged_head_sha, delivery_json FROM task_gate_evidence WHERE task_id = ?${db.dialect === "mysql" ? " FOR UPDATE" : ""}`).get(taskId);
+      const headSha = nullableText(row?.merged_head_sha);
+      const delivery = row?.delivery_json ? JSON.parse(String(row.delivery_json)) as TaskGateEntity["delivery"] : null;
+      if (!headSha || delivery?.status === "MERGED") return null;
+      await db.prepare("UPDATE task_gate_evidence SET merged_head_sha = NULL, merged_by_id = NULL, merged_at = NULL, delivery_json = ?, updated_at = ? WHERE task_id = ?").run(JSON.stringify(delivery ? { ...delivery, status: "WAITING", error: null } : null), now, taskId);
+      return headSha;
+    },
   };
 }
 

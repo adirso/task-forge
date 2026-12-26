@@ -9,7 +9,7 @@ function setup(reviewPolicy = project.reviewPolicy) {
   const taskRecord: any = { ...task, pullRequestUrl: "https://github.com/example/repo/pull/1" };
   let gate: any = null; const findings: any[] = []; const artifacts: any[] = [];
   const implementationRun = { id: "run-1", executedById: "implementer-1" };
-  const set = { projects: { findById: async () => ({ ...project, reviewPolicy }) }, memberships: { isMember: async () => true }, users: { findById: async (id: string) => ({ id, kind: id === "owner-1" ? "HUMAN" : "AGENT", role: id === "owner-1" ? "ADMIN" : "MEMBER" }) }, tasks: { findById: async () => taskRecord, update: async (_id: string, input: unknown) => Object.assign(taskRecord, input) }, handoffs: { findPublishedByTaskHead: async () => ({ runId: "run-1" }) }, runs: { listForTask: async () => [], findById: async () => implementationRun }, findings: { listForTask: async () => findings }, artifacts: { listForTask: async (_taskId: string, headSha?: string) => artifacts.filter((artifact) => !headSha || artifact.headSha === headSha) }, activity: { record: async () => undefined }, gates: {
+  const set = { projects: { findById: async () => ({ ...project, reviewPolicy }) }, memberships: { isMember: async () => true }, users: { findById: async (id: string) => ({ id, kind: id === "owner-1" ? "HUMAN" : "AGENT", role: id === "owner-1" ? "ADMIN" : "MEMBER" }) }, tasks: { findById: async () => taskRecord, update: async (_id: string, input: unknown) => Object.assign(taskRecord, input) }, handoffs: { findPublishedByTaskHead: async () => ({ runId: "run-1" }) }, runs: { listForTask: async () => [], findById: async () => implementationRun }, findings: { listForTask: async () => findings }, plans: { lockTask: async () => undefined }, artifacts: { listForTask: async (_taskId: string, headSha?: string) => artifacts.filter((artifact) => !headSha || artifact.headSha === headSha) }, activity: { record: async () => undefined }, gates: {
     findByTask: async () => gate,
     invalidateApprovals: async () => { if (gate) gate.approvals = []; },
     save: async (input: any) => { gate = input; return input; },
@@ -173,4 +173,29 @@ test("stale results, changed PRs, findings and review policy block execution", a
   findings.length = 0;
   taskRecord.pullRequestUrl = "https://github.com/example/repo/pull/2";
   await assert.rejects(service.execute(worker, task.id, binding), /PR or target branch/);
+});
+
+test("a task cancelled during pending CI cannot be authorized, executed or marked failed", async () => {
+  const { service, taskRecord } = setup();
+  await service.record(human, task.id, evidence);
+  await service.approve(codex, task.id, binding.headSha);
+  await service.record(human, task.id, { ...evidence, checks: [{ ...evidence.checks[0], status: "PENDING" }] });
+  await service.merge(human, task.id, binding.headSha);
+  taskRecord.status = "CANCELLED";
+  await service.record(human, task.id, evidence);
+  await assert.rejects(service.execute(worker, task.id, binding), /task is cancelled/);
+  await assert.rejects(service.merge(human, task.id, binding.headSha), /task is cancelled/);
+  assert.equal(taskRecord.pullRequestState, "OPEN");
+});
+
+test("new commits and targets on a cancelled task do not reopen it", async () => {
+  const { service, taskRecord } = setup();
+  await service.record(human, task.id, evidence);
+  taskRecord.status = "CANCELLED";
+  const next = "b".repeat(40);
+  const changed = await service.record(human, task.id, { ...evidence, headSha: next, checks: [{ ...evidence.checks[0], headSha: next }] });
+  assert.equal(changed.headSha, next);
+  assert.equal(taskRecord.status, "CANCELLED");
+  await service.record(human, task.id, { ...evidence, headSha: next, baseRef: "release", checks: [{ ...evidence.checks[0], headSha: next }] });
+  assert.equal(taskRecord.status, "CANCELLED");
 });
