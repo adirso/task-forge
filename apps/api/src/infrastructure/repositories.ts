@@ -613,6 +613,13 @@ function createAlertRepository(db: DatabasePort): AlertRepository {
     },
     async findSubscription(userId, channel) { const row = await db.prepare("SELECT * FROM alert_subscriptions WHERE user_id = ? AND channel = ?").get(userId, channel); return row ? toSubscription(row) : null; },
     async findSubscriptionByLinkCode(channel, codeHash, now) { const row = await db.prepare("SELECT * FROM alert_subscriptions WHERE channel = ? AND link_code_hash = ? AND link_expires_at > ?").get(channel, codeHash, now); return row ? toSubscription(row) : null; },
+    async consumeLink(input, codeHash) {
+      const result = await db.prepare(`UPDATE alert_subscriptions SET enabled = 1, destination = ?, destination_label = ?,
+        link_code_hash = NULL, link_expires_at = NULL, updated_at = ?
+        WHERE user_id = ? AND channel = ? AND link_code_hash = ? AND link_expires_at > ?`)
+        .run(input.destination, input.destinationLabel, input.updatedAt, input.userId, input.channel, codeHash, input.updatedAt);
+      return result.changes === 1;
+    },
     async saveSubscription(input) {
       await db.prepare("DELETE FROM alert_subscriptions WHERE user_id = ? AND channel = ?").run(input.userId, input.channel);
       await db.prepare("INSERT INTO alert_subscriptions (user_id, channel, enabled, destination, destination_label, link_code_hash, link_expires_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)").run(input.userId, input.channel, input.enabled ? 1 : 0, input.destination, input.destinationLabel, input.linkCodeHash, input.linkExpiresAt, input.updatedAt);

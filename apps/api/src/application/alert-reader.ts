@@ -22,6 +22,7 @@ export class AlertReader {
   private readonly now: () => Date;
   private timer: ReturnType<typeof setInterval> | null = null;
   private running: Promise<void> | null = null;
+  private readonly outbound = new Map<string, Promise<void>>();
   private stopping = false;
   /** Undefined while the stored error may be another server's. */
   private lastError: string | null | undefined;
@@ -45,6 +46,7 @@ export class AlertReader {
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
     await this.running;
+    await Promise.all(this.outbound.values());
     // Lets another server, or this one after a restart, continue at once.
     await this.unitOfWork.run(({ alerts }) => alerts.releaseReader(this.channel.id, this.holder)).catch(() => undefined);
   }
@@ -103,6 +105,16 @@ export class AlertReader {
       this.options.logger?.warn?.({}, "Could not handle a message to the alert bot");
       response = { text: "Something went wrong in TaskForge. Open it to check, then try again." };
     }
+    // Commit in update order before advancing the cursor. Only Telegram I/O runs independently.
+    const chat = message.destination;
+    const previous = this.outbound.get(chat) ?? Promise.resolve();
+    const pending = previous.then(() => this.reply(credential, message, response))
+      .catch(() => { this.options.logger?.warn?.({}, "Could not reply to the alert chat"); })
+      .finally(() => { if (this.outbound.get(chat) === pending) this.outbound.delete(chat); });
+    this.outbound.set(chat, pending);
+  }
+
+  private async reply(credential: string, message: AlertIncoming, response: AlertResponse) {
     if (message.type === "ACTION") {
       await this.attempt(this.channel.confirmAction(credential, message.actionId));
       if (response.settled) await this.attempt(this.channel.removeActions(credential, message.destination, message.alertId));

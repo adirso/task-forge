@@ -409,7 +409,34 @@ test("plans, merges and other alerts cannot be answered from the chat", async ()
   assert.match(await say(501, "option A", await alertMessage()), /cannot be answered from the chat/);
 });
 
-test("a run-limit request is answered with buttons, once", async () => {
+for (const change of ["disconnect", "replace", "expire"] as const) {
+  test(`Start cannot connect after a concurrent link change: ${change}`, async (t) => {
+    await configure();
+    const { InboxApplicationService } = await import("../src/application/inbox-service.js");
+    const original = InboxApplicationService.prototype.list;
+    const paused = Promise.withResolvers<void>();
+    const resume = Promise.withResolvers<void>();
+    t.mock.method(InboxApplicationService.prototype, "list", async function (this: InstanceType<typeof InboxApplicationService>, ...args: Parameters<typeof original>) {
+      paused.resolve();
+      await resume.promise;
+      return original.apply(this, args);
+    });
+    const code = async () => new URL((await call("POST", "/alerts/link", owner)).url).searchParams.get("start");
+    const pending = say(501, `/start ${await code()}`);
+    await paused.promise;
+    let replacement;
+    try {
+      if (change === "disconnect") await call("DELETE", "/alerts/link", owner);
+      else if (change === "replace") replacement = await code();
+      else clock += 16 * 60_000;
+    } finally { resume.resolve(); }
+    assert.match(await pending, /has expired.*nothing was connected/);
+    assert.equal((await call("GET", "/alerts", owner)).alerts.connected, false);
+    if (replacement) assert.match(await say(502, `/start ${replacement}`), /^Connected/);
+  });
+}
+
+async function setupRunLimit() {
   await configure();
   await connect(owner, 501);
   await db.prepare("UPDATE projects SET management_policy = ? WHERE id = ?").run(JSON.stringify({ managerAgentId: randomUUID(), implementerAgentId: randomUUID(), reviewerAgentId: randomUUID(), maxActiveTasks: 1 }), projectId);
@@ -421,6 +448,36 @@ test("a run-limit request is answered with buttons, once", async () => {
     const alert = await alertMessage();
     return { task, alert, hold: async () => (await db.prepare("SELECT stopped_at, released_at FROM task_holds WHERE task_id = ?").get(task.id))!, grants: () => db.prepare("SELECT actor_id, additional_runs FROM agent_cycle_grants WHERE task_id = ?").all(task.id) };
   };
+  return request;
+}
+
+test("a slow callback does not delay Start in another chat", async (t) => {
+  const request = await setupRunLimit();
+  const allowed = await request("Slow callback");
+  const code = new URL((await call("POST", "/alerts/link", outsider)).url).searchParams.get("start");
+  const resume = Promise.withResolvers<void>();
+  const start = clock;
+  t.mock.method(channel, "confirmAction", async () => { await resume.promise; clock += 8_000; });
+  t.mock.method(channel, "removeActions", async () => { clock += 8_000; });
+  telegram.updates.push(
+    { update_id: updateId++, callback_query: { id: "slow", data: "runs:allow", from: from(501), message: { message_id: allowed.alert, chat: { id: 501, type: "private" } } } },
+    { update_id: updateId++, message: { message_id: 99, text: `/start ${code}`, chat: { id: 601, type: "private" }, from: from(601) } },
+  );
+  try {
+    await reader.tick();
+    assert.ok(clock - start < 15_000);
+    assert.ok(telegram.sent().some(({ body }) => String(body.chat_id) === "601" && /^Connected/.test(String(body.text))));
+    assert.equal((await allowed.grants()).length, 1);
+  } finally {
+    resume.resolve();
+    await reader.stop();
+    await db.prepare("UPDATE projects SET management_policy = NULL WHERE id = ?").run(projectId);
+  }
+  assert.equal(clock - start, 16_000);
+});
+
+test("a run-limit request is answered with buttons, once", async () => {
+  const request = await setupRunLimit();
   const allowed = await request("Allow");
   const { body } = telegram.sent().at(-1)!;
   assert.doesNotMatch(String(body.text), /hunter2/);

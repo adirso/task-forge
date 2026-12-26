@@ -272,6 +272,7 @@ export interface AlertRepository {
   deleteChannel(channel: AlertChannelId): Promise<void>;
   findSubscription(userId: string, channel: AlertChannelId): Promise<AlertSubscriptionEntity | null>;
   findSubscriptionByLinkCode(channel: AlertChannelId, codeHash: string, now: string): Promise<AlertSubscriptionEntity | null>;
+  consumeLink(input: AlertSubscriptionEntity, codeHash: string): Promise<boolean>;
   saveSubscription(input: AlertSubscriptionEntity): Promise<void>;
   /** People who are connected and have alerts on. */
   listActiveSubscriptions(channel: AlertChannelId): Promise<Array<AlertSubscriptionEntity & { userName: string; userRole: UserRole }>>;

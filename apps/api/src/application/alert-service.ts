@@ -163,20 +163,23 @@ export class AlertApplicationService {
       return user?.kind === "HUMAN" && !user.deactivatedAt ? { subscription: subscription!, user } : null;
     });
     if (!found) return null;
-    await this.save({ actor: { userId: found.user.id, kind: found.user.kind, role: found.user.role, tokenScopes: null } }, {
+    const connected = await this.save({ actor: { userId: found.user.id, kind: found.user.kind, role: found.user.role, tokenScopes: null } }, {
       ...found.subscription, enabled: true, destination: link.destination, destinationLabel: link.label, linkCodeHash: null, linkExpiresAt: null,
-    });
-    return { userName: found.user.name };
+    }, hashCode(link.code));
+    return connected ? { userName: found.user.name } : null;
   }
 
   /** Save, and start from a clean slate: whatever is already waiting is known, not new. */
-  private async save(context: RequestContext, subscription: AlertSubscriptionEntity) {
+  private async save(context: RequestContext, subscription: AlertSubscriptionEntity, codeHash?: string) {
     const waiting = subscription.enabled ? await this.inbox.list(context) : [];
-    const now = this.now().toISOString();
-    await this.unitOfWork.run(async ({ alerts }: RepositorySet) => {
+    return this.unitOfWork.run(async ({ alerts }: RepositorySet) => {
+      const now = this.now().toISOString();
+      const updated = { ...subscription, updatedAt: now };
+      if (codeHash && !await alerts.consumeLink(updated, codeHash)) return false;
       await alerts.closeItems(subscription.userId, this.channel.id, now);
       for (const item of waiting) await alerts.openItem({ id: randomUUID(), userId: subscription.userId, channel: this.channel.id, itemId: item.id, itemType: item.type, taskId: item.taskId, alert: false, now });
-      await alerts.saveSubscription({ ...subscription, updatedAt: now });
+      if (!codeHash) await alerts.saveSubscription(updated);
+      return true;
     });
   }
 
