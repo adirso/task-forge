@@ -67,5 +67,17 @@
 :global(.project-status-options) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 
 :global(.agent-workflow-options) { grid-template-columns: 1fr; }
+
+  :global(.project-modal) { max-height: calc(100dvh - 20px - var(--safe-y)); }
+  :global(.project-modal-side) { padding: 12px; }
+
+  :global(.project-status-options label), :global(.dependency-policy-setting > label:has(> input[type="checkbox"])) { min-height: 44px; font-size: 12px; }
+  :global(.project-status-options input), :global(.dependency-policy-setting input[type="checkbox"]) { width: 18px; height: 18px; flex: 0 0 auto; }
+  :global(.dependency-policy-setting small), :global(.project-status-settings label small), :global(.project-modal label small) { font-size: 11px; font-weight: 400; }
+
+  /* Archive takes its own full-width row; Cancel and Save share the next one. */
+  :global(.project-modal > footer > span:empty) { display: none; }
+  :global(.project-modal > footer > .button), :global(.project-modal > footer > div) { flex: 1 1 100%; }
+  :global(.project-modal > footer > div > .button) { flex: 1 1 0; }
 }
 

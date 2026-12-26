@@ -103,3 +103,12 @@
 .textPreviewLarge {
   font-size: 24px;
 }
+
+@media (max-width: 650px) {
+  .heading { padding: 18px 16px 14px; }
+  .group { padding: 16px; }
+  .choiceGrid { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+  .choice { min-height: 64px; }
+  .choiceCopy strong { font-size: 13px; }
+  .choiceCopy small { font-size: 12px; }
+}

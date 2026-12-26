@@ -3,6 +3,7 @@ import type { ApiTokenMetadata } from "@taskforge/contracts";
 import { Activity, BellRing, Bot, Check, HardDrive, Monitor, Plug, ShieldCheck, UserRound, UsersRound } from "lucide-react";
 import { api } from "../../lib/api";
 import { copyText } from "../../lib/clipboard";
+import { useActiveInView } from "../../lib/useActiveInView";
 import { type AgentDetailTab, type SettingsTab, parseSettingsTab, readSettingsLocation, writeSettingsLocation } from "../../lib/settingsNav";
 import { AgentOpsPage } from "../AgentOpsPage";
 import { RevealTokenConfirmModal } from "../../components/RevealTokenConfirmModal";
@@ -51,6 +52,7 @@ export function SettingsPage({ user, users, defaultView, textSize, onUserUpdated
   const [backupMessage, setBackupMessage] = useState("");
   const [backupError, setBackupError] = useState("");
   const prevAgentRef = useRef("");
+  const navRef = useActiveInView<HTMLElement>(tab);
 
   useEffect(() => {
     const nextTab = parseSettingsTab(tab, user.role === "ADMIN");
@@ -325,7 +327,7 @@ export function SettingsPage({ user, users, defaultView, textSize, onUserUpdated
         <p>Manage your account, workspace preferences, and agent access.</p>
       </header>
       <div className={styles.layout}>
-        <nav className={styles.nav} aria-label="Settings sections">
+        <nav ref={navRef} className={styles.nav} aria-label="Settings sections">
           <button type="button" className={navClass(tab === "account")} aria-current={tab === "account" ? "page" : undefined} onClick={() => setTab("account")}><UserRound /> Account</button>
           <button type="button" className={navClass(tab === "appearance")} aria-current={tab === "appearance" ? "page" : undefined} onClick={() => setTab("appearance")}><Monitor /> Appearance</button>
           <button type="button" className={navClass(tab === "alerts")} aria-current={tab === "alerts" ? "page" : undefined} onClick={() => setTab("alerts")}><BellRing /> Alerts</button>

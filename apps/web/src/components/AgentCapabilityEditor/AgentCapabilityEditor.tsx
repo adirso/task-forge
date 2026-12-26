@@ -50,7 +50,7 @@ export function AgentCapabilityEditor({ agent, onUpdated, onSuccess, onError, em
         </div>
       )}
       {agent.capabilityProfileError && <div className="form-error" role="alert">{agent.capabilityProfileError}</div>}
-      <div className="pr-fields-row">
+      <div className={styles.fields}>
         <label>Provider<input value={profile.provider} onChange={(event) => setProfile({ ...profile, provider: event.target.value })} required /></label>
         <label>Model<input value={profile.model} onChange={(event) => setProfile({ ...profile, model: event.target.value })} required /></label>
       </div>
@@ -67,7 +67,7 @@ export function AgentCapabilityEditor({ agent, onUpdated, onSuccess, onError, em
           ))}
         </div>
       </fieldset>
-      <div className="pr-fields-row">
+      <div className={styles.fields}>
         <label>Capacity<input type="number" min="1" max="32" value={profile.maxConcurrency} onChange={(event) => setProfile({ ...profile, maxConcurrency: Number(event.target.value) })} /></label>
         <label>Availability
           <select value={profile.availability} onChange={(event) => setProfile({ ...profile, availability: event.target.value as AgentCapabilityProfile["availability"] })}>

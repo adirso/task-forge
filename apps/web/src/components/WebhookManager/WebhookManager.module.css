@@ -7,13 +7,19 @@
   gap: 8px;
 }
 
-.label {
+/* `.form .label` outranks the Agents section's own `label` rules. */
+.form .label {
   display: flex;
   align-items: center;
   gap: 6px;
   color: #42526e;
   font-size: 11px;
   font-weight: 650;
+}
+
+.form .label > span {
+  color: inherit;
+  font-weight: inherit;
 }
 
 .label svg {
@@ -150,4 +156,14 @@
     grid-column: 2;
     justify-self: start;
   }
+}
+
+@media (max-width: 650px) {
+  .form .label { font-size: 12px; }
+  .row input { height: 44px; }
+  .hint, .secretStatus small { font-size: 11px; }
+  .secretStatus strong { font-size: 12px; }
+  .secretStatus :global(.button) { height: 44px; min-height: 44px; padding: 0 14px; font-size: 13px; }
+  .issued > strong, .issued > p, .issued code, .issued button { font-size: 12px; }
+  .issued button { min-height: 44px; }
 }

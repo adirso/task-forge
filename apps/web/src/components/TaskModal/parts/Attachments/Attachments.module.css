@@ -184,7 +184,21 @@ button.icon {
   .backdrop {
     padding: calc(8px + var(--safe-top)) 8px calc(8px + var(--safe-bottom));
   }
+  .dialog {
+    height: calc(100dvh - 16px - var(--safe-y));
+  }
+  .dialogHeader {
+    padding: 4px 4px 4px 12px;
+  }
+  .dialogHeader button,
+  .nav {
+    width: 44px;
+    height: 44px;
+  }
+  .dialogHeader button svg {
+    width: 18px;
+  }
   .stage {
-    padding: 8px 44px;
+    padding: 8px 56px;
   }
 }

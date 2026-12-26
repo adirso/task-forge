@@ -1,3 +1,4 @@
+import { useActiveInView } from "../../../../../../lib/useActiveInView";
 import { KeyRound, Route, Trash2, UserRound, Webhook } from "lucide-react";
 import { IdentityPanel } from "./parts/IdentityPanel";
 import { AccessPanel } from "./parts/AccessPanel";
@@ -38,9 +39,10 @@ export function AgentDetail({
   onRemoveAgentAvatar,
   onDeleteAgent,
 }: AgentDetailProps) {
+  const tabsRef = useActiveInView<HTMLElement>(agentDetailTab);
   return (
     <div className={styles.root} aria-label={`${agent.name} settings`}>
-      <nav className={styles.tabs} role="tablist" aria-label={`${agent.name} setting sections`}>
+      <nav ref={tabsRef} className={styles.tabs} role="tablist" aria-label={`${agent.name} setting sections`}>
         <button type="button" role="tab" aria-selected={agentDetailTab === "identity"} className={tabClass(agentDetailTab === "identity")} onClick={() => onAgentDetailTabChange("identity")}><UserRound /> Identity</button>
         <button type="button" role="tab" aria-selected={agentDetailTab === "access"} className={tabClass(agentDetailTab === "access")} onClick={() => onAgentDetailTabChange("access")}><KeyRound /> Access</button>
         <button type="button" role="tab" aria-selected={agentDetailTab === "deliveries"} className={tabClass(agentDetailTab === "deliveries")} onClick={() => onAgentDetailTabChange("deliveries")}><Webhook /> Deliveries</button>

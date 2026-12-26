@@ -125,3 +125,22 @@
 :global(.settings-section-heading) { padding: 22px 24px 18px; border-bottom: 1px solid #ebecf0; }
 :global(.settings-section-heading h2) { margin: 0 0 5px; font-size: 19px; }
 :global(.settings-section-heading p) { margin: 0; color: #6b778c; font-size: 12px; }
+
+@media (max-width: 650px) {
+  .header { padding: 18px 16px; }
+  .layout { padding: 12px 12px calc(24px + var(--safe-bottom)); }
+  .navButton { height: 44px; }
+  .navButton span { font-size: 11px; }
+
+  .content .message {
+    left: calc(16px + var(--safe-left));
+    right: calc(16px + var(--safe-right));
+    bottom: calc(16px + var(--safe-bottom));
+    width: fit-content;
+    margin: 0 auto;
+    padding: 12px 16px;
+    font-size: 13px;
+  }
+
+  :global(.settings-section-heading) { padding: 18px 16px 14px; }
+}

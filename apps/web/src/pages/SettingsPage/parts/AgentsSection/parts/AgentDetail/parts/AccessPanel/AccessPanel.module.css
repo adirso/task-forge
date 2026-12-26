@@ -213,3 +213,14 @@
     grid-template-columns: 1fr;
   }
 }
+
+@media (max-width: 650px) {
+  .form input, .form select { height: 44px; }
+  .issued > strong, .issued > p, .issued code, .issued button { font-size: 12px; }
+  .issued button { min-height: 44px; }
+  .list h4, .item strong { font-size: 13px; }
+  .item { min-height: 56px; }
+  .item small, .empty { font-size: 11px; overflow-wrap: anywhere; }
+  .actions > button { width: 44px; height: 44px; }
+  .actions > button svg { width: 16px; }
+}

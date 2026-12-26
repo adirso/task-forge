@@ -293,3 +293,11 @@
     min-width: 0;
   }
 }
+
+@media (max-width: 650px) {
+  .modeTabs { gap: 0; }
+  .modeTabs button { flex: 1 1 auto; min-height: 44px; padding: 8px 6px; font-size: 12px; white-space: nowrap; }
+  .providerGrid > button strong, .handoffNote strong { font-size: 13px; }
+  .providerGrid > button small, .handoffNote small, .securityNote { font-size: 11px; }
+  .footer :global(.button) { padding: 0 8px; }
+}

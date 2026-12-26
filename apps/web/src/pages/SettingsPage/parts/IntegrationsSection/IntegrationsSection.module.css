@@ -46,6 +46,21 @@
 .tokenRevoked { opacity: 0.55; }
 
 @media (max-width: 860px) {
-  .manager { grid-template-columns: 1fr; }
+  .manager { grid-template-columns: minmax(0, 1fr); min-height: 0; }
   .picker { border-right: 0; border-bottom: 1px solid #ebecf0; }
+}
+
+@media (max-width: 650px) {
+  .heading { flex-wrap: wrap; padding: 18px 16px 14px; }
+  .heading > div { flex: 1 1 220px; }
+  .root > .form { padding: 16px; }
+  .form input, .form select { height: 44px; }
+  .form > button { flex: 1 1 100%; }
+  .picker { padding: 10px; }
+  .picker button { min-height: 44px; font-size: 13px; }
+  .detail { padding: 16px; }
+  .issued button { min-height: 44px; font-size: 12px; }
+  .token { min-height: 56px; }
+  .token > button { width: 44px; height: 44px; }
+  .token > button svg { width: 16px; }
 }
