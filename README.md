@@ -212,6 +212,6 @@ npm run typecheck && npm run build && npm test
 
 <div align="center">
 
-[Development](docs/DEVELOPMENT.md) · [Deployment](docs/DEPLOYMENT.md) · [Agent delivery](docs/AGENT_DELIVERY.md) · [One Above All](docs/ONE_ABOVE_ALL.md) · [API](docs/API.md) · [MCP server](docs/MCP.md) · [Delivery Monitor](docs/DELIVERY_MONITOR_RUNBOOK.md) · [Agent guide](AGENTS.md) · [MIT License](LICENSE)
+[Development](docs/DEVELOPMENT.md) · [Deployment](docs/DEPLOYMENT.md) · [Agent delivery](docs/AGENT_DELIVERY.md) · [One Above All](docs/ONE_ABOVE_ALL.md) · [API](docs/API.md) · [MCP server](docs/MCP.md) · [Delivery Monitor](docs/DELIVERY_MONITOR_RUNBOOK.md) · [Merge Worker](apps/merge-worker/README.md) · [Agent guide](AGENTS.md) · [MIT License](LICENSE)
 
 </div>

@@ -252,12 +252,16 @@ export interface TaskGateRepository {
   invalidateApprovals(taskId: string): Promise<void>;
   approve(taskId: string, headSha: string, actorId: string, policy: { requiredReviewerCount: number; excludedReviewerId: string | null; allowedReviewerIds: string[] }, now: string): Promise<TaskGateEntity | null>;
   merge(taskId: string, headSha: string, actorId: string, now: string): Promise<TaskGateEntity | null>;
+  /** Clears an authorization GitHub has not confirmed as merged. Returns the head it covered, or null when there was none. */
+  revokeMergeAuthorization(taskId: string, now: string): Promise<string | null>;
 }
 export interface TaskFindingRepository {
   listForTask(taskId: string): Promise<TaskFindingEntity[]>;
   findById(id: string): Promise<TaskFindingEntity | null>;
   create(input: TaskFindingEntity): Promise<TaskFindingEntity>;
   dispose(id: string, disposition: TaskFindingEntity["disposition"], actorId: string, reason: string | null, decisionOwnerId: string | null, dueAt: string | null, updatedAt: string): Promise<TaskFindingEntity | null>;
+  /** Accepts a finding only while it is still waiting for its fix to be verified. */
+  acceptFix(id: string, actorId: string, reason: string, updatedAt: string): Promise<TaskFindingEntity | null>;
 }
 
 export interface InboxRepository {

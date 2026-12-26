@@ -2392,6 +2392,63 @@ test("inbox lists approved work until its merge is decided", async () => {
   assert.deepEqual(await f.inbox(f.ownerToken), []);
 });
 
+test("cancelling a task revokes its pending merge until a person authorizes it again", async () => {
+  const f = await inboxFixture("GATEC");
+  const pullRequestUrl = "https://github.com/example/repo/pull/134";
+  const headSha = "a".repeat(40), nextSha = "b".repeat(40);
+  const binding = { headSha, pullRequestUrl, baseRef: "main" };
+  const token = async (name: string, permissions: string[]) => (await f.call(f.adminToken, "POST", `/users/${f.inboxAgentId}/tokens`, { name, permissions })).token;
+  const approver = await token("Gate approver", ["task:gate:approve"]);
+  const worker = await token("Merge worker", ["task:read", "task:gate:evidence", "task:gate:execute"]);
+  const evidence = (sha: string, status: string) => ({ headSha: sha, pullRequestUrl, baseRef: "main", requiredChecks: ["ci"], checks: [{ name: "ci", status, headSha: sha }] });
+  const send = (credential: string, path: string, payload: unknown) => app.inject({ method: "POST", url: `/api${path}`, headers: { authorization: `Bearer ${credential}` }, payload: payload as object });
+  const authorizeDuringRerun = async (title: string) => {
+    const task = await f.createTask(title, { status: "APPROVED", pullRequestUrl, pullRequestState: "OPEN" });
+    await f.call(worker, "PUT", `/tasks/${task.id}/gate`, evidence(headSha, "PASS"));
+    await f.call(approver, "POST", `/tasks/${task.id}/gate/approve`, { headSha });
+    await f.call(worker, "PUT", `/tasks/${task.id}/gate`, evidence(headSha, "PENDING"));
+    await f.call(f.ownerToken, "POST", `/tasks/${task.id}/gate/merge`, { headSha });
+    return task;
+  };
+  const task = await authorizeDuringRerun("Cancelled while CI reruns");
+  await f.call(f.ownerToken, "PATCH", `/tasks/${task.id}`, { status: "CANCELLED" });
+  const cancelled = (await f.call(f.ownerToken, "GET", `/tasks/${task.id}/gate`)).gate;
+  assert.equal(cancelled.mergedHeadSha, null);
+  assert.equal(cancelled.mergedById, null);
+  assert.equal(cancelled.approvals.length, 1);
+  assert.equal((await db.prepare("SELECT metadata FROM activity WHERE task_id = ? AND action = 'task.merge_revoked'").all(task.id)).length, 1);
+
+  await f.call(worker, "PUT", `/tasks/${task.id}/gate`, evidence(headSha, "PASS"));
+  assert.match((await send(worker, `/tasks/${task.id}/gate/execute`, binding)).body, /task is cancelled/);
+  assert.match((await send(f.ownerToken, `/tasks/${task.id}/gate/merge`, { headSha })).body, /task is cancelled/);
+
+  // Reopening alone does not bring the old authorization back.
+  await f.call(f.ownerToken, "PATCH", `/tasks/${task.id}`, { status: "IN_REVIEW" });
+  assert.match((await send(worker, `/tasks/${task.id}/gate/execute`, binding)).body, /Human authorization/);
+  await f.call(f.ownerToken, "POST", `/tasks/${task.id}/gate/merge`, { headSha });
+  await f.call(worker, "POST", `/tasks/${task.id}/gate/execute`, binding);
+
+  // Cancelled after execution was allowed: GitHub's confirmation is still the truth, a failure is not.
+  await f.call(f.ownerToken, "PATCH", `/tasks/${task.id}`, { status: "CANCELLED" });
+  assert.match((await send(worker, `/tasks/${task.id}/gate/result`, { ...binding, status: "FAILED", error: "GITHUB_ERROR" })).body, /not authorized/);
+  await f.call(worker, "POST", `/tasks/${task.id}/gate/result`, { ...binding, status: "MERGED" });
+  const merged = (await f.call(f.ownerToken, "GET", `/tasks/${task.id}`)).task;
+  assert.equal(merged.pullRequestState, "MERGED");
+  assert.equal(merged.status, "CANCELLED");
+
+  const moved = await authorizeDuringRerun("Head moves after cancellation");
+  await f.call(f.ownerToken, "PATCH", `/tasks/${moved.id}`, { status: "CANCELLED" });
+  await f.call(worker, "PUT", `/tasks/${moved.id}/gate`, evidence(nextSha, "PASS"));
+  assert.equal((await f.call(f.ownerToken, "GET", `/tasks/${moved.id}`)).task.status, "CANCELLED");
+
+  // An automation that cancels the task revokes the merge too.
+  const automated = await authorizeDuringRerun("Cancelled by an automation");
+  await f.call(f.ownerToken, "POST", `/projects/${automated.projectId}/automations`, { name: "Cancel paused work", conditions: [{ field: "status", operator: "changed_to", value: "TODO" }], actions: [{ field: "status", valueType: "static", value: "CANCELLED" }] });
+  await f.call(f.ownerToken, "PATCH", `/tasks/${automated.id}`, { status: "TODO" });
+  assert.equal((await f.call(f.ownerToken, "GET", `/tasks/${automated.id}`)).task.status, "CANCELLED");
+  assert.equal((await f.call(f.ownerToken, "GET", `/tasks/${automated.id}/gate`)).gate.mergedHeadSha, null);
+});
+
 test("authorizing a merge keeps the pull request state until Delivery Monitor confirms the merge", async () => {
   const f = await inboxFixture("GATEM");
   const pullRequestUrl = "https://github.com/example/repo/pull/142";
@@ -2498,6 +2555,98 @@ async function escalationFixture(label: string, policy: object | null) {
     .filter((row) => row.payload.task.status === "FIX_NEEDED");
   return { ...f, project, strong, reviewer, task, move, runs, notes, fixDeliveries };
 }
+
+test("a fixed finding stops blocking the merge only after an independent re-review accepts it", async () => {
+  const f = await escalationFixture("FIXACC", null);
+  const pullRequestUrl = "https://github.com/example/repo/pull/201";
+  const oldHead = "a".repeat(40), fixedHead = "b".repeat(40);
+  const token = async (userId: string, name: string, permissions: string[]) => (await f.call(f.adminToken, "POST", `/users/${userId}/tokens`, { name, permissions })).token as string;
+  const approver = await token(f.reviewer.id, "Gate approver", ["task:gate:approve"]);
+  const worker = await token(f.strong.id, "Merge worker", ["task:read", "task:gate:evidence", "task:gate:execute"]);
+  const send = (credential: string, path: string, payload: object) => app.inject({ method: "POST", url: `/api${path}`, headers: { authorization: `Bearer ${credential}` }, payload });
+  const refuses = async (credential: string, path: string, payload: object, message: RegExp) => { const response = await send(credential, path, payload); assert.ok([400, 403].includes(response.statusCode), response.body); assert.match(response.json().error, message); };
+  const assign = (assigneeId: string) => f.call(f.ownerToken, "PATCH", `/tasks/${f.task.id}`, { assigneeId });
+  const start = async (kind: string, credential: string, existingId?: string) => {
+    const id = existingId ?? (await f.call(f.ownerToken, "POST", `/tasks/${f.task.id}/runs`, { kind })).run.id as string;
+    const { controlVersion } = (await f.call(credential, "POST", `/runs/${id}/claim`, { leaseMs: 60_000 })).run;
+    return { id, finish: () => f.call(credential, "POST", `/runs/${id}/complete`, { status: "SUCCEEDED", controlVersion }) };
+  };
+  const publish = (runId: string, credential: string, headSha: string) => f.call(credential, "PUT", `/runs/${runId}/handoff`, { branch: "agent/fixacc", headSha, branchPublished: true, pullRequestUrl, pullRequestTitle: "Fix findings", pullRequestState: "OPEN", status: "PUBLISHED" });
+  const evidence = (headSha: string) => f.call(worker, "PUT", `/tasks/${f.task.id}/gate`, { headSha, pullRequestUrl, baseRef: "main", requiredChecks: ["ci"], checks: [{ name: "ci", status: "PASS", headSha }] });
+
+  const implementation = await start("IMPLEMENTATION", f.inboxAgentToken);
+  await publish(implementation.id, f.inboxAgentToken, oldHead);
+  await implementation.finish();
+  await f.move("IN_REVIEW");
+  await evidence(oldHead);
+  await assign(f.reviewer.id);
+  const review = await start("REVIEW", f.reviewer.token);
+  const findings: Array<{ id: string }> = [];
+  for (const title of ["Cancelled tasks merge", "Lookup failures are hidden"]) findings.push((await f.call(f.reviewer.token, "POST", `/tasks/${f.task.id}/findings`, { severity: "P1", title, body: "Broken", runId: review.id })).finding);
+  await review.finish();
+  await assign(f.inboxAgentId);
+  for (const finding of findings) await f.call(f.reviewer.token, "POST", `/findings/${finding.id}/disposition`, { disposition: "FIX_NEEDED", reason: "Must be fixed" });
+  const [first, second] = findings.map((finding) => `/findings/${finding.id}/disposition`) as [string, string];
+  const accept = (headSha = fixedHead) => ({ disposition: "ACCEPTED", reason: "Verified by the regression test", headSha });
+  // Nothing was fixed yet, so even the owner cannot clear it.
+  await refuses(f.ownerToken, first, accept(oldHead), /No fix has been published/);
+
+  const fixRun = (await f.runs()).find((run: { kind: string; status: string }) => run.kind === "FIX" && run.status === "PENDING");
+  const fix = await start("FIX", f.inboxAgentToken, fixRun.id);
+  await publish(fix.id, f.inboxAgentToken, fixedHead);
+  await refuses(f.inboxAgentToken, first, accept(), /cannot accept its own fix/);
+  await fix.finish();
+  await f.move("RE_REVIEW");
+  await evidence(fixedHead);
+  await refuses(f.reviewer.token, first, accept(), /only during its own review run/);
+
+  await assign(f.reviewer.id);
+  const reReview = await start("RE_REVIEW", f.reviewer.token);
+  await refuses(f.strong.token, first, accept(), /only during its own review run/);
+  await refuses(f.outsiderToken, first, accept(), /Only the finding author/);
+  await refuses(f.reviewer.token, first, accept(oldHead), /not the latest published fix/);
+  await refuses(f.reviewer.token, first, { disposition: "ACCEPTED", reason: "Looks good" }, /headSha/);
+  await refuses(f.reviewer.token, first, { ...accept(), reason: " " }, /reason is required/);
+  await refuses(f.reviewer.token, first, { ...accept(), disposition: "REJECTED" }, /can only be accepted/);
+  await refuses(approver, `/tasks/${f.task.id}/gate/approve`, { headSha: fixedHead }, /Blocking review findings/);
+
+  // The run credential is what a reviewing agent actually holds.
+  const runToken = (await f.call(f.reviewer.token, "POST", `/runs/${reReview.id}/credential`)).credential.token as string;
+  const { finding } = await f.call(runToken, "POST", first, accept());
+  assert.deepEqual([finding.disposition, finding.dispositionById], ["ACCEPTED", f.reviewer.id]);
+  await refuses(runToken, first, accept(), /already terminal/);
+  await refuses(approver, `/tasks/${f.task.id}/gate/approve`, { headSha: fixedHead }, new RegExp(findings[1]!.id));
+  await f.call(runToken, "POST", second, accept());
+  const audit = (await db.prepare("SELECT actor_id, metadata FROM activity WHERE task_id = ? AND action = 'task.finding_disposed'").all(f.task.id) as Array<{ actor_id: string; metadata: string | object }>)
+    .map((row) => ({ actorId: row.actor_id, ...(typeof row.metadata === "string" ? JSON.parse(row.metadata) : row.metadata) })).filter((row) => row.disposition === "ACCEPTED");
+  assert.equal(audit.length, 2);
+  const { actorId, previousDisposition, previousReason, headSha, fixRunId, reviewRunId } = audit.find((row) => row.findingId === findings[0]!.id);
+  assert.deepEqual({ actorId, previousDisposition, previousReason, headSha, fixRunId, reviewRunId }, { actorId: f.reviewer.id, previousDisposition: "FIX_NEEDED", previousReason: "Must be fixed", headSha: fixedHead, fixRunId: fix.id, reviewRunId: reReview.id });
+
+  // Accepting fixes authorizes nothing by itself.
+  const binding = { headSha: fixedHead, pullRequestUrl, baseRef: "main" };
+  await refuses(worker, `/tasks/${f.task.id}/gate/execute`, binding, /Human authorization/);
+  await f.call(approver, "POST", `/tasks/${f.task.id}/gate/approve`, { headSha: fixedHead });
+  await f.call(f.ownerToken, "POST", `/tasks/${f.task.id}/gate/merge`, { headSha: fixedHead });
+  // A new finding after authorization still stops the worker.
+  const late = (await f.call(f.reviewer.token, "POST", `/tasks/${f.task.id}/findings`, { severity: "P2", title: "Late", body: "Found late" })).finding;
+  await refuses(worker, `/tasks/${f.task.id}/gate/execute`, binding, /Blocking review findings/);
+  await f.call(f.ownerToken, "POST", `/findings/${late.id}/disposition`, { disposition: "REJECTED", reason: "Not a defect" });
+  await f.call(worker, "POST", `/tasks/${f.task.id}/gate/execute`, binding);
+});
+
+test("a project owner can accept a published fix without a review run", async () => {
+  const f = await escalationFixture("FIXOWN", null);
+  await f.move("IN_REVIEW");
+  const { finding } = await f.call(f.reviewer.token, "POST", `/tasks/${f.task.id}/findings`, { severity: "P1", title: "Broken", body: "Broken" });
+  await f.call(f.ownerToken, "POST", `/findings/${finding.id}/disposition`, { disposition: "FIX_NEEDED", reason: "Must be fixed" });
+  const [fix] = await f.runs();
+  await f.call(f.inboxAgentToken, "POST", `/runs/${fix.id}/claim`, { leaseMs: 60_000 });
+  const headSha = "c".repeat(40);
+  await f.call(f.inboxAgentToken, "PUT", `/runs/${fix.id}/handoff`, { branch: "agent/fixown", headSha, branchPublished: true, pullRequestUrl: "https://github.com/example/repo/pull/202", pullRequestTitle: "Fix", pullRequestState: "OPEN", status: "PUBLISHED" });
+  const accepted = (await f.call(f.ownerToken, "POST", `/findings/${finding.id}/disposition`, { disposition: "ACCEPTED", reason: "Checked by hand", headSha })).finding;
+  assert.deepEqual([accepted.disposition, accepted.dispositionById], ["ACCEPTED", f.ownerId]);
+});
 
 test("fix requests keep normal routing when escalation is not configured", async () => {
   const f = await escalationFixture("ESCOFF", null);

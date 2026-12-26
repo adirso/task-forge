@@ -141,6 +141,8 @@ test("a database created with the original 0010 schema accepts FIX and RE_REVIEW
   }
 
   await db.reopen();
+  // Migration 0046 adds a nullable delivery column; legacy gate values are unchanged.
+  before.task_gate_evidence = before.task_gate_evidence!.map((row) => ({ ...(row as object), delivery_json: null }));
   assert.deepEqual(await read((sql) => db.prepare(sql).all()), before);
   assert.deepEqual(await comparableSchema(), fresh, "the upgraded schema matches a new database");
 

@@ -74,14 +74,16 @@ export interface AgentLogService {
 export interface AgentHandoffService { get(context: RequestContext, runId: string): Promise<AgentHandoffEntity | null>; save(context: RequestContext, runId: string, input: Omit<AgentHandoffEntity, "runId" | "taskId" | "createdAt" | "updatedAt">): Promise<AgentHandoffEntity>; validate(context: RequestContext, runId: string): Promise<AgentHandoffEntity>; }
 export interface TaskGateService {
   get(context: RequestContext, taskId: string): Promise<TaskGateEntity | null>;
-  record(context: RequestContext, taskId: string, input: Pick<TaskGateEntity, "headSha" | "requiredChecks" | "checks"> & { requiredArtifactTypes?: TaskGateEntity["requiredArtifactTypes"] }): Promise<TaskGateEntity>;
+  record(context: RequestContext, taskId: string, input: Pick<TaskGateEntity, "headSha" | "requiredChecks" | "checks"> & { requiredArtifactTypes?: TaskGateEntity["requiredArtifactTypes"]; pullRequestUrl?: string; baseRef?: string }): Promise<TaskGateEntity>;
   approve(context: RequestContext, taskId: string, headSha: string): Promise<TaskGateEntity>;
   merge(context: RequestContext, taskId: string, headSha: string): Promise<TaskGateEntity>;
+  execute(context: RequestContext, taskId: string, input: { headSha: string; pullRequestUrl: string; baseRef: string }): Promise<TaskGateEntity>;
+  result(context: RequestContext, taskId: string, input: { headSha: string; pullRequestUrl: string; baseRef: string; status: "FAILED" | "MERGED"; error?: string }): Promise<TaskGateEntity>;
 }
 export interface TaskFindingService {
   list(context: RequestContext, taskId: string): Promise<TaskFindingEntity[]>;
   create(context: RequestContext, taskId: string, input: { severity: FindingSeverity; title: string; body: string; filePath?: string | null; lineNumber?: number | null; runId?: string | null }): Promise<TaskFindingEntity>;
-  dispose(context: RequestContext, findingId: string, input: { disposition: FindingDisposition; reason?: string | null; decisionOwnerId?: string | null; dueAt?: string | null }): Promise<TaskFindingEntity>;
+  dispose(context: RequestContext, findingId: string, input: { disposition: FindingDisposition; reason?: string | null; decisionOwnerId?: string | null; dueAt?: string | null; headSha?: string | null }): Promise<TaskFindingEntity>;
 }
 
 export interface AttachmentService {

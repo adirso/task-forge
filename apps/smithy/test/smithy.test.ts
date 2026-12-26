@@ -651,6 +651,7 @@ test("runner executes the configured implementation-review-fix-re-review loop wi
   assert.match(prompts[1]!, /review start/);
   assert.match(prompts[2]!, /fix start/);
   assert.match(prompts[3]!, /re-review start/);
+  for (const [index, instructed] of [false, true, false, true].entries()) assert.equal(/"disposition":"ACCEPTED".*"headSha"/.test(prompts[index]!), instructed, "only reviewers are told how to accept a verified fix");
   assert.deepEqual(calls.filter((call) => call.path.endsWith("/claim")).map((call) => call.path.split("/").at(-2)), ["run-implementation", "run-review", "run-fix", "run-rereview"]);
   assert.equal(calls.filter((call) => call.path.endsWith("/runs") && call.body?.includes("kind")).length, 0, "webhook run IDs are reused rather than creating duplicate runs");
 });

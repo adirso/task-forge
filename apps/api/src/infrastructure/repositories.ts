@@ -861,7 +861,7 @@ function createAgentContextPackRepository(db: DatabasePort): AgentContextPackRep
 
 function toTaskGate(row: Row, approvals: TaskGateEntity["approvals"] = []): TaskGateEntity {
   const parse = (value: unknown) => { try { return JSON.parse(String(value ?? "[]")); } catch { return []; } };
-  return { taskId: text(row.task_id), headSha: text(row.head_sha), requiredChecks: parse(row.required_checks) as string[], requiredArtifactTypes: parse(row.required_artifact_types) as AgentArtifactType[], checks: parse(row.checks_json) as TaskGateEntity["checks"], implementationRunId: nullableText(row.implementation_run_id), implementationAgentId: nullableText(row.implementation_agent_id), approvals, approvedHeadSha: nullableText(row.approved_head_sha), approvedById: nullableText(row.approved_by_id), approvedAt: nullableText(row.approved_at), mergedHeadSha: nullableText(row.merged_head_sha), mergedById: nullableText(row.merged_by_id), mergedAt: nullableText(row.merged_at), updatedAt: text(row.updated_at) };
+  return { delivery: row.delivery_json ? JSON.parse(String(row.delivery_json)) : null, taskId: text(row.task_id), headSha: text(row.head_sha), requiredChecks: parse(row.required_checks) as string[], requiredArtifactTypes: parse(row.required_artifact_types) as AgentArtifactType[], checks: parse(row.checks_json) as TaskGateEntity["checks"], implementationRunId: nullableText(row.implementation_run_id), implementationAgentId: nullableText(row.implementation_agent_id), approvals, approvedHeadSha: nullableText(row.approved_head_sha), approvedById: nullableText(row.approved_by_id), approvedAt: nullableText(row.approved_at), mergedHeadSha: nullableText(row.merged_head_sha), mergedById: nullableText(row.merged_by_id), mergedAt: nullableText(row.merged_at), updatedAt: text(row.updated_at) };
 }
 
 function createTaskGateRepository(db: DatabasePort): TaskGateRepository {
@@ -869,9 +869,9 @@ function createTaskGateRepository(db: DatabasePort): TaskGateRepository {
     async findByTask(taskId) { const row = await db.prepare("SELECT * FROM task_gate_evidence WHERE task_id = ?").get(taskId); if (!row) return null; const approvals = await db.prepare("SELECT reviewer_id, approved_at FROM task_gate_approvals WHERE task_id = ? AND head_sha = ? ORDER BY approved_at, reviewer_id").all(taskId, row.head_sha); return toTaskGate(row, approvals.map((approval) => ({ reviewerId: text(approval.reviewer_id), approvedAt: text(approval.approved_at) }))); },
     async save(input) {
       const existing = await db.prepare("SELECT task_id, head_sha, approved_head_sha FROM task_gate_evidence WHERE task_id = ?").get(input.taskId);
-      const values = [input.headSha, JSON.stringify(input.requiredChecks), JSON.stringify(input.requiredArtifactTypes ?? []), JSON.stringify(input.checks), input.implementationRunId, input.implementationAgentId, input.approvedHeadSha, input.approvedById, input.approvedAt, input.mergedHeadSha, input.mergedById, input.mergedAt, input.updatedAt, input.taskId];
-      if (existing) await db.prepare("UPDATE task_gate_evidence SET head_sha = ?, required_checks = ?, required_artifact_types = ?, checks_json = ?, implementation_run_id = ?, implementation_agent_id = ?, approved_head_sha = ?, approved_by_id = ?, approved_at = ?, merged_head_sha = ?, merged_by_id = ?, merged_at = ?, updated_at = ? WHERE task_id = ?").run(...values);
-      else await db.prepare("INSERT INTO task_gate_evidence (head_sha, required_checks, required_artifact_types, checks_json, implementation_run_id, implementation_agent_id, approved_head_sha, approved_by_id, approved_at, merged_head_sha, merged_by_id, merged_at, updated_at, task_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)").run(...values);
+      const values = [input.headSha, JSON.stringify(input.requiredChecks), JSON.stringify(input.requiredArtifactTypes ?? []), JSON.stringify(input.checks), input.implementationRunId, input.implementationAgentId, input.approvedHeadSha, input.approvedById, input.approvedAt, input.mergedHeadSha, input.mergedById, input.mergedAt, input.updatedAt, JSON.stringify(input.delivery ?? null), input.taskId];
+      if (existing) await db.prepare("UPDATE task_gate_evidence SET head_sha = ?, required_checks = ?, required_artifact_types = ?, checks_json = ?, implementation_run_id = ?, implementation_agent_id = ?, approved_head_sha = ?, approved_by_id = ?, approved_at = ?, merged_head_sha = ?, merged_by_id = ?, merged_at = ?, updated_at = ?, delivery_json = ? WHERE task_id = ?").run(...values);
+      else await db.prepare("INSERT INTO task_gate_evidence (head_sha, required_checks, required_artifact_types, checks_json, implementation_run_id, implementation_agent_id, approved_head_sha, approved_by_id, approved_at, merged_head_sha, merged_by_id, merged_at, updated_at, delivery_json, task_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)").run(...values);
       if (existing && (text(existing.head_sha) !== input.headSha || (nullableText(existing.approved_head_sha) !== null && input.approvedHeadSha === null))) await db.prepare("DELETE FROM task_gate_approvals WHERE task_id = ?").run(input.taskId);
       return this.findByTask(input.taskId) as Promise<TaskGateEntity>;
     },
@@ -890,6 +890,15 @@ function createTaskGateRepository(db: DatabasePort): TaskGateRepository {
       return this.findByTask(taskId);
     },
     async merge(taskId, headSha, actorId, now) { const result = await db.prepare("UPDATE task_gate_evidence SET merged_head_sha = head_sha, merged_by_id = ?, merged_at = ?, updated_at = ? WHERE task_id = ? AND head_sha = ? AND approved_head_sha = ?").run(actorId, now, now, taskId, headSha, headSha); return result.changes ? this.findByTask(taskId) : null; },
+    async revokeMergeAuthorization(taskId, now) {
+      // The locking read sees evidence committed after this transaction's snapshot, so nothing newer is overwritten.
+      const row = await db.prepare(`SELECT merged_head_sha, delivery_json FROM task_gate_evidence WHERE task_id = ?${db.dialect === "mysql" ? " FOR UPDATE" : ""}`).get(taskId);
+      const headSha = nullableText(row?.merged_head_sha);
+      const delivery = row?.delivery_json ? JSON.parse(String(row.delivery_json)) as TaskGateEntity["delivery"] : null;
+      if (!headSha || delivery?.status === "MERGED") return null;
+      await db.prepare("UPDATE task_gate_evidence SET merged_head_sha = NULL, merged_by_id = NULL, merged_at = NULL, delivery_json = ?, updated_at = ? WHERE task_id = ?").run(JSON.stringify(delivery ? { ...delivery, status: "WAITING", error: null } : null), now, taskId);
+      return headSha;
+    },
   };
 }
 
@@ -903,6 +912,7 @@ function createTaskFindingRepository(db: DatabasePort): TaskFindingRepository {
     async findById(id) { const row = await db.prepare("SELECT * FROM task_findings WHERE id = ?").get(id); return row ? toTaskFinding(row) : null; },
     async create(input) { await db.prepare("INSERT INTO task_findings (id, task_id, run_id, author_id, severity, title, body, file_path, line_number, disposition, disposition_by_id, disposition_reason, decision_owner_id, due_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)").run(input.id, input.taskId, input.runId, input.authorId, input.severity, input.title, input.body, input.filePath, input.lineNumber, input.disposition, input.dispositionById, input.dispositionReason, input.decisionOwnerId, input.dueAt, input.createdAt, input.updatedAt); return input; },
     async dispose(id, disposition, actorId, reason, decisionOwnerId, dueAt, updatedAt) { const result = await db.prepare("UPDATE task_findings SET disposition = ?, disposition_by_id = ?, disposition_reason = ?, decision_owner_id = ?, due_at = ?, updated_at = ? WHERE id = ? AND disposition IN ('OPEN', 'DEFERRED', 'ESCALATED')").run(disposition, actorId, reason, decisionOwnerId, dueAt, updatedAt, id); return result.changes ? this.findById(id) : null; },
+    async acceptFix(id, actorId, reason, updatedAt) { const result = await db.prepare("UPDATE task_findings SET disposition = 'ACCEPTED', disposition_by_id = ?, disposition_reason = ?, updated_at = ? WHERE id = ? AND disposition = 'FIX_NEEDED'").run(actorId, reason, updatedAt, id); return result.changes ? this.findById(id) : null; },
   };
 }
 

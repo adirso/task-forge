@@ -1,3 +1,4 @@
+import { approveReviewedGate } from "./gate.js";
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { promisify } from "node:util";
@@ -42,7 +43,7 @@ const LEGACY_AGENT_WORKFLOW: AgentWorkflow = {
 
 const noopWorktree: WorktreeFactory = async (repo) => repo;
 const readGit = promisify(execFile);
-const SMITHY_PROMPT_VERSION = "smithy-task-v3";
+const SMITHY_PROMPT_VERSION = "smithy-task-v4";
 const MAX_CHANGED_FILES_PER_ARTIFACT = 1_000;
 
 /** Everything the branch changes relative to the main branch, or null when the checkout cannot tell. */
@@ -201,6 +202,7 @@ export class SmithyRunner {
     const transition = (status: string, purpose: string) => statuses.includes(status)
       ? `- You own the ${purpose} transition: PATCH ${taskEndpoint} with {"status":"${status}","runId":"${runId}"} only after refreshing ${contextEndpoint} and confirming that ${status} is enabled.`
       : `- ${purpose}: ${status} is not enabled. Refresh ${contextEndpoint}, choose an enabled status with the same meaning, and ask the operator if no suitable transition exists.`;
+    const acceptFixes = `- Findings already marked FIX_NEEDED block approval until you accept their fix. For each one you verified as fixed, get its id from GET ${taskEndpoint}/findings and POST /api/findings/{id}/disposition with {"disposition":"ACCEPTED","reason":"how you verified it","headSha":"<reviewed head SHA>"} before approving. Leave findings that are not fixed as they are.`;
     const lines = [
       "Status ownership:",
       "- Smithy never changes the task status. The assigned agent owns every implementation, review, fix, and re-review transition.",
@@ -219,8 +221,8 @@ export class SmithyRunner {
     if (this.sandboxPolicy.browser) lines.push(`- Screenshots are possible in this sandbox: headless Chromium can run, for example with Playwright's chromium.launch() and page.screenshot(). The sandbox may refuse local servers; if so, build the app and serve its files and API responses with page.route(). Upload each capture with POST /api/runs/${runId}/artifacts and {"type":"SCREENSHOT","name":"after-settings.png","headSha":"<commit shown>","mediaType":"image/png","data":"<base64>","metadata":{"stage":"AFTER"}}.`);
     if (kind === "IMPLEMENTATION") lines.push(transition(configured.implementationStart, "implementation start"), "- First make the implementation-start status transition, then edit and test the task.", `- Record changed-file, commit, test, coverage, screenshot, and tool evidence as applicable with POST /api/runs/${runId}/artifacts. Artifacts must use the final head SHA and base64 content; duplicate uploads are idempotent.`, "- Before requesting review, commit all changes, push the existing task branch, and create or update the pull request with the git/GitHub credentials available to you. Capture the exact pushed commit SHA and PR URL/title/state; never claim publication from a local branch alone.", `- Persist verified handoff evidence with PUT /api/runs/${runId}/handoff: include branch, pushed commit headSha, branchPublished=true, and pull-request URL/title/state. Retry idempotently if the callback fails; do not request review until it is accepted.`, `- If git, GitHub CLI, credentials, push, or PR creation fails, redact the diagnostic, record it in the agent log and task update, and leave the task in progress for recovery.`, transition(configured.reviewHandoff, "implementation handoff for review"));
     else if (kind === "FIX") lines.push(task.branch ? `- Fix needed mode: remain on the existing branch ${task.branch}; do not create or switch branches.` : "- Fix needed mode requires a configured existing task branch; stop before editing and ask the operator to set it. Never invent a branch.", `- Read the latest review findings from ${findings}, resolve and test each finding, then commit the fixes, push this same branch, and create or update the existing pull request. Capture the exact new head SHA and PR metadata.`, `- Persist the verified fix handoff with PUT /api/runs/${runId}/handoff using branchPublished=true, the pushed headSha, and pull-request URL/title/state; retry idempotently and request re-review only after it is accepted.`, "- If git/GitHub credentials, push, or PR publication fails, redact and record the actionable error and leave the task in fix progress for recovery.", transition(configured.fixStart, "fix start"), transition(configured.reReview, "fix handoff for re-review"));
-    else if (kind === "RE_REVIEW") lines.push(`- Re-review mode: this task was previously reviewed. Read the latest findings from ${findings}, compare the current head against each finding and the Definition of done, and report remaining issues.`, `- Verify the task's canonical branch, pushed head SHA, and pull-request URL/state before reviewing; report missing or inconsistent publication evidence instead of assuming it is valid.`, transition(configured.reReview, "re-review start"), transition(configured.approved, "clean re-review approval"), transition(configured.fixNeeded, "remaining-finding fix request"), "- Do not assume approval or merge; report findings and evidence for the human/operator decision.");
-    else lines.push(transition(configured.reviewStart, "review start"), `- Verify the task's canonical branch, pushed head SHA, and pull-request URL/state before reviewing; report missing or inconsistent publication evidence instead of assuming it is valid.`, `- After review, record structured findings and evidence. If clean, PATCH the task to ${configured.approved}; if changes are required, dispose findings as ${configured.fixNeeded}. Do not implement or merge changes in review mode.`);
+    else if (kind === "RE_REVIEW") lines.push(`- Re-review mode: this task was previously reviewed. Read the latest findings from ${findings}, compare the current head against each finding and the Definition of done, and report remaining issues.`, `- Verify the task's canonical branch, pushed head SHA, and pull-request URL/state before reviewing; report missing or inconsistent publication evidence instead of assuming it is valid.`, transition(configured.reReview, "re-review start"), acceptFixes, transition(configured.approved, "clean re-review approval"), transition(configured.fixNeeded, "remaining-finding fix request"), "- Do not assume approval or merge; report findings and evidence for the human/operator decision.");
+    else lines.push(transition(configured.reviewStart, "review start"), acceptFixes, `- Verify the task's canonical branch, pushed head SHA, and pull-request URL/state before reviewing; report missing or inconsistent publication evidence instead of assuming it is valid.`, `- After review, record structured findings and evidence. If clean, PATCH the task to ${configured.approved}; if changes are required, dispose findings as ${configured.fixNeeded}. Do not implement or merge changes in review mode.`);
     return lines.join("\n");
   }
 
@@ -419,6 +421,10 @@ export class SmithyRunner {
       // provider callback may mark branchPublished/PUBLISHED.
       const existingHandoff = await api.request(`/api/runs/${runId}/handoff`).catch(() => ({})) as { handoff?: { status?: string } };
       if (existingHandoff.handoff?.status !== "PUBLISHED") await api.request(`/api/runs/${runId}/handoff`, { method: "PUT", body: JSON.stringify({ branch: task.branch ?? null, headSha, branchPublished: false, pullRequestUrl: prTask.pullRequestUrl ?? null, pullRequestTitle: prTask.pullRequestTitle ?? null, pullRequestState: prTask.pullRequestState ?? null, status: "PENDING", lastError: "Provider completed without explicit branch publication evidence", controlVersion }) });
+      if (kind === "REVIEW" || kind === "RE_REVIEW") {
+        try { await approveReviewedGate(api, task.id, verifiedHandoff?.headSha ?? null, headSha, workflow.approved); }
+        catch { appendLog("system", "callback", "Gate approval was not recorded. Required checks, review policy, evidence, and the runner task:gate:approve permission must be satisfied; retry the review when ready."); }
+      }
       await api.request(`/api/tasks/${task.id}/updates`, { method: "POST", body: JSON.stringify({ body: kind === "REVIEW" || kind === "RE_REVIEW" ? "Smithy review completed; human approval is still required." : `Smithy ${kind.toLowerCase()} run completed successfully.` }) });
       await api.request(`/api/runs/${runId}/complete`, { method: "POST", body: JSON.stringify({ status: "SUCCEEDED", controlVersion }) });
       appendLog("system", "lifecycle", `Smithy ${kind.toLowerCase()} run completed successfully.`);

@@ -10,6 +10,7 @@ import { decideFixEscalation, recordFixEscalation } from "./fix-escalation.js";
 import { createFixRun } from "./run-service.js";
 import { assertHandoffProof, assertVisualProofForTask, withVisualProofRequest } from "./visual-proof.js";
 import { managedHandOverRole, recordHandOver } from "./managed-hand-over.js";
+import { revokeMergeOnCancellation } from "./merge-authorization.js";
 import { enqueueTaskAssignedWebhook, enqueueTaskStatusWebhook } from "./transition-effects.js";
 
 export class TaskApplicationService implements TaskService {
@@ -68,6 +69,13 @@ export class TaskApplicationService implements TaskService {
       await this.validateRelations(repositories, existing.projectId, taskId, input, existing.assigneeId);
       const { tags, dependencyIds, runId, ...fields } = input;
       const now = this.now();
+      if ((input.pullRequestUrl !== undefined && input.pullRequestUrl !== existing.pullRequestUrl) || (input.branch !== undefined && input.branch !== existing.branch)) {
+        const gate = await repositories.gates?.findByTask(taskId);
+        if (gate) {
+          await repositories.gates.invalidateApprovals(taskId);
+          await repositories.gates.save({ ...gate, approvals: [], approvedHeadSha: null, approvedById: null, approvedAt: null, mergedHeadSha: null, mergedById: null, mergedAt: null, delivery: null, updatedAt: now });
+        }
+      }
       const task = Object.keys(fields).length ? await repositories.tasks.update(taskId, fields) : existing;
       if (!Object.keys(fields).length) await repositories.tasks.update(taskId, { updatedAt: now });
       await this.replaceMetadata(repositories, { ...task, updatedAt: now }, tags, dependencyIds, now);
@@ -77,6 +85,7 @@ export class TaskApplicationService implements TaskService {
       const reviewStatuses = new Set<TaskStatus>(TASK_REVIEW_STATUSES);
       if (input.status && reviewStatuses.has(input.status) && !reviewStatuses.has(existing.status) && existing.creatorId !== context.actor.userId) await this.notify(repositories, existing.creatorId, { ...existing, ...task, title: input.title ?? existing.title }, context, "REVIEW_REQUESTED", "Review requested");
       const automated = await this.automationEngine.apply(repositories, context, existing, { ...task, updatedAt: now }, "TASK_UPDATED");
+      await revokeMergeOnCancellation(repositories, context, existing, automated, now);
       if (automated.status !== existing.status) {
         const approvedStatus = (await repositories.projects.findById(existing.projectId))?.agentWorkflow?.approved ?? "APPROVED";
         if (automated.status === approvedStatus) await assertVisualProofForTask(repositories, taskId);

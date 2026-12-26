@@ -1016,6 +1016,12 @@ export const migrations: readonly Migration[] = [
       }
     },
   },
+  {
+    version: "0048_gate_merge_delivery",
+    async up(executor, dialect) {
+      if (!(await hasColumn(executor, dialect, "task_gate_evidence", "delivery_json"))) await executor.run("ALTER TABLE task_gate_evidence ADD COLUMN delivery_json TEXT NULL", []);
+    },
+  },
 ];
 
 async function validateMigrationLedger(adapter: Adapter, registry: readonly Migration[]) {
