@@ -79,7 +79,6 @@ export const WRITE_PERMISSIONS: Record<string, Requirement> = {
   "PATCH /api/alerts": "UNRESTRICTED_ONLY",
   "POST /api/alerts/link": "UNRESTRICTED_ONLY",
   "DELETE /api/alerts/link": "UNRESTRICTED_ONLY",
-  "POST /api/alerts/link/check": "UNRESTRICTED_ONLY",
   "POST /api/alerts/test": "UNRESTRICTED_ONLY",
   "PUT /api/alerts/channel": "UNRESTRICTED_ONLY",
   "DELETE /api/alerts/channel": "UNRESTRICTED_ONLY",

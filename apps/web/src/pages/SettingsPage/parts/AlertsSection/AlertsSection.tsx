@@ -6,13 +6,15 @@ import { api } from "../../../../lib/api";
 import type { AlertsSectionProps } from "./types";
 import styles from "./AlertsSection.module.css";
 
+const CHECK_INTERVAL_MS = 3_000;
+
 const errorText = (error: unknown, fallback: string) => error instanceof Error ? error.message : fallback;
 
 export function AlertsSection({ isAdmin, onSuccess, onError }: AlertsSectionProps) {
   const [alerts, setAlerts] = useState<AlertPreferences | null>(null);
   const [channel, setChannel] = useState<AlertChannelInfo | null>(null);
   const [deliveries, setDeliveries] = useState<AlertDelivery[]>([]);
-  const [linkUrl, setLinkUrl] = useState("");
+  const [link, setLink] = useState<{ url: string; expiresAt: string } | null>(null);
   const [token, setToken] = useState("");
   const [publicUrl, setPublicUrl] = useState(window.location.origin);
   const [busy, setBusy] = useState(false);
@@ -33,20 +35,27 @@ export function AlertsSection({ isAdmin, onSuccess, onError }: AlertsSectionProp
 
   useEffect(() => { void load(); }, [load]);
 
+  // TaskForge connects the person as soon as they press Start, so this page only has to notice.
+  useEffect(() => {
+    if (!link) return;
+    let active = true;
+    const timer = window.setInterval(() => void (async () => {
+      const current = await api.alerts().catch(() => null);
+      if (!active) return;
+      if (current) setAlerts(current.alerts);
+      if (current?.alerts.connected) { setLink(null); onSuccess("Telegram connected"); }
+      else if (Date.now() > Date.parse(link.expiresAt)) { setLink(null); onError("The Telegram link expired. Choose Connect Telegram to get a new one."); }
+    })(), CHECK_INTERVAL_MS);
+    return () => { active = false; window.clearInterval(timer); };
+  }, [link, onSuccess, onError]);
+
   async function run(work: () => Promise<void>, fallback: string) {
     onError("");
     setBusy(true);
     try { await work(); } catch (error) { onError(errorText(error, fallback)); } finally { setBusy(false); }
   }
 
-  const connect = () => run(async () => setLinkUrl((await api.startAlertLink()).url), "Could not start connecting");
-  const finish = () => run(async () => {
-    const result = await api.checkAlertLink();
-    setAlerts(result.alerts);
-    if (!result.alerts.connected) throw new Error("Telegram has not reported your Start yet. Open the bot, press Start, then try again.");
-    setLinkUrl("");
-    onSuccess("Telegram connected");
-  }, "Could not finish connecting");
+  const connect = () => run(async () => setLink(await api.startAlertLink()), "Could not start connecting");
   const toggle = (enabled: boolean) => run(async () => { setAlerts((await api.setAlertsEnabled(enabled)).alerts); onSuccess(enabled ? "Alerts turned on" : "Alerts turned off"); }, "Could not change alerts");
   const test = () => run(async () => { await api.sendTestAlert(); onSuccess("Test alert sent"); }, "Could not send the test alert");
   const disconnect = () => run(async () => { setAlerts((await api.disconnectAlerts()).alerts); onSuccess("Telegram disconnected"); }, "Could not disconnect");
@@ -56,7 +65,7 @@ export function AlertsSection({ isAdmin, onSuccess, onError }: AlertsSectionProp
     void run(async () => {
       await api.saveAlertChannel({ publicUrl, ...(token ? { token } : {}) });
       setToken("");
-      setLinkUrl("");
+      setLink(null);
       await load();
       onSuccess("Telegram bot saved");
     }, "Could not save the bot");
@@ -64,7 +73,7 @@ export function AlertsSection({ isAdmin, onSuccess, onError }: AlertsSectionProp
 
   function removeChannel() {
     if (!window.confirm("Remove the Telegram bot? Everyone is disconnected and stops getting alerts.")) return;
-    void run(async () => { await api.removeAlertChannel(); setLinkUrl(""); await load(); onSuccess("Telegram bot removed"); }, "Could not remove the bot");
+    void run(async () => { await api.removeAlertChannel(); setLink(null); await load(); onSuccess("Telegram bot removed"); }, "Could not remove the bot");
   }
 
   return (
@@ -77,15 +86,17 @@ export function AlertsSection({ isAdmin, onSuccess, onError }: AlertsSectionProp
         <div className={styles.body}>
           {loadError && <p className="form-error" role="alert">{loadError}</p>}
           {alerts && !alerts.available && <p className={styles.hint}>{isAdmin ? "Set up a Telegram bot below first." : "An administrator has not set up Telegram yet."}</p>}
-          {alerts?.available && !alerts.connected && !linkUrl && (
+          {alerts?.available && !alerts.connected && !link && (
             <button type="button" className="button button-primary" disabled={busy} onClick={() => void connect()}><Send /> Connect Telegram</button>
           )}
-          {alerts?.available && linkUrl && (
-            <ol className={styles.steps}>
-              <li><span>Open the bot and press <strong>Start</strong>. The link works for 15 minutes.</span><a className="button button-primary" href={linkUrl} target="_blank" rel="noreferrer"><ExternalLink /> Open @{alerts.accountName}</a></li>
-              <li><span>Come back here and finish.</span><button type="button" className="button button-secondary" disabled={busy} onClick={() => void finish()}>I pressed Start</button></li>
-            </ol>
+          {alerts?.available && !alerts.connected && link && (
+            <div className={styles.linking}>
+              <p>Open the bot and press <strong>Start</strong>. It replies when you are connected. The link works for 15 minutes.</p>
+              <a className="button button-primary" href={link.url} target="_blank" rel="noreferrer"><ExternalLink /> Open @{alerts.accountName}</a>
+              <p className={styles.hint} role="status">Waiting for you to press Start…</p>
+            </div>
           )}
+          {alerts?.available && alerts.readError && <p className={styles.problem} role="status">Connecting and answering from Telegram do not work right now: {alerts.readError}</p>}
           {alerts?.available && alerts.connected && (
             <>
               <label className={styles.toggle}>
@@ -99,7 +110,7 @@ export function AlertsSection({ isAdmin, onSuccess, onError }: AlertsSectionProp
               </div>
             </>
           )}
-          <p className={styles.hint}>Messages contain the reason, task title, and a link, or a short summary when a phase is complete. Questions, plans, and errors stay in TaskForge.</p>
+          <p className={styles.hint}>Messages contain the reason, task title, and a link, or a short summary when a phase is complete. Questions, plans, and errors stay in TaskForge. To answer an agent, reply to its alert. Your answer passes through Telegram.</p>
         </div>
       </section>
 

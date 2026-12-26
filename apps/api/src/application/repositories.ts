@@ -274,6 +274,7 @@ export interface AlertRepository {
   deleteChannel(channel: AlertChannelId): Promise<void>;
   findSubscription(userId: string, channel: AlertChannelId): Promise<AlertSubscriptionEntity | null>;
   findSubscriptionByLinkCode(channel: AlertChannelId, codeHash: string, now: string): Promise<AlertSubscriptionEntity | null>;
+  consumeLink(input: AlertSubscriptionEntity, codeHash: string): Promise<boolean>;
   saveSubscription(input: AlertSubscriptionEntity): Promise<void>;
   /** People who are connected and have alerts on. */
   listActiveSubscriptions(channel: AlertChannelId): Promise<Array<AlertSubscriptionEntity & { userName: string; userRole: UserRole }>>;
@@ -286,7 +287,16 @@ export interface AlertRepository {
   listDue(userId: string, channel: AlertChannelId, now: string): Promise<Array<{ id: string; itemId: string }>>;
   /** Take a due alert so no other server sends it. Returns the attempt number, or null if it was taken. */
   claim(id: string, now: string, lockedUntil: string): Promise<number | null>;
-  markDelivered(id: string, now: string): Promise<void>;
+  /** `messageKey` identifies the sent message, so a reply to it can be matched. */
+  markDelivered(id: string, now: string, messageKey: string | null): Promise<void>;
+  findByMessage(messageKey: string): Promise<{ userId: string; itemId: string; itemType: InboxItemType } | null>;
+  /** Whether anyone who can sign in is connected to this chat. */
+  isConnected(channel: AlertChannelId, destination: string): Promise<boolean>;
+  /** Become, or stay, the only server reading this channel. False while another server is. */
+  holdReader(channel: AlertChannelId, holder: string, now: string, expiresAt: string): Promise<boolean>;
+  releaseReader(channel: AlertChannelId, holder: string): Promise<void>;
+  saveReaderError(channel: AlertChannelId, holder: string, error: string | null): Promise<void>;
+  findReaderError(channel: AlertChannelId): Promise<string | null>;
   markFailedAttempt(id: string, input: { error: string; nextAttemptAt: string | null; now: string }): Promise<void>;
   findLastError(userId: string, channel: AlertChannelId): Promise<string | null>;
   listDeliveries(limit: number): Promise<AlertDelivery[]>;
