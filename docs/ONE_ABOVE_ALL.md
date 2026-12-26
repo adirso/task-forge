@@ -84,6 +84,7 @@ Requests appear in **Needs you**, on the task, and in Telegram if you connected 
 | --- | --- |
 | A run failed and has attempts left | Retries after 1 minute, then after 5 |
 | A run failed and has no attempts left | Stops and alerts you |
+| A provider limit was reached | Nothing: TaskForge [waits or moves the run](AGENT_DELIVERY.md#automatic-recovery) by itself |
 | The agent did not start within 10 minutes | Stops and alerts you |
 | A run ended, but the status did not change within 5 minutes | Stops and alerts you |
 | TaskForge refused the next step for 15 minutes, for example over a spent budget | Stops and alerts you |

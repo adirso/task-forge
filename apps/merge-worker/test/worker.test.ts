@@ -151,3 +151,11 @@ test("the sweep skips cancelled tasks and finished pull requests", () => {
   assert.equal(needsSync({ ...open, pullRequestState: "CLOSED" }), false);
   assert.equal(needsSync({ ...open, pullRequestUrl: null }), false);
 });
+
+test("a merge conflict is reported and not merged", async () => {
+  const f = fixture();
+  const evidence = f.github.evidence;
+  await syncTask({ id: "task", pullRequestUrl: url }, { ...f.github, evidence: async (...args) => ({ ...(await evidence(...args)), mergeConflict: true }) }, f.api);
+  assert.ok(f.calls.includes("PUT /api/tasks/task/gate"));
+  assert.equal(f.merged(), 0); assert.equal(f.results.length, 0);
+});

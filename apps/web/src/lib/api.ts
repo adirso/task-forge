@@ -8,6 +8,7 @@ export interface AgentRun {
   leaseOwner: string | null; leaseExpiresAt: string | null; heartbeatAt: string | null; timeoutAt: string | null; lastError: string | null;
   createdAt: string; updatedAt: string; completedAt: string | null; contextPackVersion: number; contextPackFingerprint: string | null;
   requestedModel?: string | null; model?: string | null; escalationStatus?: "ESCALATED" | "FALLBACK" | null; escalationReason?: string | null;
+  retryAt?: string | null; retryReason?: string | null; retryCount?: number; movedFromAgentId?: string | null; repairKind?: "CHECKS" | "CONFLICT" | null; repairReason?: string | null;
 }
 export interface AgentCycleState { count: number; limit: number; limitFailure: boolean; }
 export interface AgentLog { id: string; taskId: string; runId: string | null; provider: string; stream: "stdout" | "stderr" | "system" | "callback"; category: "output" | "progress" | "tool" | "callback" | "lifecycle"; sequence: number; eventId: string | null; content: string; createdAt: string; }

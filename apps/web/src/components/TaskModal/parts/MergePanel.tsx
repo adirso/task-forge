@@ -40,6 +40,7 @@ export function MergePanel({ task, project, currentUser }: { task: Task; project
       <p>Agent review: {gate.approvals.length} approval(s), {project.reviewPolicy.requiredReviewerCount} required. {approved ? "Review approved." : "Eligible agent review required."}</p>
       {project.reviewPolicy.requireIndependentReview && <p>Independent review is required. The implementing agent cannot approve this commit.</p>}
       <p role="status">{merged ? "Merged — confirmed by GitHub." : cancelled ? "Task cancelled. This commit will not be merged. Reopen the task to authorize a merge again." : gate.delivery?.status === "FAILED" ? "Merge failed. Retry after resolving the error." : gate.mergedHeadSha === gate.headSha ? "Merge authorized. Waiting for required checks and GitHub confirmation." : "Awaiting human merge authorization."}</p>
+      {gate.repair?.latest?.status === "STOPPED" && !merged && !cancelled && <p role="alert"><strong>Automatic repair stopped.</strong> {gate.repair.latest.reason}</p>}
       {gate.delivery?.error && !cancelled && <p role="alert">{gate.delivery.error}</p>}
       {!bound && !merged && !cancelled && <p>Waiting for current pull request and target branch evidence.</p>}
       {human && !merged && !cancelled && <button type="button" disabled={busy || !approved || !bound} onClick={() => void act("authorize")}>{busy ? "Authorizing…" : gate.delivery?.status === "FAILED" ? "Retry merge" : "Authorize merge"}</button>}

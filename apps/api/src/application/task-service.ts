@@ -6,6 +6,7 @@ import type { PageRequest, ProjectEntity, TaskDependencyEntity, TaskEntity, Task
 import type { RepositorySet, UnitOfWork } from "./repositories.js";
 import type { TaskCreateInput, TaskFilters, TaskService, TaskUpdateInput } from "./services.js";
 import { AutomationEngine, AutomationFailureError } from "./automation-service.js";
+import { acceptsTask, byWorkload, normalizeRepository } from "./agent-eligibility.js";
 import { decideFixEscalation, recordFixEscalation } from "./fix-escalation.js";
 import { createFixRun } from "./run-service.js";
 import { assertHandoffProof, assertVisualProofForTask, withVisualProofRequest } from "./visual-proof.js";
@@ -161,15 +162,8 @@ export class TaskApplicationService implements TaskService {
       const members = projectAgents.filter((member) => member.capabilityProfile);
       const counts = await repositories.tasks.activeAssignmentCounts(members.map((member) => member.id));
       const requiredSkills = input.requiredSkills ?? [];
-      const candidates = members.filter((member) => {
-        const profile = member.capabilityProfile!;
-        const allowedRepositories = profile.repositories.map(normalizeRepository);
-        return profile.availability === "AVAILABLE" && profile.health === "HEALTHY"
-          && profile.taskTypes.includes(existing.type)
-          && (allowedRepositories.includes("*") || allowedRepositories.includes(repository))
-          && requiredSkills.every((skill) => profile.skills.includes(skill))
-          && (counts.get(member.id) ?? 0) < profile.maxConcurrency;
-      }).sort((left, right) => (counts.get(left.id) ?? 0) - (counts.get(right.id) ?? 0) || stableCompare(left.name, right.name) || stableCompare(left.id, right.id));
+      const now = this.now();
+      const candidates = members.filter((member) => acceptsTask(member, existing, repository, requiredSkills, counts.get(member.id) ?? 0, now)).sort(byWorkload(counts));
       if (!candidates.length) throw new ValidationError(`No available agent matches repository ${repository}, task type ${existing.type}, required skills [${requiredSkills.join(", ") || "none"}], and remaining capacity. Update an agent capability profile or use an operator override.${invalidProfileCount ? ` ${invalidProfileCount} stored agent profile${invalidProfileCount === 1 ? " is" : "s are"} invalid and must be saved again by an administrator.` : ""}`);
 
       for (const candidate of candidates) {
@@ -336,20 +330,4 @@ export class TaskApplicationService implements TaskService {
     await repositories.webhookDeliveries.create({ id, agentId: assignee.id, taskId: task.id, eventType: "task.update_added", payload: JSON.stringify(payload), status: "PENDING", attemptCount: 0, nextAttemptAt: update.createdAt, lockedUntil: null, lastAttemptAt: null, deliveredAt: null, failedAt: null, lastError: null, httpStatus: null, createdAt: update.createdAt, updatedAt: update.createdAt });
   }
 
-}
-
-function normalizeRepository(value: string): string | null {
-  const normalized = value.trim().toLowerCase();
-  if (normalized === "*") return "*";
-  const ssh = normalized.match(/^git@([^:]+):(.+)$/);
-  const withoutProtocol = ssh ? `${ssh[1]}/${ssh[2]}` : normalized.replace(/^[a-z][a-z0-9+.-]*:\/\//, "");
-  const withoutCredentials = withoutProtocol.replace(/^[^/@]+@/, "");
-  const result = withoutCredentials.replace(/[?#].*$/, "").replace(/\/+$/, "").replace(/\.git$/, "");
-  return result.includes("/") ? result : null;
-}
-
-function stableCompare(left: string, right: string) {
-  const first = left.toLowerCase();
-  const second = right.toLowerCase();
-  return first < second ? -1 : first > second ? 1 : 0;
 }

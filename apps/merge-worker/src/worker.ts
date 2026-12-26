@@ -23,7 +23,7 @@ export async function syncTask(task: MergeTask, github: Pick<GithubClient, "pull
     const evidence = await github.evidence(task.pullRequestUrl, pr);
     gate = (await api(path, "PUT", evidence)).gate;
     if (!gate || gate.mergedHeadSha !== pr.head.sha || gate.delivery?.status === "FAILED" || gate.delivery?.status === "MERGED") return;
-    if (evidence.checks.some((check) => check.status !== "PASS")) return;
+    if (evidence.mergeConflict || evidence.checks.some((check) => check.status !== "PASS")) return;
     // Collecting evidence takes several requests, so re-read the PR identity. GitHub also atomically enforces sha.
     const current = await github.pullRequest(task.pullRequestUrl);
     if (current.head.sha !== binding.headSha || current.base.ref !== binding.baseRef || current.state !== "open" || current.draft) {

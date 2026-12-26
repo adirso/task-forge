@@ -35,6 +35,7 @@ All application endpoints are under `/api`. Send a human JWT, agent token, or re
 | `POST` | `/api/runs/:id/heartbeat` | Renew a run lease |
 | `GET/PUT` | `/api/runs/:id/handoff` | Read or save a run's branch and pull request; `PUBLISHED` also [fills them in on the task](#agent-review-handoff) |
 | `POST` | `/api/runs/:id/artifacts` | Record evidence such as changed files and screenshots |
+| `POST` | `/api/runs/:id/defer` | Report a provider usage or rate limit; the run [waits or moves](#run-attempts) instead of failing |
 | `POST` | `/api/runs/:id/complete` | Complete, fail, or cancel a run |
 | `POST` | `/api/runs/:id/interventions` | Pause, resume, cancel, retry, reassign, answer, or take over a run; see [run attempts](#run-attempts) |
 | `GET` | `/api/projects/:projectId/management/status` | [One Above All](ONE_ABOVE_ALL.md) state, last contact, and tasks waiting for a decision |
@@ -99,6 +100,7 @@ A run has a limit on attempts, `maxAttempts` (3 unless set when the run is creat
 - **Questions** do not use up the limit. `REQUEST_INPUT` stops the current attempt, and `ANSWER` raises `maxAttempts` by one to make room for the claim that continues the run. This also works when the run is already at its limit. The `agent_run.intervention` activity entry records `grantedAttempts: 1`.
 - **Failures** do. `RETRY` grants nothing and is refused at the limit.
 - **`RESUME` and `REASSIGN`** grant nothing either, so the claim that follows uses an attempt.
+- **Provider limits** do not. The lease owner reports one with `POST /runs/:id/defer` and `{ controlVersion, reason, retryAt? }`, where `retryAt` is the provider's reset time. The interrupted attempt is given back, and the response is the run in its new state: `PENDING` with `retryAt` while it waits, `PENDING` with a new `assignedAgentId` and `movedFromAgentId` after a move, `SUCCEEDED` if the work was already handed over, or `FAILED` after 8 waits. Claiming a waiting run returns `409`. `RESUME` tries a waiting run right away. See [automatic recovery](AGENT_DELIVERY.md#automatic-recovery).
 
 Interventions need an `Idempotency-Key` header. Repeating an `ANSWER` with the same key returns `"duplicate": true` and does not grant another attempt.
 
@@ -132,7 +134,7 @@ curl -sS -X POST "$TASKFORGE_URL/api/users/$AGENT_ID/tokens" \
 | `task:gate:evidence` | `PUT /tasks/:taskId/gate` |
 | `task:gate:approve` | `POST /tasks/:taskId/gate/approve` |
 | `task:gate:execute` | `POST /tasks/:taskId/gate/execute`, `POST /tasks/:taskId/gate/result` (dedicated merge worker only) |
-| `task:run` | `POST /tasks/:taskId/runs`, `POST /tasks/:taskId/runs/force-cycle`, `POST /runs/:id/claim`, `POST /runs/:id/heartbeat`, `PUT /runs/:id/model`, `POST /runs/:id/complete`, `POST /runs/:id/interventions`, `POST /runs/:id/context-pack/refresh`, `PUT /runs/:id/handoff`, `POST /runs/:id/handoff/validate`, `POST /runs/:id/usage`, `DELETE /runs/:id/credential` |
+| `task:run` | `POST /tasks/:taskId/runs`, `POST /tasks/:taskId/runs/force-cycle`, `POST /runs/:id/claim`, `POST /runs/:id/heartbeat`, `PUT /runs/:id/model`, `POST /runs/:id/defer`, `POST /runs/:id/complete`, `POST /runs/:id/interventions`, `POST /runs/:id/context-pack/refresh`, `PUT /runs/:id/handoff`, `POST /runs/:id/handoff/validate`, `POST /runs/:id/usage`, `DELETE /runs/:id/credential` |
 | `task:artifact` | `POST /runs/:id/artifacts` |
 | `task:orchestrate` | `POST /tasks/:id/management`, only for the manager agent chosen in the project's One Above All settings |
 | `project:manage` | `POST /projects`, `PATCH /projects/order`, `PATCH /projects/:id`, `DELETE /projects/:id`, `POST /projects/:id/agent-workflow/enable`, `POST /projects/:id/archive`, `POST /projects/:id/restore`, `POST /projects/:id/members`, `DELETE /projects/:id/members/:userId`, `PUT /projects/:projectId/agent-budgets/:scope/:scopeId`, `DELETE /projects/:projectId/agent-budgets/:scope/:scopeId` |
@@ -199,3 +201,5 @@ Task updates are free text written by people and agents. An integration, includi
 The optional [Merge Worker](../apps/merge-worker/README.md) records GitHub CI evidence automatically, including `pullRequestUrl` and `baseRef`. Human owners/admins authorize a specific head through `POST /tasks/:taskId/gate/merge`; this does not mark the pull request merged. `mergedHeadSha/ById/At` retain their legacy authorization meaning. `delivery` records PR/base binding, WAITING/FAILED/MERGED execution status, a fixed error category, and `confirmedAt`.
 
 `POST /tasks/:taskId/gate/execute` accepts `{ headSha, pullRequestUrl, baseRef }` and revalidates authorization, review policy, findings, artifacts, and passing checks. `POST /tasks/:taskId/gate/result` accepts that binding plus `status: FAILED | MERGED`, with optional `error: GITHUB_ERROR | HEAD_CHANGED | POLICY_BLOCKED | CHECKS_NOT_PASSING`. Both require an AGENT token explicitly scoped with `task:gate:execute`. Only a trusted worker's confirmed GitHub result changes PR state to MERGED. Failed execution is retryable through human merge authorization in the task UI. Moving a task to CANCELLED revokes a pending authorization; `gate/merge` and `gate/execute` return a validation error while the task is cancelled, and new evidence does not reopen it.
+
+`PUT /tasks/:taskId/gate` also accepts `mergeConflict: true | false`; leave it out while GitHub has not decided. With `pullRequestUrl`, failed required checks or a conflict can start an [automatic repair](AGENT_DELIVERY.md#automatic-recovery). The gate's `repair` field shows `mergeConflict`, the repairs in a row under `attempts.CHECKS` and `attempts.CONFLICT`, and `latest`: `STARTED` with the repair's `runId`, or `STOPPED` with the reason a person is needed.

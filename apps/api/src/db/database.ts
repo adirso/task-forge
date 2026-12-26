@@ -1022,6 +1022,27 @@ export const migrations: readonly Migration[] = [
       if (!(await hasColumn(executor, dialect, "task_gate_evidence", "delivery_json"))) await executor.run("ALTER TABLE task_gate_evidence ADD COLUMN delivery_json TEXT NULL", []);
     },
   },
+  {
+    version: "0049_automatic_recovery",
+    async up(executor, dialect) {
+      const mysql = dialect === "mysql";
+      const at = mysql ? "VARCHAR(30)" : "TEXT";
+      // MySQL auto-commits each ALTER, so a retry must tolerate columns that already exist.
+      const columns = [
+        ["users", "cooldown_until", `${at} NULL`],
+        ["users", "cooldown_reason", "TEXT NULL"],
+        ["agent_runs", "retry_at", `${at} NULL`],
+        ["agent_runs", "retry_reason", "TEXT NULL"],
+        ["agent_runs", "retry_count", "INTEGER NOT NULL DEFAULT 0"],
+        ["agent_runs", "moved_from_agent_id", `${mysql ? "CHAR(36)" : "TEXT"} NULL`],
+        ["agent_runs", "repair_kind", `${mysql ? "VARCHAR(16)" : "TEXT"} NULL`],
+        ["agent_runs", "repair_reason", "TEXT NULL"],
+        ["task_gate_evidence", "repair_json", "TEXT NULL"],
+      ] as const;
+      for (const [table, column, type] of columns) if (!(await hasColumn(executor, dialect, table, column))) await executor.run(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`, []);
+      if (!(await hasIndex(executor, dialect, "agent_runs", "idx_agent_runs_retry"))) await executor.run("CREATE INDEX idx_agent_runs_retry ON agent_runs (retry_at)", []);
+    },
+  },
 ];
 
 async function validateMigrationLedger(adapter: Adapter, registry: readonly Migration[]) {

@@ -47,6 +47,8 @@ export function decide(snapshot: ManagementSnapshot, unavailableSince: ReadonlyM
 
     // A person paused the run or was asked a question.
     if (run && (run.status === "RUNNING" || (run.status === "PENDING" && run.controlState !== "ACTIVE"))) continue;
+    // TaskForge offers a run that waits for a provider limit again by itself.
+    if (run?.status === "PENDING" && run.retryAt) continue;
     if (run?.status === "PENDING" && !waiting) {
       const since = Math.max(Date.parse(run.updatedAt), dispatch ? Date.parse(dispatch.dispatchedAt) : 0);
       if (task.assigneeId && now - since >= START_TIMEOUT_MS) hold(notStarted(agents.get(task.assigneeId)?.name));

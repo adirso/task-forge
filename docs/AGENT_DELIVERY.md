@@ -34,6 +34,29 @@ Escalation is off by default. A project owner or administrator can turn it on in
 
 Model labels are provider-neutral. Map them to commands in Smithy with an optional `models` object on the provider, for example `"model":"fast","models":{"strong":"my-agent --model strong -p {prompt}"}`. When the agent is missing, offline, paused, at capacity, or has no webhook, normal routing is used; when Smithy does not know the model, its default command runs. Both leave a note on the task. Choosing an assignee by hand in the same change as the fix request also keeps normal routing. Once a task has escalated, no agent that published implementation or fix work for it can approve it under independent review.
 
+## Automatic recovery
+
+Routine failures do not need a person. TaskForge handles them, shows the reason and the next attempt on the task, and stops at a fixed cap.
+
+| Problem | What happens | Cap |
+| --- | --- | --- |
+| Provider usage or rate limit | The run waits or moves to another agent | 8 waits, then the run fails |
+| Required checks failed | The agent that wrote the code gets a fix run with the failed checks | 1 repair in a row |
+| Merge conflict with the target branch | The agent that wrote the code gets a fix run with the conflict | 2 repairs in a row |
+
+**Provider limits.** Smithy recognises the limit in the provider's error output and reports it. TaskForge does not check quotas in advance. The agent then cools down, and its other runs wait too without calling the provider.
+
+- The wait ends at the provider's reset time (at least 1 minute, at most 24 hours). Without one, it lasts 5 minutes and doubles up to 1 hour.
+- The run keeps its ID and stays `PENDING`. TaskForge stores the wait, so restarting Smithy or the API loses nothing and starts nothing twice.
+- The run moves at once, instead of waiting, when another project member has a webhook and a capability profile that fits the task: available, healthy, below capacity, right repository and task type. A run moves only once.
+- Reviewers never take over code, and nobody who worked on the code takes over or approves its review.
+- The new agent continues from the pushed branch. If it runs on another machine, it does not see uncommitted work.
+- **Retry now** on the task ends the wait early and starts the count again.
+
+**Failed checks and merge conflicts.** These need the [Merge Worker](../apps/merge-worker/README.md), which reports both. A repair starts only while the task waits for review or merging, no run is open, and no person is assigned. It moves the task to the project's fix status and clears approvals and the merge authorization, so the new commit needs a fresh review and approval. The count starts again once the checks pass or the conflict is gone. Every repair also counts as one of the task's agent runs.
+
+When a repair is not possible or the cap is reached, the task moves to `PENDING_DECISION` (if the project uses it), gets a note with the reason, and the project owner is notified.
+
 ## Managed projects
 
 [One Above All](ONE_ABOVE_ALL.md) can route a project's active phase for you. In a managed phase, TaskForge does not send the usual status webhook when a task moves to review, fix needed, or re-review and keeps its assignee: the service starts the right agent instead. Escalated fixes still start right away. Other projects and phases work as before.

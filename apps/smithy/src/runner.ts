@@ -6,6 +6,7 @@ import type { ProviderConfig, ProviderLabel } from "./config.js";
 import { ApiClient } from "./api.js";
 import { executeCommand, providerEnvironment } from "./command.js";
 import { createLogFormatter, parseProviderUsage } from "./provider-output.js";
+import { detectProviderLimit } from "./provider-limit.js";
 import { redact, verifySignature } from "./security.js";
 import type { JobStore } from "./store.js";
 import { MemoryJobStore } from "./store.js";
@@ -290,7 +291,7 @@ export class SmithyRunner {
         runId = String((created.run as { id: string }).id);
         this.store.setRunId(event.id, runId);
       }
-      const claimResponse = await api.request(`/api/runs/${runId}/claim`, { method: "POST", body: JSON.stringify({ leaseMs: 120_000 }) }) as unknown as { run?: { controlVersion?: number; requestedModel?: string | null } };
+      const claimResponse = await api.request(`/api/runs/${runId}/claim`, { method: "POST", body: JSON.stringify({ leaseMs: 120_000 }) }) as unknown as { run?: { controlVersion?: number; requestedModel?: string | null; retryCount?: number; movedFromAgentId?: string | null; repairReason?: string | null } };
       controlVersion = claimResponse.run?.controlVersion ?? 1;
       if (!Number.isInteger(controlVersion) || controlVersion! < 1) throw new Error("TaskForge claim did not return a valid run control version");
       const requestedModel = claimResponse.run?.requestedModel ?? null;
@@ -353,7 +354,7 @@ export class SmithyRunner {
         ...(contextPack.content.repository?.guidanceFiles?.length ? [`Repository guidance: ${contextPack.content.repository.guidanceFiles.map(redact).join(", ")}`] : []),
         ...(contextPack.content.repository?.relevantFiles?.length ? [`Relevant files: ${contextPack.content.repository.relevantFiles.map(redact).join(", ")}`] : []),
       ] : ["Durable context pack metadata was not returned; continue with the canonical task context and report the compatibility gap."];
-      const prompt = [`TaskForge task ${projectKey}-${taskNumber}: ${redact(task.title ?? "")}`, `Branch: ${task.branch?.trim() || "(no branch configured)"}`, `Canonical publication (${publicationState}): branch ${redact(publication.branch ?? task.branch ?? "(not recorded)")}; head SHA ${redact(publication.headSha ?? "(not recorded)")}; pull request ${redact(publication.pullRequestUrl ?? prTask.pullRequestUrl ?? "(not recorded)")} (${redact(publication.pullRequestState ?? prTask.pullRequestState ?? "unknown")})`, ...contextPackLines, redact(task.description ?? ""), `Definition of done: ${redact(task.definitionOfDone ?? "")}`, ...memoryUpdates, ...(event.operatorInput ? [`Operator input: ${redact(event.operatorInput)}`] : []), ...(findingLines.length ? ["Review findings:", ...findingLines] : []), this.statusPrompt(task, statuses, workflow, kind, contextEndpoint, runId), `If a decision is required, POST /api/runs/${runId}/interventions with an Idempotency-Key and {"action":"REQUEST_INPUT","controlVersion":${controlVersion},"input":"your concise question"}; stop work after TaskForge accepts it.`, "TaskForge access is available through TASKFORGE_API_URL and the short-lived TASKFORGE_TOKEN. The credential is bound to this task and run; never print, persist, or copy it.", "Report provider output through agent logs and keep human updates focused on decisions and handoffs. Do not merge changes yourself."].join("\n\n");
+      const prompt = [`TaskForge task ${projectKey}-${taskNumber}: ${redact(task.title ?? "")}`, `Branch: ${task.branch?.trim() || "(no branch configured)"}`, `Canonical publication (${publicationState}): branch ${redact(publication.branch ?? task.branch ?? "(not recorded)")}; head SHA ${redact(publication.headSha ?? "(not recorded)")}; pull request ${redact(publication.pullRequestUrl ?? prTask.pullRequestUrl ?? "(not recorded)")} (${redact(publication.pullRequestState ?? prTask.pullRequestState ?? "unknown")})`, ...contextPackLines, redact(task.description ?? ""), `Definition of done: ${redact(task.definitionOfDone ?? "")}`, ...memoryUpdates, ...(event.operatorInput ? [`Operator input: ${redact(event.operatorInput)}`] : []), ...(claimResponse.run?.repairReason ? [`Repair needed: ${redact(claimResponse.run.repairReason)} Fix this on the existing branch. For failed checks, read the check logs first, for example with gh run view --log-failed. For merge conflicts, bring the latest target branch into this branch and resolve them. Then push a new commit.`] : []), ...(claimResponse.run?.retryCount || claimResponse.run?.movedFromAgentId ? ["A provider limit interrupted an earlier attempt of this run. Check the working tree, the branch, and the task for finished work before continuing."] : []), ...(findingLines.length ? ["Review findings:", ...findingLines] : []), this.statusPrompt(task, statuses, workflow, kind, contextEndpoint, runId), `If a decision is required, POST /api/runs/${runId}/interventions with an Idempotency-Key and {"action":"REQUEST_INPUT","controlVersion":${controlVersion},"input":"your concise question"}; stop work after TaskForge accepts it.`, "TaskForge access is available through TASKFORGE_API_URL and the short-lived TASKFORGE_TOKEN. The credential is bound to this task and run; never print, persist, or copy it.", "Report provider output through agent logs and keep human updates focused on decisions and handoffs. Do not merge changes yourself."].join("\n\n");
       const repo = context.project.localRepoPath || config.repo;
       if (!repo) throw new Error("Project localRepoPath is not configured and no Smithy provider fallback repo is set");
       const cwd = await this.worktree(repo, task.branch ?? event.task?.branch ?? null, task.id);
@@ -385,6 +386,21 @@ export class SmithyRunner {
         this.store.markComplete(event.id, "CANCELLED");
         await logQueue;
         return;
+      }
+      const limit = result.timedOut ? null : detectProviderLimit(result, this.now());
+      if (limit) {
+        const reason = redact(limit.reason).slice(0, 500);
+        appendLog("system", "lifecycle", `Provider limit: ${reason}`);
+        await logQueue;
+        try {
+          // TaskForge stores the wait and sends the run again, so nothing here has to survive a restart.
+          await api.request(`/api/runs/${runId}/defer`, { method: "POST", body: JSON.stringify({ controlVersion, reason, retryAt: limit.resetsAt }) });
+          this.store.markComplete(event.id, "SUCCEEDED");
+          return;
+        } catch (error) {
+          if (error instanceof Error && /control decision superseded/i.test(error.message)) throw error;
+          throw new Error(`Provider limit: ${reason}`);
+        }
       }
       if (result.code !== 0) {
         const rawReason = result.policyViolation
@@ -432,6 +448,11 @@ export class SmithyRunner {
       this.store.markComplete(event.id, "SUCCEEDED");
     } catch (error) {
       const wasCancelled = this.cancelled.has(event.id);
+      // TaskForge refused the claim because the run waits or moved. It sends the run again itself, so this event is done.
+      if (controlVersion === null && error instanceof Error && /because of a provider limit|waits for a provider limit/i.test(error.message)) {
+        this.store.markComplete(event.id, "SUCCEEDED");
+        return;
+      }
       if (error instanceof Error && /control decision superseded/i.test(error.message)) controlSuperseded = true;
       if (controlSuperseded) {
         this.store.markComplete(event.id, "CANCELLED");

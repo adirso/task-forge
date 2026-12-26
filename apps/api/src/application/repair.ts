@@ -1,0 +1,99 @@
+import { randomUUID } from "node:crypto";
+import { DEFAULT_AGENT_WORKFLOW, MAX_REPAIRS, type GateRepair, type RepairKind } from "@taskforge/contracts";
+import { assertAgentBudgetAllows } from "./agent-usage-service.js";
+import type { RequestContext } from "./context.js";
+import { ValidationError } from "./errors.js";
+import { agentUnavailableReason, postTaskNote } from "./fix-escalation.js";
+import { managedHandOverRole } from "./managed-hand-over.js";
+import type { ProjectEntity, TaskEntity, TaskGateEntity } from "./models.js";
+import type { RepositorySet } from "./repositories.js";
+import { createQueuedRun } from "./run-service.js";
+import { enqueueTaskAssignedWebhook } from "./transition-effects.js";
+
+const NONE: GateRepair = { mergeConflict: false, attempts: { CHECKS: 0, CONFLICT: 0 }, latest: null };
+
+/** Required checks as reported for the gate's own commit. */
+const currentChecks = (gate: Pick<TaskGateEntity, "headSha" | "requiredChecks" | "checks">) => gate.checks.filter((check) => check.headSha === gate.headSha && gate.requiredChecks.includes(check.name));
+
+/** The repair history after new evidence. Once a problem is gone, its next occurrence may be repaired again. */
+export function trackRepair(previous: Pick<TaskGateEntity, "headSha" | "repair"> | null, evidence: Pick<TaskGateEntity, "headSha" | "requiredChecks" | "checks">, mergeConflict: boolean | undefined): GateRepair {
+  const repair = structuredClone(previous?.repair ?? NONE);
+  // GitHub needs a moment to work out conflicts, and says nothing until then. An older commit's conflict says nothing about a new one.
+  if (mergeConflict !== undefined) repair.mergeConflict = mergeConflict;
+  else if (previous?.headSha !== evidence.headSha) repair.mergeConflict = false;
+  const checks = currentChecks(evidence);
+  const solved: Record<RepairKind, boolean> = { CHECKS: checks.length > 0 && checks.every((check) => check.status === "PASS"), CONFLICT: mergeConflict === false };
+  for (const kind of ["CHECKS", "CONFLICT"] as const) if (solved[kind]) {
+    repair.attempts[kind] = 0;
+    if (repair.latest?.kind === kind) repair.latest = null;
+  }
+  return repair;
+}
+
+function describeProblem(gate: TaskGateEntity, repair: GateRepair): { kind: RepairKind; reason: string } | null {
+  const failed = currentChecks(gate).filter((check) => check.status === "FAIL").map((check) => `${check.name}${check.detailsUrl ? ` (${check.detailsUrl})` : ""}`);
+  const checks = failed.length ? `Required checks failed on commit ${gate.headSha}: ${failed.join(", ")}.` : "";
+  if (repair.mergeConflict) return { kind: "CONFLICT", reason: `Commit ${gate.headSha} has merge conflicts with ${gate.delivery?.baseRef ?? "the target branch"}.${checks ? ` ${checks}` : ""}` };
+  return checks ? { kind: "CHECKS", reason: checks } : null;
+}
+
+/**
+ * Send a pull request that fails its checks or conflicts with its target back to the agent that wrote it.
+ * Every new report calls this again, so it only acts while the task waits for review or merging and nobody is working on it.
+ */
+export async function repairPullRequest(r: RepositorySet, context: RequestContext, project: ProjectEntity, task: TaskEntity, gate: TaskGateEntity, now: string, newId: () => string = randomUUID): Promise<TaskGateEntity> {
+  const repair = gate.repair;
+  const problem = repair ? describeProblem(gate, repair) : null;
+  if (!repair || !problem || project.archivedAt || task.pullRequestState === "MERGED" || gate.delivery?.status === "MERGED") return gate;
+  const { kind, reason } = problem;
+  const { reviewHandoff, reviewStart, reReview, approved, fixNeeded } = project.agentWorkflow ?? DEFAULT_AGENT_WORKFLOW;
+  if (![reviewHandoff, reviewStart, reReview, approved].includes(task.status)) return gate;
+  if (repair.latest?.status === "STOPPED" && repair.latest.kind === kind && repair.latest.headSha === gate.headSha) return gate;
+  const runs = await r.runs.listForTask(task.id);
+  if (runs.some((run) => run.status === "PENDING" || run.status === "RUNNING")) return gate;
+  // A person who has the task decides for themselves.
+  const assignee = task.assigneeId ? await r.users.findById(task.assigneeId) : null;
+  if (assignee?.kind === "HUMAN") return gate;
+  const implementerId = gate.implementationAgentId ?? runs.find((run) => run.executedById && ["IMPLEMENTATION", "FIX"].includes(run.kind))?.executedById;
+  const implementer = implementerId ? await r.users.findById(implementerId) : null;
+  if (implementer?.kind !== "AGENT") return gate;
+
+  const obstacle = await findObstacle(r, project, task, repair.attempts[kind] >= MAX_REPAIRS[kind] ? `it was already repaired ${MAX_REPAIRS[kind]} time${MAX_REPAIRS[kind] === 1 ? "" : "s"} in a row` : null, fixNeeded, implementer.id, implementer.name);
+  if (obstacle) {
+    const saved = await r.gates.save({ ...gate, repair: { ...repair, latest: { kind, status: "STOPPED", headSha: gate.headSha, reason: `${reason} It was not sent back automatically because ${obstacle}.`, runId: null, at: now } }, updatedAt: now });
+    const message = saved.repair!.latest!.reason;
+    if (project.availableStatuses.includes("PENDING_DECISION")) await r.tasks.update(task.id, { status: "PENDING_DECISION" });
+    await postTaskNote(r, context, task.id, `This pull request needs a person. ${message}`, now, newId);
+    await r.notifications.notify({ userId: project.ownerId, projectId: project.id, taskId: task.id, type: "TASK_UPDATED", title: "A pull request needs your help", message: `“${task.title}”: ${message}` });
+    await r.activity.record({ projectId: project.id, taskId: task.id, actorId: context.actor.userId, action: "task.repair_stopped", metadata: { kind, headSha: gate.headSha, reason: message } });
+    return saved;
+  }
+
+  const attempts = { ...repair.attempts, [kind]: repair.attempts[kind] + 1 };
+  // The note comes first, so the run's stored context includes it.
+  await postTaskNote(r, context, task.id, `Sent back to ${implementer.name} for repair (${attempts[kind]} of ${MAX_REPAIRS[kind]}). ${reason} The new commit needs a fresh review and approval.`, now, newId);
+  const role = await managedHandOverRole(r, project, { ...task, status: fixNeeded });
+  const updated = await r.tasks.update(task.id, { status: fixNeeded, assigneeId: implementer.id });
+  const run = await createQueuedRun(r, context, updated, "FIX", null, now, newId, { kind, reason });
+  if (role) await r.management.saveDispatch({ taskId: task.id, status: fixNeeded, role, agentId: implementer.id, dispatchedAt: now });
+  // Otherwise the old commit could still merge while it is being replaced.
+  await r.gates.invalidateApprovals(task.id);
+  const saved = await r.gates.save({ ...gate, approvals: [], approvedHeadSha: null, approvedById: null, approvedAt: null, mergedHeadSha: null, mergedById: null, mergedAt: null, delivery: gate.delivery ? { ...gate.delivery, status: "WAITING", error: null } : null, repair: { ...repair, attempts, latest: { kind, status: "STARTED", headSha: gate.headSha, reason, runId: run.id, at: now } }, updatedAt: now });
+  await r.activity.record({ projectId: project.id, taskId: task.id, actorId: context.actor.userId, action: "task.repair_started", metadata: { kind, headSha: gate.headSha, runId: run.id, agentId: implementer.id, attempt: attempts[kind], maxAttempts: MAX_REPAIRS[kind], reason } });
+  await enqueueTaskAssignedWebhook(r, updated, context, newId, () => now, run);
+  return saved;
+}
+
+/** Why no repair may start, or null when it may. */
+async function findObstacle(r: RepositorySet, project: ProjectEntity, task: TaskEntity, capReached: string | null, fixStatus: TaskEntity["status"], agentId: string, agentName: string): Promise<string | null> {
+  if (capReached) return capReached;
+  if (!project.availableStatuses.includes(fixStatus)) return `the status ${fixStatus} is not enabled in this project`;
+  if (!task.branch?.trim()) return "the task has no branch";
+  const unavailable = await agentUnavailableReason(r, project, agentId);
+  if (unavailable) return `${agentName} cannot take it: ${unavailable}`;
+  const cycle = await r.runs.cycleState(task.id);
+  if (cycle.count >= cycle.limit) return `the task has used all ${cycle.limit} of its agent runs`;
+  try { await assertAgentBudgetAllows(r, task); }
+  catch (error) { if (error instanceof ValidationError) return error.message; throw error; }
+  return null;
+}

@@ -18,6 +18,8 @@ export interface UserRepository {
   list(): Promise<UserEntity[]>;
   saveProfile(id: string, input: { name: string; email: string }): Promise<UserEntity>;
   updateAvatar(id: string, avatarUrl: string | null): Promise<UserEntity>;
+  /** Null clears it. */
+  setCooldown(id: string, cooldown: { until: string; reason: string } | null): Promise<void>;
   updateCapabilityProfile(id: string, profile: AgentCapabilityProfile): Promise<UserEntity>;
   getWebhookConfiguration(id: string): Promise<AgentWebhookConfiguration | null>;
   updateWebhookConfiguration(id: string, input: { webhookUrl?: string | null; secretCiphertext?: string; secretVersion?: number }): Promise<UserEntity>;
@@ -203,7 +205,10 @@ export interface AgentRunRepository {
   cancel(id: string, now: string, error?: string | null): Promise<boolean>;
   recordModel(id: string, owner: string, controlVersion: number, input: Pick<AgentRunEntity, "model" | "escalationStatus" | "escalationReason">, now: string): Promise<boolean>;
   findIntervention(requestId: string): Promise<AgentRunInterventionEntity | null>;
-  applyIntervention(id: string, expectedVersion: number, update: Partial<Pick<AgentRunEntity, "status" | "controlState" | "assignedAgentId" | "inputRequest" | "inputResponse" | "inputRequestedAt" | "inputAnsweredAt" | "takeoverById" | "maxAttempts" | "lastError" | "completedAt">>, now: string): Promise<boolean>;
+  /** Active runs waiting for a provider limit, the earliest first. */
+  listWaiting(): Promise<AgentRunEntity[]>;
+  /** Ends any wait, unless the update starts one. */
+  applyIntervention(id: string, expectedVersion: number, update: Partial<Pick<AgentRunEntity, "status" | "controlState" | "assignedAgentId" | "inputRequest" | "inputResponse" | "inputRequestedAt" | "inputAnsweredAt" | "takeoverById" | "maxAttempts" | "lastError" | "completedAt" | "retryAt" | "retryReason" | "retryCount" | "movedFromAgentId">>, now: string): Promise<boolean>;
   recordIntervention(input: AgentRunInterventionEntity): Promise<void>;
 }
 export interface AgentContextPackRepository {

@@ -27,7 +27,7 @@ const isHeld = ({ hold }: ManagedTaskEntity) => isOpen(hold) && hold?.kind !== "
 /** Whether the task's current step may run again, because a person let it continue. */
 const isResumed = (item: ManagedTaskEntity) => Boolean(item.hold && !isHeld(item));
 /** A run nobody claimed before the task got stuck. Handing the task over again offers the same run. */
-const unclaimedRun = (item: ManagedTaskEntity) => (item.hold?.releasedAt && item.runs[0]?.status === "PENDING" && item.runs[0].controlState === "ACTIVE" ? item.runs[0] : null);
+const unclaimedRun = (item: ManagedTaskEntity) => (item.hold?.releasedAt && item.runs[0]?.status === "PENDING" && item.runs[0].controlState === "ACTIVE" && !item.runs[0].retryAt ? item.runs[0] : null);
 const hasOpenRun = (item: ManagedTaskEntity) => item.runs.some((run) => run.status === "RUNNING" || (run.status === "PENDING" && run !== unclaimedRun(item)));
 
 /** Whether a task uses one of the project's active-task places. Work a person took over and tasks awaiting merge do not. */
@@ -101,7 +101,7 @@ export class ManagementApplicationService {
             next: nextStep(project, item, canWork),
             dispatch: dispatch ? { role: dispatch.role, agentId: dispatch.agentId, dispatchedAt: dispatch.dispatchedAt } : null,
             hold: item.hold && isOpen(item.hold) ? toHold(item.hold) : null,
-            latestRun: latest ? { id: latest.id, kind: latest.kind, status: latest.status, controlState: latest.controlState, agentId: latest.executedById ?? latest.assignedAgentId, attemptCount: latest.attemptCount, maxAttempts: latest.maxAttempts, createdAt: latest.createdAt, updatedAt: latest.updatedAt, completedAt: latest.completedAt } : null,
+            latestRun: latest ? { id: latest.id, kind: latest.kind, status: latest.status, controlState: latest.controlState, agentId: latest.executedById ?? latest.assignedAgentId, attemptCount: latest.attemptCount, maxAttempts: latest.maxAttempts, createdAt: latest.createdAt, updatedAt: latest.updatedAt, completedAt: latest.completedAt, retryAt: latest.retryAt ?? null } : null,
           };
         }),
       };

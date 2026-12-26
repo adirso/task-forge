@@ -467,3 +467,19 @@ for (const driver of ["sqlite", "mysql"] as const) {
     });
   });
 }
+
+for (const driver of ["sqlite", "mysql"] as const) {
+  test(`automatic recovery migration keeps existing runs and can restart on ${driver}`, { skip: driver === "mysql" && !mysqlTestUrl }, async () => {
+    await withFixture(driver, async (adapter) => {
+      await createLegacyFixture(adapter, driver);
+      await runMigrations(adapter, driver, migrations.slice(0, migrations.findIndex((migration) => migration.version === "0049_automatic_recovery")));
+      const at = "2026-01-01T00:00:00.000Z";
+      await adapter.run("INSERT INTO agent_runs (id, task_id, project_id, requested_by_id, kind, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)", ["run-1", "task-1", "project-1", "user-1", "IMPLEMENTATION", "PENDING", at, at]);
+      // Simulate MySQL's DDL auto-commit before a crash.
+      await adapter.run("ALTER TABLE users ADD COLUMN cooldown_until VARCHAR(30) NULL", []);
+      await runMigrations(adapter, driver);
+      const run = await adapter.get("SELECT * FROM agent_runs WHERE id = ?", ["run-1"]);
+      assert.deepEqual([run?.status, run?.retry_at, Number(run?.retry_count), run?.repair_kind], ["PENDING", null, 0, null]);
+    });
+  });
+}

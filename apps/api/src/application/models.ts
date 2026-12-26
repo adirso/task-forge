@@ -1,4 +1,4 @@
-import type { AccountLinkKind, AgentArtifactMetadata, AgentArtifactType, AgentBudget, AgentCapabilityProfile, AgentContextPack, AgentPlanItem, AgentPlanStatus, AgentRunControlState, AgentRunEscalationStatus, AgentRunInterventionAction, AgentUsageEventInput, AgentWorkflow, DependencyResolutionStatus, ManagementHold, ManagementRole, RunLimitRequest, ProjectEscalationPolicy, ProjectManagementPolicy, ProjectMergeTarget, ProjectReviewPolicy, PullRequestState, TaskPriority, TaskStatus, TaskType, UserKind, UserRole, WebhookDeliveryStatus, WebhookEventType, AlertChannelId, InboxPhaseItem, InboxTaskItem } from "@taskforge/contracts";
+import type { GateRepair, RepairKind, AccountLinkKind, AgentArtifactMetadata, AgentArtifactType, AgentBudget, AgentCapabilityProfile, AgentContextPack, AgentPlanItem, AgentPlanStatus, AgentRunControlState, AgentRunEscalationStatus, AgentRunInterventionAction, AgentUsageEventInput, AgentWorkflow, DependencyResolutionStatus, ManagementHold, ManagementRole, RunLimitRequest, ProjectEscalationPolicy, ProjectManagementPolicy, ProjectMergeTarget, ProjectReviewPolicy, PullRequestState, TaskPriority, TaskStatus, TaskType, UserKind, UserRole, WebhookDeliveryStatus, WebhookEventType, AlertChannelId, InboxPhaseItem, InboxTaskItem } from "@taskforge/contracts";
 
 export interface UserEntity {
   id: string;
@@ -12,6 +12,9 @@ export interface UserEntity {
   capabilityProfile?: AgentCapabilityProfile | null;
   capabilityProfileError?: string | null;
   deactivatedAt?: string | null;
+  /** The agent's provider reported a usage or rate limit that lasts until then. */
+  cooldownUntil?: string | null;
+  cooldownReason?: string | null;
   createdAt: string;
 }
 
@@ -90,6 +93,16 @@ export interface AgentRunEntity {
   model?: string | null;
   escalationStatus?: AgentRunEscalationStatus | null;
   escalationReason?: string | null;
+  /** Set while a pending run waits for a provider limit; TaskForge offers the run again at this time. */
+  retryAt?: string | null;
+  retryReason?: string | null;
+  /** Provider limits this run has met. */
+  retryCount?: number;
+  /** The agent whose provider limit moved this run to the agent it is assigned to now. */
+  movedFromAgentId?: string | null;
+  repairKind?: RepairKind | null;
+  /** The failed checks or merge conflict this run has to repair. */
+  repairReason?: string | null;
 }
 export interface AgentUsageEventEntity extends AgentUsageEventInput { id: string; runId: string; taskId: string; phaseId: string | null; projectId: string; retry: boolean; forcedCycle: boolean; createdAt: string; }
 export type AgentBudgetEntity = AgentBudget;
@@ -175,6 +188,7 @@ export interface DeliveryMonitorHealthEntity { status: "healthy" | "stale" | "id
 
 export type GateCheckStatus = "PASS" | "FAIL" | "PENDING";
 export interface TaskGateEntity {
+  repair?: GateRepair | null;
   delivery?: import("@taskforge/contracts").TaskGate["delivery"];
   taskId: string;
   headSha: string;

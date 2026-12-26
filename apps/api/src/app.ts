@@ -32,7 +32,7 @@ import { attachmentRoutes } from "./routes/attachments.js";
 import { automationRoutes } from "./routes/automations.js";
 import { activityRoutes } from "./routes/activity.js";
 import { dashboardRoutes } from "./routes/dashboard.js";
-import { expireAgentRuns, runRoutes } from "./routes/runs.js";
+import { expireAgentRuns, resumeWaitingAgentRuns, runRoutes } from "./routes/runs.js";
 import { gateRoutes } from "./routes/gates.js";
 import { findingRoutes } from "./routes/findings.js";
 import { managementRoutes } from "./routes/management.js";
@@ -93,7 +93,10 @@ export async function buildApp(options: { startWebhookDispatcher?: boolean; forc
     app.addHook("onReady", async () => alertReader.start());
     app.addHook("onClose", async () => alertReader.stop());
     app.addHook("onReady", async () => {
-      runReaper = setInterval(() => void expireAgentRuns().catch((error) => app.log.warn({ error }, "agent run expiry sweep failed")), 30_000);
+      runReaper = setInterval(() => {
+        void expireAgentRuns().catch((error) => app.log.warn({ error }, "agent run expiry sweep failed"));
+        void resumeWaitingAgentRuns().catch((error) => app.log.warn({ error }, "waiting agent run sweep failed"));
+      }, 30_000);
     });
     app.addHook("onClose", async () => { if (runReaper) clearInterval(runReaper); runReaper = null; });
   }
