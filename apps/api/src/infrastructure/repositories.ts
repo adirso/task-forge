@@ -862,7 +862,8 @@ function createAgentContextPackRepository(db: DatabasePort): AgentContextPackRep
 }
 
 function toTaskGate(row: Row, approvals: TaskGateEntity["approvals"] = []): TaskGateEntity {
-  const parse = (value: unknown) => { try { return JSON.parse(String(value ?? "[]")); } catch { return []; } };
+  // MySQL returns JSON columns already parsed. Reading them as text would silently drop the required checks.
+  const parse = (value: unknown) => { if (value !== null && typeof value === "object") return value; try { return JSON.parse(String(value ?? "[]")); } catch { return []; } };
   return { delivery: row.delivery_json ? JSON.parse(String(row.delivery_json)) : null, repair: row.repair_json ? JSON.parse(String(row.repair_json)) : null, taskId: text(row.task_id), headSha: text(row.head_sha), requiredChecks: parse(row.required_checks) as string[], requiredArtifactTypes: parse(row.required_artifact_types) as AgentArtifactType[], checks: parse(row.checks_json) as TaskGateEntity["checks"], implementationRunId: nullableText(row.implementation_run_id), implementationAgentId: nullableText(row.implementation_agent_id), approvals, approvedHeadSha: nullableText(row.approved_head_sha), approvedById: nullableText(row.approved_by_id), approvedAt: nullableText(row.approved_at), mergedHeadSha: nullableText(row.merged_head_sha), mergedById: nullableText(row.merged_by_id), mergedAt: nullableText(row.merged_at), updatedAt: text(row.updated_at) };
 }
 

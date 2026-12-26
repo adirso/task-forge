@@ -458,6 +458,9 @@ for (const driver of ["sqlite", "mysql"] as const) {
       };
       const gates = createRepositories(port).gates;
       const gate = (await gates.findByTask("task-1"))!;
+      const checks = [{ name: "CI", status: "FAIL" as const, headSha: "a".repeat(40) }];
+      const evidence = await gates.save({ ...gate, checks, requiredArtifactTypes: ["TEST_RESULT"] });
+      assert.deepEqual([evidence.requiredChecks, evidence.checks, evidence.requiredArtifactTypes], [["CI"], checks, ["TEST_RESULT"]]);
       const delivery = { pullRequestUrl: "https://github.com/example/repo/pull/1", baseRef: "main", status: "FAILED" as const, error: "GITHUB_ERROR", confirmedAt: null };
       await gates.save({ ...gate, delivery });
       assert.deepEqual((await createRepositories(port).gates.findByTask("task-1"))?.delivery, delivery);
