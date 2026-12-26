@@ -22,7 +22,7 @@ export interface BackupSettings { directory: string | null; keep: number; includ
 type Options = {
   /** Write a complete, checked archive to this path, or throw. */
   createArchive: (outputPath: string) => Promise<void>;
-  verifyArchive: (inputPath: string) => Promise<unknown>;
+  verifyArchive: (inputPath: string) => Promise<{ createdAt: string }>;
   now?: () => Date;
   logger?: { info?: (details: Record<string, unknown>, message: string) => void; warn?: (details: Record<string, unknown>, message: string) => void };
 };
@@ -110,16 +110,20 @@ export class BackupScheduler {
         if (error.code !== "ENOENT") throw error;
         return null;
       }) : null;
+      let snapshotAt = startedAt;
       if (existing) {
         if (!existing.isFile() || (existing.mode & 0o077)) throw new Error("Invalid backup archive");
-        await this.options.verifyArchive(target);
+        const manifest = await this.options.verifyArchive(target);
+        // Recovery can happen days later. Keep the next run relative to the snapshot.
+        snapshotAt = new Date(manifest.createdAt);
+        if (!Number.isFinite(snapshotAt.getTime()) || snapshotAt > startedAt) throw new Error("Invalid backup timestamp");
       } else {
         await this.options.createArchive(partial);
       }
       const { size } = existing ?? await fs.stat(partial);
       // Renamed inside the transaction: the file appears only if this server still holds the claim.
       const saved = await this.unitOfWork.run(async ({ backupSchedule }) => {
-        const recorded = await backupSchedule.succeed(owner, { startedAt: startedAt.toISOString(), folder: directory, fileName, fileSize: size, nextRunAt: this.after(startedAt, DAY_MS) });
+        const recorded = await backupSchedule.succeed(owner, { startedAt: snapshotAt.toISOString(), folder: directory, fileName, fileSize: size, nextRunAt: this.after(snapshotAt, DAY_MS) });
         if (recorded && !existing) await fs.rename(partial, target);
         return recorded;
       });

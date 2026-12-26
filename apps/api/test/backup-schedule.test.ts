@@ -37,7 +37,7 @@ const now = () => new Date(clock);
 const createArchive = async (outputPath: string) => {
   created += 1;
   if (failure) { await fs.writeFile(outputPath, "half"); throw failure; }
-  await createBackup({ outputPath });
+  await createBackup({ outputPath, createdAt: now() });
   await verifyBackup(outputPath);
 };
 const server = (settings: Partial<ConstructorParameters<typeof BackupScheduler>[1]> = {}, make = createArchive) =>
@@ -117,7 +117,7 @@ test("it runs once a day, across restarts and servers", async () => {
   assert.equal((await files()).length, 2);
 });
 
-test("restart reconciles a published archive after rollback before pruning with keep=1", async () => {
+async function recoverAfterRollback(delay: number) {
   await server({ keep: 1 }).tick();
   const [old] = await files();
   clock += DAY;
@@ -139,14 +139,38 @@ test("restart reconciles a published archive after rollback before pruning with 
   assert.ok(published.endsWith(".tar.gz"));
   const tracked = () => unit.run(({ backupSchedule }) => backupSchedule.listFiles(folder));
   assert.deepEqual(await tracked(), [old]);
-  clock += BACKUP_RETRY_MS;
+  const publishedAt = clock;
+  clock += delay;
   await server({ keep: 1 }).tick();
-  await server({ keep: 1 }).tick();
+  const recovered = await schedule();
+  assert.equal(recovered.lastSuccessAt, new Date(publishedAt).toISOString());
+  assert.equal(recovered.nextRunAt, new Date(publishedAt + DAY).toISOString());
   assert.equal(created, 2);
   assert.deepEqual(await files(), [published]);
   assert.deepEqual(await tracked(), [published]);
   assert.equal((await schedule()).lastFileName, published);
   await verifyBackup(path.join(folder, published));
+  return { published, tracked };
+}
+
+test("short restart reconciles a published archive after rollback without duplicating it", async () => {
+  const { published, tracked } = await recoverAfterRollback(BACKUP_RETRY_MS);
+  await server({ keep: 1 }).tick();
+  assert.equal(created, 2);
+  assert.deepEqual(await files(), [published]);
+  assert.deepEqual(await tracked(), [published]);
+});
+
+test("three-day restart reconciles the old archive then replaces it with an overdue backup", async () => {
+  const { published, tracked } = await recoverAfterRollback(3 * DAY);
+  await server({ keep: 1 }).tick();
+  assert.equal(created, 3);
+  const [fresh] = await files();
+  assert.ok(fresh && fresh !== published);
+  assert.deepEqual(await files(), [fresh]);
+  assert.deepEqual(await tracked(), [fresh]);
+  assert.equal((await schedule()).lastSuccessAt, now().toISOString());
+  assert.equal((await verifyBackup(path.join(folder, fresh))).createdAt, now().toISOString());
 });
 
 test("a server that stops mid-backup is replaced after its claim expires, and cannot finish late", async () => {

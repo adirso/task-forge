@@ -39,6 +39,7 @@ export interface BackupManifest {
 }
 
 export interface BackupOptions {
+  createdAt?: Date;
   outputPath: string;
   databaseDriver?: Driver;
   databasePath?: string;
@@ -195,7 +196,7 @@ export async function createBackup(options: BackupOptions): Promise<BackupManife
       const relative = `attachments/${safeKey(key)}`;
       if (await exists(path.join(stagingPath, relative))) files[relative] = await hashFile(path.join(stagingPath, relative));
     }
-    const manifest: BackupManifest = { formatVersion: FORMAT_VERSION, createdAt: new Date().toISOString(), databaseDriver: driver, includeSecrets, redacted: includeSecrets ? [] : REDACTED_FIELDS, migrationVersions: snapshot.versions, attachmentKeys: snapshot.keys, files };
+    const manifest: BackupManifest = { formatVersion: FORMAT_VERSION, createdAt: (options.createdAt ?? new Date()).toISOString(), databaseDriver: driver, includeSecrets, redacted: includeSecrets ? [] : REDACTED_FIELDS, migrationVersions: snapshot.versions, attachmentKeys: snapshot.keys, files };
     await fs.writeFile(path.join(stagingPath, "manifest.json"), `${JSON.stringify(manifest, null, 2)}\n`);
     // Created first, so the archive is never readable by other users, whatever the umask is.
     await fs.writeFile(outputPath, "", { mode: 0o600, flag: "wx" });
