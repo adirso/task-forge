@@ -161,3 +161,9 @@
   font-size: calc(12px * var(--text-scale));
   line-height: 1.45;
 }
+
+@media (max-width: 650px) {
+  .taskReview p {
+    font-size: calc(14px * var(--text-scale));
+  }
+}

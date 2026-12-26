@@ -3,10 +3,10 @@
 .rowStuck { background: #fff0ec; }
 .info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .name { font-size: calc(13px * var(--text-scale)); font-weight: 650; color: #172b4d; }
-.meta { font-size: calc(11px * var(--text-scale)); color: #7a869a; display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+.meta { font-size: calc(12px * var(--text-scale)); color: #7a869a; display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
 .stuckBadge { display: inline-flex; align-items: center; gap: 3px; color: #bf2600; font-weight: 600; }
 .stuckBadge svg { width: 11px; }
-.task { border: 1px solid #dfe1e6; background: white; border-radius: 5px; padding: 2px 7px; font-size: calc(11px * var(--text-scale)); font-weight: 700; color: #6554c0; cursor: pointer; transition: background 0.1s; }
+.task { border: 1px solid #dfe1e6; background: white; border-radius: 5px; padding: 2px 7px; font-size: calc(12px * var(--text-scale)); font-weight: 700; color: #6554c0; cursor: pointer; transition: background 0.1s; }
 .task:hover { background: #ece6ff; }
 .taskStuck { border-color: #ffbdad; color: #bf2600; }
 .taskStuck:hover { background: #ffebe6; }

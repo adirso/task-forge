@@ -6,17 +6,17 @@
 .saved { margin: 0; color: #006644; font-size: calc(12px * var(--text-scale)); font-weight: 650; }
 
 .figures { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; margin: 0; }
-.figures dt { color: #6b778c; font-size: calc(11px * var(--text-scale)); }
+.figures dt { color: #6b778c; font-size: calc(12px * var(--text-scale)); }
 .figures dd { display: grid; gap: 3px; margin: 4px 0 0; }
 .figures strong { color: #172b4d; font-size: calc(18px * var(--text-scale)); overflow-wrap: anywhere; }
-.figures small { color: #6b778c; font-size: calc(11px * var(--text-scale)); }
+.figures small { color: #6b778c; font-size: calc(12px * var(--text-scale)); }
 
 .budgets { display: grid; gap: 12px; margin: 0; padding: 0; list-style: none; }
 .budgets li { display: grid; gap: 12px; padding: 14px; border: 1px solid #ebecf0; border-radius: 8px; }
 .budgets header { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 .budgets header > div { flex: 1 1 200px; display: grid; gap: 3px; min-width: 0; }
 .budgets header strong { color: #172b4d; font-size: calc(13px * var(--text-scale)); overflow-wrap: anywhere; }
-.budgets small { color: #6b778c; font-size: calc(11px * var(--text-scale)); }
+.budgets small { color: #6b778c; font-size: calc(12px * var(--text-scale)); }
 .action, .reached { padding: 4px 8px; border-radius: 4px; background: #efecff; color: #5243aa; font-size: calc(11px * var(--text-scale)); font-weight: 650; }
 .reached { background: #ffebe6; color: #bf2600; }
 .buttons { display: flex; gap: 4px; }

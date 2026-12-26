@@ -31,15 +31,15 @@
 .issued { background: #e3fcef; border: 1px solid #abf5d1; border-radius: 8px; padding: 13px; }
 .issued strong { color: #006644; font-size: calc(12px * var(--text-scale)); }
 .issued > div { display: flex; margin-top: 8px; border: 1px solid #79f2c0; border-radius: 6px; background: white; overflow: hidden; }
-.issued code { flex: 1; min-width: 0; padding: 9px; font-size: calc(11px * var(--text-scale)); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.issued button { display: flex; align-items: center; gap: 5px; border: 0; border-left: 1px solid #79f2c0; background: #f1fff8; color: #006644; padding: 0 10px; font-size: calc(11px * var(--text-scale)); font-weight: 700; }
+.issued code { flex: 1; min-width: 0; padding: 9px; font-size: calc(12px * var(--text-scale)); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.issued button { display: flex; align-items: center; gap: 5px; border: 0; border-left: 1px solid #79f2c0; background: #f1fff8; color: #006644; padding: 0 10px; font-size: calc(12px * var(--text-scale)); font-weight: 700; }
 .issued button svg { width: 12px; }
 
 .token { display: grid; grid-template-columns: 25px minmax(0, 1fr) auto; align-items: center; gap: 8px; min-height: 48px; border-top: 1px solid #f0f1f3; }
 .token > svg { width: 15px; color: #6554c0; }
 .token > span { display: grid; gap: 3px; }
 .token strong { font-size: calc(12px * var(--text-scale)); }
-.token small { color: #6b778c; font-size: calc(11px * var(--text-scale)); }
+.token small { color: #6b778c; font-size: calc(12px * var(--text-scale)); }
 .token > button { display: grid; place-items: center; width: 28px; height: 28px; border: 0; border-radius: 5px; background: transparent; color: #de350b; }
 .token > button:hover { background: #ffebe6; }
 .token > button svg { width: 13px; }

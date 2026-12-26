@@ -114,5 +114,6 @@
   :global(.phases-page), :global(.phases-page-layout) { grid-template-columns: minmax(0, 1fr); }
   :global(.phases-overview) { padding: 16px; gap: 18px; }
   :global(.phase-stats > span) { min-width: 0; padding: 0 4px; }
+  :global(.phase-list p) { font-size: calc(14px * var(--text-scale)); }
   :global(.phases-page-layout > section), :global(.phases-page-layout > aside) { padding: 14px; }
 }

@@ -27,7 +27,7 @@
 .deliveries li { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 4px 16px; padding: 12px 24px; border-top: 1px solid #f0f1f3; font-size: calc(12px * var(--text-scale)); }
 .deliveries li:first-child { border-top: 0; }
 .deliveries strong { color: #172b4d; }
-.deliveries small { grid-row: 2; color: #6b778c; font-size: calc(11px * var(--text-scale)); }
+.deliveries small { grid-row: 2; color: #6b778c; font-size: calc(12px * var(--text-scale)); }
 .deliveries span { grid-column: 2; grid-row: 1 / span 2; align-self: center; color: #42526e; overflow-wrap: anywhere; }
 .deliveries .failed { color: #bf2600; }
 

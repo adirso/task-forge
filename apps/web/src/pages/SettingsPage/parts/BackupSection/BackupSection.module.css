@@ -57,7 +57,7 @@
 .card p {
   margin-top: 4px;
   color: #6b778c;
-  font-size: calc(11px * var(--text-scale));
+  font-size: calc(12px * var(--text-scale));
   line-height: 1.45;
 }
 
@@ -107,7 +107,7 @@
   display: block;
   margin-top: 2px;
   color: #6b778c;
-  font-size: calc(11px * var(--text-scale));
+  font-size: calc(12px * var(--text-scale));
 }
 
 .card p.failure {

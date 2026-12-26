@@ -13,8 +13,8 @@
 .created { display: grid; gap: 8px; margin: 0 24px 20px; background: #e3fcef; border: 1px solid #abf5d1; border-radius: 8px; padding: 13px; }
 .created strong { color: #006644; font-size: calc(12px * var(--text-scale)); overflow-wrap: anywhere; }
 .created > div { display: flex; border: 1px solid #79f2c0; border-radius: 6px; background: white; overflow: hidden; }
-.created code { flex: 1; min-width: 0; padding: 9px; font-size: calc(11px * var(--text-scale)); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.created button { display: flex; align-items: center; gap: 5px; border: 0; border-left: 1px solid #79f2c0; background: #f1fff8; color: #006644; padding: 0 10px; font-size: calc(11px * var(--text-scale)); font-weight: 700; }
+.created code { flex: 1; min-width: 0; padding: 9px; font-size: calc(12px * var(--text-scale)); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.created button { display: flex; align-items: center; gap: 5px; border: 0; border-left: 1px solid #79f2c0; background: #f1fff8; color: #006644; padding: 0 10px; font-size: calc(12px * var(--text-scale)); font-weight: 700; }
 .created button svg { width: 12px; }
 .created small { color: #42526e; font-size: calc(12px * var(--text-scale)); line-height: 1.45; }
 .created .warning { color: #7a4b00; }

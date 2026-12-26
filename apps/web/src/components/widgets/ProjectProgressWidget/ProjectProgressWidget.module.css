@@ -7,4 +7,4 @@
 .pct { font-size: calc(13px * var(--text-scale)); font-weight: 700; color: #172b4d; }
 .track { height: 6px; background: #f0f1f3; border-radius: 3px; overflow: hidden; }
 .fill { height: 100%; border-radius: 3px; transition: width 0.4s ease; }
-.sub { font-size: calc(11px * var(--text-scale)); color: #8993a4; }
+.sub { font-size: calc(12px * var(--text-scale)); color: #8993a4; }

@@ -27,7 +27,7 @@
 
 :global(.notification-copy small) { flex: 0 0 auto; color: #a5adba; font-size: calc(12px * var(--text-scale)); }
 :global(.notification-copy p) { margin: 0; color: #6b778c; font-size: calc(12px * var(--text-scale)); line-height: 1.45; }
-:global(.notification-copy em) { color: #6554c0; font-size: calc(11px * var(--text-scale)); font-style: normal; font-weight: 650; }
+:global(.notification-copy em) { color: #6554c0; font-size: calc(12px * var(--text-scale)); font-style: normal; font-weight: 650; }
 :global(.unread-dot) { width: 7px; height: 7px; border-radius: 50%; background: #6554c0; margin-top: 5px; }
 :global(.notification-empty) { min-height: 220px; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; padding: 30px; color: #8993a4; gap: 8px; }
 :global(.notification-empty > svg) { width: 24px; color: #b3bac5; }

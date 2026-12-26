@@ -42,7 +42,7 @@
 
 .copy small {
   color: #7a869a;
-  font-size: calc(11px * var(--text-scale));
+  font-size: calc(12px * var(--text-scale));
 }
 
 .actions {

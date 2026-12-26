@@ -449,5 +449,6 @@
 
 @media (max-width: 650px) {
   .artifact { grid-template-columns: minmax(0, 1fr) auto; }
+  .inputRequest p { font-size: calc(14px * var(--text-scale)); }
   .artifact code { grid-column: 1 / -1; overflow-wrap: anywhere; }
 }

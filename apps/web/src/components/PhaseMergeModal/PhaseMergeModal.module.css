@@ -9,9 +9,9 @@
 :global(.phase-merge-modal-body > p) { margin: 0; color: #6b778c; font-size: calc(12px * var(--text-scale)); line-height: 1.55; }
 :global(.phase-merge-modal dl) { margin: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 :global(.phase-merge-modal dl > div) { display: grid; gap: 5px; padding: 10px 11px; border: 1px solid #ebecf0; border-radius: 8px; background: #fafbfc; }
-:global(.phase-merge-modal dt), :global(.phase-merge-modal label) { color: #42526e; font-size: calc(11px * var(--text-scale)); font-weight: 700; }
+:global(.phase-merge-modal dt), :global(.phase-merge-modal label) { color: #42526e; font-size: calc(12px * var(--text-scale)); font-weight: 700; }
 :global(.phase-merge-modal dd) { min-width: 0; margin: 0; display: flex; align-items: center; gap: 8px; justify-content: space-between; }
-:global(.phase-merge-modal code) { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: #253858; font-size: calc(11px * var(--text-scale)); }
+:global(.phase-merge-modal code) { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: #253858; font-size: calc(12px * var(--text-scale)); }
 :global(.phase-merge-modal label) { display: grid; gap: 7px; }
 :global(.phase-merge-copy-row) { display: flex; gap: 7px; }
 :global(.phase-merge-modal input), :global(.phase-merge-modal textarea) { width: 100%; min-width: 0; border: 1px solid #dfe1e6; border-radius: 6px; background: #fafbfc; color: #253858; padding: 9px 10px; outline: 0; font: inherit; font-size: calc(12px * var(--text-scale)); }

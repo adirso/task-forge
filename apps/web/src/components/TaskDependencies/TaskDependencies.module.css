@@ -174,7 +174,7 @@
 
 .option em {
   color: #8993a4;
-  font-size: calc(11px * var(--text-scale));
+  font-size: calc(12px * var(--text-scale));
   font-style: normal;
 }
 

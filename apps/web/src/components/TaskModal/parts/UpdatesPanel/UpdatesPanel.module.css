@@ -190,4 +190,8 @@
   .list {
     padding-left: 0;
   }
+
+  .update p {
+    font-size: calc(14px * var(--text-scale));
+  }
 }

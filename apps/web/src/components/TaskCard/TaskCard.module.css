@@ -129,3 +129,9 @@
   display: block;
   margin: auto;
 }
+
+@media (max-width: 650px) {
+  .root h3 {
+    font-size: calc(14px * var(--text-scale));
+  }
+}

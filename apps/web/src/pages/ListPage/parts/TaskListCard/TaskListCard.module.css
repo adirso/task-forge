@@ -37,7 +37,7 @@
   align-items: center;
   gap: 4px;
   color: #6b778c;
-  font-size: calc(11px * var(--text-scale));
+  font-size: calc(12px * var(--text-scale));
 }
 
 .subtaskLabel svg,

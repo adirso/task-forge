@@ -5,4 +5,4 @@
 .body { flex: 1; font-size: calc(12px * var(--text-scale)); color: #253858; min-width: 0; line-height: 1.5; }
 .actor { font-weight: 650; }
 .task { color: #5e6c84; }
-.time { font-size: calc(11px * var(--text-scale)); color: #8993a4; white-space: nowrap; flex-shrink: 0; padding-top: 1px; }
+.time { font-size: calc(12px * var(--text-scale)); color: #8993a4; white-space: nowrap; flex-shrink: 0; padding-top: 1px; }

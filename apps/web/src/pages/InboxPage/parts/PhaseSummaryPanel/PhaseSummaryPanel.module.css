@@ -2,7 +2,7 @@
 .figures > div { min-width: 0; padding: 9px 11px; background: white; }
 .figures dt { color: var(--muted); font-size: calc(12px * var(--text-scale)); }
 .figures dd { margin: 2px 0 0; color: var(--ink); font-size: calc(16px * var(--text-scale)); font-weight: 650; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
-.figures small { display: block; color: var(--muted); font-size: calc(11px * var(--text-scale)); font-weight: 500; }
+.figures small { display: block; color: var(--muted); font-size: calc(12px * var(--text-scale)); font-weight: 500; }
 .next { display: grid; justify-items: start; gap: 9px; margin-top: 12px; }
 .next p { margin: 0; color: var(--ink); font-size: calc(13px * var(--text-scale)); line-height: 1.5; overflow-wrap: anywhere; }
 .next p span { color: var(--muted); }

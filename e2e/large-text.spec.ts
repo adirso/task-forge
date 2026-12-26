@@ -1,4 +1,4 @@
-import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
+import { expect, test, type APIRequestContext, type Locator, type Page } from "@playwright/test";
 
 const phone = { width: 375, height: 812 };
 
@@ -25,6 +25,7 @@ async function seed(request: APIRequestContext, token: string) {
   await call(token, "POST", `/projects/${project.id}/members`, { userId: agent.id, role: "MEMBER" });
   await call(token, "PATCH", `/users/${agent.id}/webhook`, { webhookUrl: "https://agent.example/agents/codex" });
   const agentToken = (await call(token, "POST", `/users/${agent.id}/tokens`, { name: "Phone token" })).token;
+  const { user: integration } = await call(token, "POST", "/users/integrations", { name: `Reader integration ${suffix}` });
   const { phase } = await call(token, "POST", `/projects/${project.id}/phases`, { number: 2, goal: "Keep every label readable on a phone without pinch-zooming", isActive: true });
   await call(token, "POST", `/projects/${project.id}/phases`, { number: 3, goal: "Follow up on desktop", isActive: false });
   const blocker = (await call(token, "POST", `/projects/${project.id}/tasks`, { title: "Blocking task", status: "TODO", phaseId: phase.id })).task;
@@ -36,7 +37,7 @@ async function seed(request: APIRequestContext, token: string) {
   const created = (await call(token, "POST", `/tasks/${task.id}/runs`, { kind: "REVIEW" })).run;
   const { run } = await call(agentToken, "POST", `/runs/${created.id}/claim`, { leaseMs: 600_000 });
   await call(agentToken, "POST", `/tasks/${task.id}/agent-logs`, { runId: run.id, provider: "codex", stream: "stdout", sequence: 1, content: "Checking label sizes at 375 pixels wide." });
-  return { key, task, agent, finish: () => call(token, "POST", `/projects/${project.id}/archive`) };
+  return { key, task, agent, integration, finish: () => call(token, "POST", `/projects/${project.id}/archive`) };
 }
 
 /** Text on screen that is smaller than the minimum, as "size: text". */
@@ -72,7 +73,7 @@ const overflowOf = (page: Page, selector: string) => page.locator(selector).firs
 test("mobile workspace smoke: every label is readable and Large text fits a 375x812 phone", async ({ page, request }, testInfo) => {
   test.setTimeout(90_000);
   await page.setViewportSize(phone);
-  const { key, task, agent, finish } = await seed(request, await signIn(page));
+  const { key, task, agent, integration, finish } = await seed(request, await signIn(page));
   await page.route("**/webhook-deliveries?*", (route) => route.fulfill({ json: { deliveries: ["DELIVERED", "FAILED", "PENDING"].map((status, index) => ({
     id: `0000000${index}-0000-4000-8000-000000000000`, status, eventType: "task.assigned", projectKey: key, taskNumber: task.number, attemptCount: index + 1,
     lastError: status === "FAILED" ? "Receiver returned an error" : null, httpStatus: status === "FAILED" ? 500 : null, createdAt: new Date().toISOString(),
@@ -90,6 +91,12 @@ test("mobile workspace smoke: every label is readable and Large text fits a 375x
       expect.soft(await escaping(page), `${mode} ${name}: elements past the screen edge`).toEqual([]);
     };
 
+    /** The 11px floor is for badges only; metadata and buttons need 12px, and primary copy 14px. */
+    const atLeast = async (target: Locator, minimum: number, name: string) => {
+      const size = await target.first().evaluate((element) => parseFloat(getComputedStyle(element).fontSize));
+      expect.soft(size, `${mode} ${name}: font size`).toBeGreaterThanOrEqual(minimum * scale - 0.01);
+    };
+
     await page.goto("/?settings=appearance");
     await page.getByRole("button", { name: mode === "large" ? /Large Extra readable/ : /Comfortable Balanced/ }).click();
     await expect(page.locator("html")).toHaveAttribute("data-text-size", mode);
@@ -105,9 +112,24 @@ test("mobile workspace smoke: every label is readable and Large text fits a 375x
       await check(`settings-${tab}`);
     }
 
+    await page.goto("/?settings=integrations");
+    await page.getByRole("navigation", { name: "Integrations" }).getByRole("button", { name: integration.name }).click();
+    await page.getByLabel("Token name").fill(`${mode} token`);
+    await page.getByRole("button", { name: "Issue token" }).click();
+    const copy = page.locator(".issued-token").getByRole("button", { name: "Copy" });
+    const token = page.getByRole("article").filter({ hasText: `${mode} token` });
+    await expect(token.locator("small")).toHaveText(/Never used · Expires/);
+    // Centered, so the "Token issued" notice at the bottom does not cover it in the capture.
+    await copy.evaluate((element) => element.scrollIntoView({ block: "center" }));
+    await check("settings-integrations");
+    await atLeast(copy, 12, "integration Copy button");
+    await atLeast(page.locator(".issued-token code"), 12, "integration token value");
+    await atLeast(token.locator("small"), 12, "integration token metadata");
+
     await page.goto(`/?project=${key}&view=board`);
     await expect(page.getByRole("button", { name: /Readable phone labels/ }).first()).toBeVisible();
     await check("board");
+    await atLeast(page.getByRole("heading", { name: "Readable phone labels" }), 14, "board card title");
     // The text setting must not resize the screen that fixed and full-height elements measure.
     expect.soft(await page.evaluate(() => {
       const box = (selector: string) => { const { x, y, width, height } = document.querySelector(selector)!.getBoundingClientRect(); return { x, y, width, height }; };
@@ -126,6 +148,7 @@ test("mobile workspace smoke: every label is readable and Large text fits a 375x
     await page.goto(`/?project=${key}&view=phases`);
     await expect(page.getByText("Follow up on desktop").first()).toBeVisible();
     await check("phases");
+    await atLeast(page.locator(".phase-list p"), 14, "phase goal");
     expect.soft(await overflowOf(page, ".content-area"), `${mode} phases: content overflow`).toBeLessThanOrEqual(0);
 
     await page.goto(`/?project=${key}&view=board`);
@@ -143,6 +166,11 @@ test("mobile workspace smoke: every label is readable and Large text fits a 375x
       await dialog.getByRole("tab", { name: new RegExp(`^${tab}`) }).click();
       await expect(dialog.getByText(tab === "Agents" ? "Checking label sizes at 375 pixels wide." : "Raised the smallest labels.").first()).toBeVisible();
       await check(`task-${tab.toLowerCase()}`);
+      if (tab === "Updates") {
+        const update = dialog.getByRole("article").filter({ hasText: "Raised the smallest labels." });
+        await atLeast(update.locator("p"), 14, "update body");
+        await atLeast(update.locator("time"), 12, "update time");
+      }
     }
   }
   await finish();

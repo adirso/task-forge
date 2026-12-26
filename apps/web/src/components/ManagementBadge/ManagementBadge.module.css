@@ -11,5 +11,5 @@
 .details dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 7px 14px; margin: 0; }
 .details dt { color: #6b778c; }
 .details dd { margin: 0; color: #172b4d; font-weight: 600; overflow-wrap: anywhere; }
-.hint { margin: 12px 0 0; color: #6b778c; font-size: calc(11px * var(--text-scale)); line-height: 1.45; }
+.hint { margin: 12px 0 0; color: #6b778c; font-size: calc(12px * var(--text-scale)); line-height: 1.45; }
 @media (max-width: 650px) { .badge { min-height: 40px; border-radius: 20px; } }
