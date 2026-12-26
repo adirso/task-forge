@@ -99,7 +99,7 @@ export function AlertsSection({ isAdmin, onSuccess, onError }: AlertsSectionProp
               </div>
             </>
           )}
-          <p className={styles.hint}>Messages contain the reason, task title, and a link. Questions, plans, and errors stay in TaskForge.</p>
+          <p className={styles.hint}>Messages contain the reason, task title, and a link, or a short summary when a phase is complete. Questions, plans, and errors stay in TaskForge.</p>
         </div>
       </section>
 

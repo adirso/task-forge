@@ -5,6 +5,12 @@ export function projectBoardHref(base: string, projectKey: string): string {
   return url.toString();
 }
 
+export function projectPhasesHref(base: string, projectKey: string): string {
+  const url = new URL(projectBoardHref(base, projectKey));
+  url.searchParams.set("view", "phases");
+  return url.toString();
+}
+
 export function taskHref(base: string, projectKey: string, number: number): string {
   const url = new URL(base);
   url.search = "";

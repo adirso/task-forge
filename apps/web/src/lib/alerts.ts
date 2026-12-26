@@ -8,11 +8,13 @@ export const ALERT_ITEM_LABELS: Record<AlertItemType, string> = {
   RUN_LIMIT_REQUEST: "More agent runs",
   TASK_STUCK: "Stuck task",
   FAILED_RUN: "Failed run",
+  PHASE_COMPLETE: "Phase complete",
   BACKUP_FAILED: "Failed backup",
 };
 
 /** What the alert was about. Alerts about the server have no task. */
-export function alertSubject({ projectKey, taskNumber, itemType }: Pick<AlertDelivery, "projectKey" | "taskNumber" | "itemType">): string {
+export function alertSubject({ projectKey, taskNumber, phaseNumber, itemType }: Pick<AlertDelivery, "projectKey" | "taskNumber" | "phaseNumber" | "itemType">): string {
+  if (phaseNumber !== null) return `${projectKey} Phase ${phaseNumber} · ${ALERT_ITEM_LABELS[itemType]}`;
   return projectKey === null ? ALERT_ITEM_LABELS[itemType] : `${projectKey}-${taskNumber} · ${ALERT_ITEM_LABELS[itemType]}`;
 }
 

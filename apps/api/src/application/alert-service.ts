@@ -160,7 +160,7 @@ export class AlertApplicationService {
     const now = this.now().toISOString();
     await this.unitOfWork.run(async ({ alerts }: RepositorySet) => {
       await alerts.closeItems(subscription.userId, this.channel.id, now);
-      for (const item of waiting) await alerts.openItem({ id: randomUUID(), userId: subscription.userId, channel: this.channel.id, itemId: item.id, itemType: item.type, taskId: item.taskId, alert: false, now });
+      for (const item of waiting) await alerts.openItem({ id: randomUUID(), userId: subscription.userId, channel: this.channel.id, itemId: item.id, itemType: item.type, taskId: item.taskId, phaseId: item.phase?.id ?? null, alert: false, now });
       await alerts.saveSubscription({ ...subscription, updatedAt: now });
     });
   }

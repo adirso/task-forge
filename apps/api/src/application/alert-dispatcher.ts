@@ -67,7 +67,7 @@ export class AlertDispatcher {
       if (!current?.enabled || current.destination !== person.destination) return [];
       const open = new Set(await alerts.listOpenItems(person.userId, channel));
       await alerts.closeItems(person.userId, channel, now, [...open].filter((id) => !items.has(id)));
-      for (const item of items.values()) if (!open.has(item.id)) await alerts.openItem({ id: randomUUID(), userId: person.userId, channel, itemId: item.id, itemType: item.type, taskId: item.taskId, alert: true, now });
+      for (const item of items.values()) if (!open.has(item.id)) await alerts.openItem({ id: randomUUID(), userId: person.userId, channel, itemId: item.id, itemType: item.type, taskId: item.taskId, phaseId: item.phase?.id ?? null, alert: true, now });
       return alerts.listDue(person.userId, channel, now);
     });
     for (const { id, itemId } of due) {

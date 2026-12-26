@@ -3,7 +3,7 @@ import test from "node:test";
 import type { AlertDelivery } from "@taskforge/contracts";
 import { alertSubject, describeAlertDelivery, opensOnlyHere } from "../src/lib/alerts.js";
 
-const delivery: AlertDelivery = { id: "1", channel: "TELEGRAM", userId: "u", userName: "Dana", itemType: "AGENT_QUESTION", projectKey: "TAS", taskNumber: 7, status: "DELIVERED", attemptCount: 1, nextAttemptAt: "", lastError: null, deliveredAt: "", createdAt: "", updatedAt: "" };
+const delivery: AlertDelivery = { id: "1", channel: "TELEGRAM", userId: "u", userName: "Dana", itemType: "AGENT_QUESTION", projectKey: "TAS", phaseNumber: null, taskNumber: 7, status: "DELIVERED", attemptCount: 1, nextAttemptAt: "", lastError: null, deliveredAt: "", createdAt: "", updatedAt: "" };
 
 test("an alert's outcome says what happened and why", () => {
   assert.equal(describeAlertDelivery(delivery), "Sent");
@@ -15,7 +15,8 @@ test("an alert's outcome says what happened and why", () => {
 
 test("an alert names its task, or the server problem it is about", () => {
   assert.equal(alertSubject(delivery), "TAS-7 · Agent question");
-  assert.equal(alertSubject({ projectKey: null, taskNumber: null, itemType: "BACKUP_FAILED" }), "Failed backup");
+  assert.equal(alertSubject({ projectKey: "TAS", phaseNumber: 2, taskNumber: null, itemType: "PHASE_COMPLETE" }), "TAS Phase 2 · Phase complete");
+  assert.equal(alertSubject({ projectKey: null, phaseNumber: null, taskNumber: null, itemType: "BACKUP_FAILED" }), "Failed backup");
 });
 
 test("addresses that only work on this computer are recognised", () => {

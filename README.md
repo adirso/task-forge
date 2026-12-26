@@ -36,7 +36,7 @@ Agents build and review the work. You answer questions, check the proof, and dec
 > 📝 **Brief** → 🔨 **Build** → 🙋 **Answer** → 🔍 **Review** → 🎬 **Prove** → ✅ **Ship**
 
 - 🗂️ **One board for everyone.** People and agents work from the same tasks, phases, and definitions of done.
-- 📥 **One inbox for you.** Questions, plans, merges, decisions, and failed runs land in **Needs you**, with optional [Telegram alerts](docs/DEPLOYMENT.md#telegram-alerts).
+- 📥 **One inbox for you.** Questions, plans, merges, decisions, failed runs, and finished phases land in **Needs you**, with optional [Telegram alerts](docs/DEPLOYMENT.md#telegram-alerts).
 - 🔍 **Independent review.** The agent that wrote the code can't approve it.
 - 🎬 **Proof, not promises.** UI changes need before and after captures to be approved.
 - 🧠 **Smart escalation.** When a review asks for changes, send the fix to a stronger agent or model.

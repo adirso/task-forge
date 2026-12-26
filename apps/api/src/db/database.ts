@@ -962,7 +962,28 @@ export const migrations: readonly Migration[] = [
     },
   },
   {
-    version: "0044_scheduled_backups",
+    version: "0044_phase_alerts",
+    async up(executor, dialect) {
+      // Raised whenever unfinished work enters the phase, which tells one completion from the next.
+      if (!(await hasColumn(executor, dialect, "phases", "work_version"))) await executor.run("ALTER TABLE phases ADD COLUMN work_version INTEGER NOT NULL DEFAULT 0", []);
+      // An alert is about a task or a phase, so task_id becomes optional. MySQL auto-commits, so a retry must tolerate either change.
+      if (dialect === "mysql") {
+        await executor.run("ALTER TABLE alert_deliveries MODIFY COLUMN task_id CHAR(36) NULL", []);
+        if (!(await hasColumn(executor, dialect, "alert_deliveries", "phase_id"))) await executor.run("ALTER TABLE alert_deliveries ADD COLUMN phase_id CHAR(36) NULL, ADD CONSTRAINT fk_alert_deliveries_phase FOREIGN KEY (phase_id) REFERENCES phases(id) ON DELETE CASCADE", []);
+        return;
+      }
+      // SQLite cannot drop NOT NULL, so the table is rebuilt. Nothing references it.
+      const columns = "id, user_id, channel, item_id, item_type, task_id, open_key, status, attempt_count, next_attempt_at, locked_until, last_error, delivered_at, created_at, updated_at";
+      await executor.run("CREATE TABLE alert_deliveries_next (id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, channel TEXT NOT NULL, item_id TEXT NOT NULL, item_type TEXT NOT NULL, task_id TEXT NULL REFERENCES tasks(id) ON DELETE CASCADE, phase_id TEXT NULL REFERENCES phases(id) ON DELETE CASCADE, open_key TEXT NULL UNIQUE, status TEXT NOT NULL, attempt_count INTEGER NOT NULL DEFAULT 0, next_attempt_at TEXT NOT NULL, locked_until TEXT NULL, last_error TEXT NULL, delivered_at TEXT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)", []);
+      await executor.run(`INSERT INTO alert_deliveries_next (${columns}) SELECT ${columns} FROM alert_deliveries`, []);
+      await executor.run("DROP TABLE alert_deliveries", []);
+      await executor.run("ALTER TABLE alert_deliveries_next RENAME TO alert_deliveries", []);
+      await executor.run("CREATE INDEX idx_alert_deliveries_user ON alert_deliveries (user_id, channel, created_at)", []);
+      await executor.run("CREATE INDEX idx_alert_deliveries_created ON alert_deliveries (created_at, id)", []);
+    },
+  },
+  {
+    version: "0045_scheduled_backups",
     async up(executor, dialect) {
       const mysql = dialect === "mysql";
       const table = mysql ? ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci" : ")";
@@ -973,19 +994,10 @@ export const migrations: readonly Migration[] = [
       await executor.run(`CREATE TABLE IF NOT EXISTS backup_schedule (id ${string(16)} PRIMARY KEY, next_run_at ${at} NOT NULL, locked_by ${id} NULL, locked_until ${at} NULL, last_success_at ${at} NULL, last_file_name ${string(120)} NULL, last_file_size BIGINT NULL, last_error ${string(250)} NULL, last_failed_at ${at} NULL, failing_since ${at} NULL${table}`, []);
       // Only files listed here are ever deleted.
       await executor.run(`CREATE TABLE IF NOT EXISTS scheduled_backup_files (file_name ${string(120)} PRIMARY KEY, folder TEXT NOT NULL, created_at ${at} NOT NULL${table}`, []);
-      // Alerts about the server have no task.
-      if (mysql) { await executor.run("ALTER TABLE alert_deliveries MODIFY COLUMN task_id CHAR(36) NULL", []); return; }
-      await executor.run("CREATE TABLE alert_deliveries_new (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, channel TEXT NOT NULL, item_id TEXT NOT NULL, item_type TEXT NOT NULL, task_id TEXT NULL, open_key TEXT NULL UNIQUE, status TEXT NOT NULL, attempt_count INTEGER NOT NULL DEFAULT 0, next_attempt_at TEXT NOT NULL, locked_until TEXT NULL, last_error TEXT NULL, delivered_at TEXT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE, FOREIGN KEY (task_id) REFERENCES tasks(id) ON DELETE CASCADE)", []);
-      const columns = "id, user_id, channel, item_id, item_type, task_id, open_key, status, attempt_count, next_attempt_at, locked_until, last_error, delivered_at, created_at, updated_at";
-      await executor.run(`INSERT INTO alert_deliveries_new (${columns}) SELECT ${columns} FROM alert_deliveries`, []);
-      await executor.run("DROP TABLE alert_deliveries", []);
-      await executor.run("ALTER TABLE alert_deliveries_new RENAME TO alert_deliveries", []);
-      await executor.run("CREATE INDEX idx_alert_deliveries_user ON alert_deliveries (user_id, channel, created_at)", []);
-      await executor.run("CREATE INDEX idx_alert_deliveries_created ON alert_deliveries (created_at, id)", []);
     },
   },
   {
-    version: "0045_pending_backup",
+    version: "0046_pending_backup",
     async up(executor, dialect) {
       if (!(await hasColumn(executor, dialect, "backup_schedule", "pending_file_name"))) {
         await executor.run("ALTER TABLE backup_schedule ADD COLUMN pending_file_name VARCHAR(120) NULL", []);

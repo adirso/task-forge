@@ -1,6 +1,6 @@
 import type { AgentPerformanceData } from "./agent-performance.js";
 import type { AccountLink, AlertChannelId, AlertDelivery, AlertItemType, UserRole, AgentArtifactType, AgentBudgetLimits, AgentBudgetScope, AgentUsageReport, AgentUsageTotals, AgentCapabilityProfile } from "@taskforge/contracts";
-import type { AccountLinkEntity, UserCredentials, ActivityEntity, AlertChannelEntity, AlertSubscriptionEntity, BackupScheduleEntity, InboxEntryEntity, AgentArtifactEntity, AgentArtifactSummary, AgentBudgetEntity, AgentContextPackEntity, AgentCycleGrantEntity, AgentCycleStateEntity, AgentHandoffEntity, AgentLastActiveEntity, AgentLogEntity, AgentPlanEntity, AgentRunCredentialEntity, AgentRunEntity, AgentRunInterventionEntity, AgentUsageEventEntity, AgentWebhookConfiguration, ApiTokenEntity, AttachmentEntity, AutomationEntity, DeliveryMonitorHealthEntity, NotificationEntity, Page, PageRequest, PhaseEntity, ProjectEntity, ProjectPhaseMetricEntity, ProjectTrackedTimeEntity, ReportingTaskEntity, TaskDispatchEntity, TaskHoldEntity, TaskDependencyEntity, TaskEntity, TaskFindingEntity, TaskGateEntity, TaskStatusCountEntity, TaskTagEntity, TaskUpdateEntity, UserEntity, WebhookDeliveryEntity } from "./models.js";
+import type { AccountLinkEntity, UserCredentials, ActivityEntity, AlertChannelEntity, AlertSubscriptionEntity, BackupScheduleEntity, InboxEntryEntity, FinishedPhaseEntity, AgentArtifactEntity, AgentArtifactSummary, AgentBudgetEntity, AgentContextPackEntity, AgentCycleGrantEntity, AgentCycleStateEntity, AgentHandoffEntity, AgentLastActiveEntity, AgentLogEntity, AgentPlanEntity, AgentRunCredentialEntity, AgentRunEntity, AgentRunInterventionEntity, AgentUsageEventEntity, AgentWebhookConfiguration, ApiTokenEntity, AttachmentEntity, AutomationEntity, DeliveryMonitorHealthEntity, NotificationEntity, Page, PageRequest, PhaseEntity, ProjectEntity, ProjectPhaseMetricEntity, ProjectTrackedTimeEntity, ReportingTaskEntity, TaskDispatchEntity, TaskHoldEntity, TaskDependencyEntity, TaskEntity, TaskFindingEntity, TaskGateEntity, TaskStatusCountEntity, TaskTagEntity, TaskUpdateEntity, UserEntity, WebhookDeliveryEntity } from "./models.js";
 import type { TaskFilters } from "./services.js";
 
 export interface UserRepository {
@@ -263,6 +263,8 @@ export interface TaskFindingRepository {
 export interface InboxRepository {
   /** Every unresolved human decision in the given projects, regardless of who may act on it. */
   listWaiting(projectIds: string[]): Promise<InboxEntryEntity[]>;
+  /** Active phases with at least one task and no unfinished ones, with their summary. */
+  listFinishedPhases(projectIds: string[]): Promise<FinishedPhaseEntity[]>;
 }
 
 export interface AlertRepository {
@@ -278,7 +280,7 @@ export interface AlertRepository {
   /** Items that already have an alert, or were already waiting when alerts were turned on. */
   listOpenItems(userId: string, channel: AlertChannelId): Promise<string[]>;
   /** Record an item once; another server recording the same item is ignored. `alert: false` only marks it as known. */
-  openItem(input: { id: string; userId: string; channel: AlertChannelId; itemId: string; itemType: AlertItemType; taskId: string | null; alert: boolean; now: string }): Promise<void>;
+  openItem(input: { id: string; userId: string; channel: AlertChannelId; itemId: string; itemType: AlertItemType; taskId: string | null; phaseId: string | null; alert: boolean; now: string }): Promise<void>;
   /** Forget waiting items and cancel their unsent alerts. All of the person's items unless `itemIds` is given. */
   closeItems(userId: string, channel: AlertChannelId, now: string, itemIds?: string[]): Promise<void>;
   listDue(userId: string, channel: AlertChannelId, now: string): Promise<Array<{ id: string; itemId: string }>>;
