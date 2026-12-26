@@ -8,6 +8,7 @@ import { SendToAI } from "../SendToAI";
 import { selectAIPromptMode, type AIPromptMode } from "../../lib/aiPrompt";
 import { canForceCycle, FORCE_CYCLE_FAILURE_MESSAGE, forceCycleRequestId } from "../../lib/cycleLimit";
 import type { TaskModalProps, TaskModalTab } from "./types";
+import { MergePanel } from "./parts/MergePanel";
 import { DetailsPanel } from "./parts/DetailsPanel";
 import { UpdatesPanel } from "./parts/UpdatesPanel";
 import { PlansPanel } from "./parts/PlansPanel";
@@ -194,6 +195,7 @@ export function TaskModal({ task, initialStatus, defaultPhaseId, project, curren
         </nav>
         <div className={styles.body}>
           {task && isManagedTask(project, phases, task) && <ManagementNotice key={managementHold?.id} taskId={task.id} taskKey={`${project.key}-${task.number}`} hold={managementHold} canDecide={currentUser.role === "ADMIN" || project.ownerId === currentUser.id} onChanged={onManagementChanged} />}
+          {tab === "details" && task?.pullRequestUrl && <MergePanel key={task.id} task={task} project={project} currentUser={currentUser} />}
           {tab === "details" && (
             <DetailsPanel
               task={task}

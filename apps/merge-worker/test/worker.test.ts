@@ -1,0 +1,84 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import type { TaskGate } from "@taskforge/contracts";
+import { syncTask } from "../src/worker.js";
+
+const head = "a".repeat(40), url = "https://github.com/example/repo/pull/1";
+function fixture() {
+  let gate = { headSha: head, approvedHeadSha: head, mergedHeadSha: head, delivery: { pullRequestUrl: url, baseRef: "main", status: "WAITING" } } as TaskGate;
+  let pr = { head: { sha: head }, base: { ref: "main" }, state: "open", merged: false, draft: false };
+  let status = "PASS";
+  let merged = 0, reads = 0;
+  const results: any[] = [], calls: string[] = [];
+  const github = {
+    pullRequest: async () => { reads++; return structuredClone(pr); },
+    evidence: async (_url: string, current: typeof pr) => ({ headSha: current.head.sha, pullRequestUrl: url, baseRef: current.base.ref, requiredChecks: ["CI"], checks: [{ name: "CI", headSha: current.head.sha, status: status as "PASS" | "FAIL" | "PENDING" }] }),
+    merge: async (_url: string, sha: string) => { assert.equal(sha, head); merged++; },
+  };
+  const api = async (path: string, method = "GET", body?: any) => {
+    calls.push(`${method} ${path}`);
+    if (path.endsWith("/result")) results.push(body);
+    if (method === "PUT" && (body.headSha !== gate.headSha || body.baseRef !== gate.delivery!.baseRef)) gate = { ...gate, headSha: body.headSha, approvedHeadSha: null, mergedHeadSha: null };
+    return { gate };
+  };
+  return { github, api, results, calls, pr, gate, setStatus: (value: string) => { status = value; }, merged: () => merged, reads: () => reads };
+}
+
+test("required checks are recorded automatically and expected SHA is merged only after execution validation", async () => {
+  const f = fixture();
+  await syncTask({ id: "task", pullRequestUrl: url }, f.github, f.api);
+  assert.ok(f.calls.includes("PUT /api/tasks/task/gate"));
+  assert.ok(f.calls.includes("POST /api/tasks/task/gate/execute"));
+  assert.equal(f.reads(), 2); assert.equal(f.merged(), 1);
+  assert.equal(f.results.at(-1).status, "MERGED");
+});
+for (const status of ["FAIL", "PENDING"]) test(`${status} CI waits without merging or confirming`, async () => {
+  const f = fixture(); f.setStatus(status);
+  await syncTask({ id: "task", pullRequestUrl: url }, f.github, f.api);
+  assert.equal(f.merged(), 0); assert.equal(f.results.length, 0);
+  assert.ok(!f.calls.some((c) => c.endsWith("/execute")));
+});
+
+test("stale head clears authorization", async () => {
+  const f = fixture(); f.pr.head.sha = "b".repeat(40);
+  await syncTask({ id: "task", pullRequestUrl: url }, f.github, f.api);
+  assert.equal(f.merged(), 0); assert.equal(f.results.length, 0);
+});
+
+test("head or target changing after execution validation is not merged", async () => {
+  for (const field of ["head", "base"]) {
+    const f = fixture();
+    const original = f.github.pullRequest;
+    f.github.pullRequest = async () => { if (f.reads() === 1) { if (field === "head") f.pr.head.sha = "b".repeat(40); else f.pr.base.ref = "release"; } return original(); };
+    await syncTask({ id: "task", pullRequestUrl: url }, f.github, f.api);
+    assert.equal(f.merged(), 0);
+  }
+});
+
+test("GitHub errors are visible and require human retry; errors never mark merged", async () => {
+  const f = fixture(); f.github.merge = async () => { throw new Error("sensitive upstream body"); };
+  await assert.rejects(syncTask({ id: "task", pullRequestUrl: url }, f.github, f.api), /synchronization failed/);
+  assert.deepEqual(f.results.map((r) => [r.status, r.error]), [["FAILED", "GITHUB_ERROR"]]);
+  f.gate.delivery!.status = "FAILED";
+  await syncTask({ id: "task", pullRequestUrl: url }, f.github, f.api);
+  assert.equal(f.results.length, 1);
+  f.gate.delivery!.status = "WAITING";
+  f.github.merge = async () => undefined;
+  await syncTask({ id: "task", pullRequestUrl: url }, f.github, f.api);
+  assert.equal(f.results.at(-1).status, "MERGED");
+});
+
+test("restart reconciles confirmed GitHub merge after a lost callback", async () => {
+  const f = fixture(); f.pr.merged = true;
+  await syncTask({ id: "task", pullRequestUrl: url }, f.github, f.api);
+  assert.equal(f.merged(), 0); assert.equal(f.results.at(-1).status, "MERGED");
+});
+
+test("policy errors stop GitHub writes", async () => {
+  const f = fixture();
+  await assert.rejects(syncTask({ id: "task", pullRequestUrl: url }, f.github, async (path, method, body) => {
+    if (path.endsWith("/execute")) throw new Error("policy changed");
+    return f.api(path, method, body);
+  }));
+  assert.equal(f.merged(), 0);
+});

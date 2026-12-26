@@ -994,6 +994,12 @@ export const migrations: readonly Migration[] = [
       await executor.run(`CREATE TABLE IF NOT EXISTS alert_readers (channel ${string(24)} NOT NULL PRIMARY KEY, holder ${string(36)} NOT NULL, expires_at ${string(30)} NOT NULL, last_error ${string(250)} NULL${mysql ? ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci" : ")"}`, []);
     },
   },
+  {
+    version: "0046_gate_merge_delivery",
+    async up(executor, dialect) {
+      if (!(await hasColumn(executor, dialect, "task_gate_evidence", "delivery_json"))) await executor.run("ALTER TABLE task_gate_evidence ADD COLUMN delivery_json TEXT NULL", []);
+    },
+  },
 ];
 
 async function validateMigrationLedger(adapter: Adapter, registry: readonly Migration[]) {

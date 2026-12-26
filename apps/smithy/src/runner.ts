@@ -1,3 +1,4 @@
+import { approveReviewedGate } from "./gate.js";
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { promisify } from "node:util";
@@ -419,6 +420,10 @@ export class SmithyRunner {
       // provider callback may mark branchPublished/PUBLISHED.
       const existingHandoff = await api.request(`/api/runs/${runId}/handoff`).catch(() => ({})) as { handoff?: { status?: string } };
       if (existingHandoff.handoff?.status !== "PUBLISHED") await api.request(`/api/runs/${runId}/handoff`, { method: "PUT", body: JSON.stringify({ branch: task.branch ?? null, headSha, branchPublished: false, pullRequestUrl: prTask.pullRequestUrl ?? null, pullRequestTitle: prTask.pullRequestTitle ?? null, pullRequestState: prTask.pullRequestState ?? null, status: "PENDING", lastError: "Provider completed without explicit branch publication evidence", controlVersion }) });
+      if (kind === "REVIEW" || kind === "RE_REVIEW") {
+        try { await approveReviewedGate(api, task.id, verifiedHandoff?.headSha ?? null, headSha, workflow.approved); }
+        catch { appendLog("system", "callback", "Gate approval was not recorded. Required checks, review policy, evidence, and the runner task:gate:approve permission must be satisfied; retry the review when ready."); }
+      }
       await api.request(`/api/tasks/${task.id}/updates`, { method: "POST", body: JSON.stringify({ body: kind === "REVIEW" || kind === "RE_REVIEW" ? "Smithy review completed; human approval is still required." : `Smithy ${kind.toLowerCase()} run completed successfully.` }) });
       await api.request(`/api/runs/${runId}/complete`, { method: "POST", body: JSON.stringify({ status: "SUCCEEDED", controlVersion }) });
       appendLog("system", "lifecycle", `Smithy ${kind.toLowerCase()} run completed successfully.`);

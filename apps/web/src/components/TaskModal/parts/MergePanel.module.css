@@ -1,0 +1,8 @@
+.panel { display: grid; gap: 10px; margin: 16px 0; padding: 16px; border: 1px solid var(--line); border-radius: 10px; min-width: 0; overflow-wrap: anywhere; }
+.panel h3, .panel p { margin: 0; }
+.panel p { font-size: 13px; line-height: 1.5; }
+.panel code { font-size: 12px; }
+.panel button { justify-self: start; max-width: 100%; }
+.checks { list-style: none; padding: 0; margin: 0; display: grid; gap: 6px; font-size: 13px; }
+.checks li { display: flex; gap: 12px; justify-content: space-between; }
+.checks span { min-width: 0; overflow-wrap: anywhere; }

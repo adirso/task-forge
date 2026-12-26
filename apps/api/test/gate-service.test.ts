@@ -6,15 +6,17 @@ import type { RepositorySet } from "../src/application/repositories.js";
 const task = { id: "task-1", projectId: "project-1", creatorId: "owner-1", status: "IN_REVIEW", pullRequestState: "OPEN" } as never;
 const project = { id: "project-1", ownerId: "owner-1", availableStatuses: ["IN_REVIEW", "READY_FOR_REVIEW"], reviewPolicy: { requireIndependentReview: false, requiredReviewerCount: 1, allowedReviewerAgentIds: [] as string[] } };
 function setup(reviewPolicy = project.reviewPolicy) {
+  const taskRecord: any = { ...task, pullRequestUrl: "https://github.com/example/repo/pull/1" };
   let gate: any = null; const findings: any[] = []; const artifacts: any[] = [];
   const implementationRun = { id: "run-1", executedById: "implementer-1" };
-  const set = { projects: { findById: async () => ({ ...project, reviewPolicy }) }, memberships: { isMember: async () => true }, users: { findById: async (id: string) => ({ id, kind: "AGENT" }) }, tasks: { findById: async () => task, update: async (_id: string, input: unknown) => ({ ...task, ...input }) }, handoffs: { findPublishedByTaskHead: async () => ({ runId: "run-1" }) }, runs: { listForTask: async () => [], findById: async () => implementationRun }, findings: { listForTask: async () => findings }, artifacts: { listForTask: async (_taskId: string, headSha?: string) => artifacts.filter((artifact) => !headSha || artifact.headSha === headSha) }, activity: { record: async () => undefined }, gates: {
+  const set = { projects: { findById: async () => ({ ...project, reviewPolicy }) }, memberships: { isMember: async () => true }, users: { findById: async (id: string) => ({ id, kind: id === "owner-1" ? "HUMAN" : "AGENT", role: id === "owner-1" ? "ADMIN" : "MEMBER" }) }, tasks: { findById: async () => taskRecord, update: async (_id: string, input: unknown) => Object.assign(taskRecord, input) }, handoffs: { findPublishedByTaskHead: async () => ({ runId: "run-1" }) }, runs: { listForTask: async () => [], findById: async () => implementationRun }, findings: { listForTask: async () => findings }, artifacts: { listForTask: async (_taskId: string, headSha?: string) => artifacts.filter((artifact) => !headSha || artifact.headSha === headSha) }, activity: { record: async () => undefined }, gates: {
     findByTask: async () => gate,
+    invalidateApprovals: async () => { if (gate) gate.approvals = []; },
     save: async (input: any) => { gate = input; return input; },
     approve: async (_id: string, headSha: string, actorId: string, approvalPolicy: { requiredReviewerCount: number; excludedReviewerId: string | null; allowedReviewerIds: string[] }, now: string) => { if (!gate || gate.headSha !== headSha) return null; const approvals = gate.approvals.some((item: any) => item.reviewerId === actorId) ? gate.approvals : [...gate.approvals, { reviewerId: actorId, approvedAt: now }]; const eligible = approvals.filter((item: any) => (!approvalPolicy.excludedReviewerId || item.reviewerId !== approvalPolicy.excludedReviewerId) && (!approvalPolicy.allowedReviewerIds.length || approvalPolicy.allowedReviewerIds.includes(item.reviewerId))); gate = { ...gate, approvals, approvedHeadSha: eligible.length >= approvalPolicy.requiredReviewerCount ? headSha : null, approvedById: eligible.length >= approvalPolicy.requiredReviewerCount ? actorId : null, approvedAt: eligible.length >= approvalPolicy.requiredReviewerCount ? now : null }; return gate; },
     merge: async (_id: string, headSha: string, actorId: string, now: string) => { if (!gate || gate.headSha !== headSha || gate.approvedHeadSha !== headSha) return null; gate = { ...gate, mergedHeadSha: headSha, mergedById: actorId, mergedAt: now }; return gate; },
   } } as unknown as RepositorySet;
-  return { set, findings, artifacts, service: new TaskGateApplicationService({ run: async (work) => work(set) }, () => "2026-08-24T12:00:00.000Z") };
+  return { set, findings, artifacts, taskRecord, service: new TaskGateApplicationService({ run: async (work) => work(set) }, () => "2026-08-24T12:00:00.000Z") };
 }
 
 const human = { actor: { userId: "owner-1", kind: "HUMAN" as const, role: "ADMIN" as const, name: "Owner", tokenScopes: null } };
@@ -108,4 +110,67 @@ test("approval quorum ignores reviewers that become ineligible", async () => {
   assert.equal(oneEligibleReviewer.approvedHeadSha, null);
   const quorum = await service.approve({ actor: { ...codex.actor, userId: "codex-3" } }, task.id, head);
   assert.equal(quorum.approvedHeadSha, head);
+});
+
+const worker = { actor: { userId: "merge-worker", kind: "AGENT" as const, role: "MEMBER" as const, tokenScopes: ["task:gate:execute"] } };
+const binding = { headSha: "a".repeat(40), pullRequestUrl: "https://github.com/example/repo/pull/1", baseRef: "main" };
+const evidence = { ...binding, requiredChecks: ["CI"], checks: [{ name: "CI", headSha: binding.headSha, status: "PASS" as const }] };
+
+test("human authorization waits for CI and only worker confirmation marks the task merged", async () => {
+  const { service, taskRecord } = setup();
+  await service.record(human, task.id, evidence);
+  await service.approve(codex, task.id, binding.headSha);
+  await service.record(human, task.id, { ...evidence, checks: [{ ...evidence.checks[0], status: "PENDING" }] });
+  await service.merge(human, task.id, binding.headSha);
+  assert.equal(taskRecord.pullRequestState, "OPEN");
+  await assert.rejects(service.execute(worker, task.id, binding), /not passing/);
+  await service.record(human, task.id, evidence);
+  await service.execute(worker, task.id, binding);
+  await service.result(worker, task.id, { ...binding, status: "FAILED", error: "GITHUB_ERROR" });
+  assert.equal(taskRecord.pullRequestState, "OPEN");
+  await assert.rejects(service.execute(worker, task.id, binding), /human must retry/);
+  const retry = await service.merge(human, task.id, binding.headSha);
+  assert.equal(retry.delivery?.status, "WAITING");
+  await service.execute(worker, task.id, binding);
+  const result = await service.result(worker, task.id, { ...binding, status: "MERGED" });
+  assert.equal(taskRecord.pullRequestState, "MERGED");
+  assert.ok(result.delivery?.confirmedAt);
+  const delayedFailure = await service.result(worker, task.id, { ...binding, status: "FAILED", error: "GITHUB_ERROR" });
+  assert.equal(delayedFailure.delivery?.status, "MERGED");
+});
+
+test("worker cannot authorize or approve, humans cannot report execution results", async () => {
+  const { service } = setup();
+  await service.record(human, task.id, evidence);
+  await assert.rejects(service.merge(worker, task.id, binding.headSha), /Only a project owner/);
+  await assert.rejects(service.approve(worker, task.id, binding.headSha), /task:gate:approve/);
+  await assert.rejects(service.result(human, task.id, { ...binding, status: "MERGED" }), /dedicated merge worker/);
+  await assert.rejects(service.execute(worker, task.id, binding), /authorization and agent approval/);
+});
+
+test("PR target changes clear approvals including partial reviewer quorum", async () => {
+  const { service } = setup({ ...project.reviewPolicy, requiredReviewerCount: 2 });
+  await service.record(human, task.id, evidence);
+  await service.approve(codex, task.id, binding.headSha);
+  const changed = await service.record(human, task.id, { ...evidence, baseRef: "release" });
+  assert.equal(changed.approvals.length, 0);
+  assert.equal(changed.mergedHeadSha, null);
+  await assert.rejects(service.merge(human, task.id, binding.headSha), /approval/);
+});
+
+test("stale results, changed PRs, findings and review policy block execution", async () => {
+  const policy = { ...project.reviewPolicy };
+  const { service, findings, taskRecord } = setup(policy);
+  await service.record(human, task.id, evidence);
+  await service.approve(codex, task.id, binding.headSha);
+  await service.merge(human, task.id, binding.headSha);
+  await assert.rejects(service.result(worker, task.id, { ...binding, headSha: "b".repeat(40), status: "MERGED" }), /head changed/);
+  policy.requiredReviewerCount = 2;
+  await assert.rejects(service.execute(worker, task.id, binding), /additional eligible approvals/);
+  policy.requiredReviewerCount = 1;
+  findings.push({ severity: "P1", disposition: "OPEN" });
+  await assert.rejects(service.execute(worker, task.id, binding), /Blocking review/);
+  findings.length = 0;
+  taskRecord.pullRequestUrl = "https://github.com/example/repo/pull/2";
+  await assert.rejects(service.execute(worker, task.id, binding), /PR or target branch/);
 });

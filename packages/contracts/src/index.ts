@@ -656,6 +656,7 @@ export const TOKEN_SCOPES = [
   "task:update:meta",
   "task:gate:evidence",
   "task:gate:approve",
+  "task:gate:execute",
   "task:plan",
   "task:artifact",
   "task:run",
@@ -1182,4 +1183,15 @@ export interface ApiTokenMetadata {
   createdAt: string;
   revealable: boolean;
   permissions: TokenScope[] | null;
+}
+
+/** Merge authorization uses mergedHeadSha for compatibility; delivery records actual execution. */
+export interface TaskGate {
+  taskId: string; headSha: string; requiredChecks: string[]; requiredArtifactTypes: AgentArtifactType[];
+  checks: Array<{ name: string; status: "PASS" | "FAIL" | "PENDING"; headSha: string; detailsUrl?: string | null }>;
+  implementationRunId: string | null; implementationAgentId: string | null;
+  approvals: Array<{ reviewerId: string; approvedAt: string }>;
+  approvedHeadSha: string | null; approvedById: string | null; approvedAt: string | null;
+  mergedHeadSha: string | null; mergedById: string | null; mergedAt: string | null; updatedAt: string;
+  delivery?: { pullRequestUrl: string; baseRef: string; status: "WAITING" | "FAILED" | "MERGED"; error: string | null; confirmedAt: string | null } | null;
 }

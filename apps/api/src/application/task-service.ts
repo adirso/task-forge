@@ -68,6 +68,13 @@ export class TaskApplicationService implements TaskService {
       await this.validateRelations(repositories, existing.projectId, taskId, input, existing.assigneeId);
       const { tags, dependencyIds, runId, ...fields } = input;
       const now = this.now();
+      if ((input.pullRequestUrl !== undefined && input.pullRequestUrl !== existing.pullRequestUrl) || (input.branch !== undefined && input.branch !== existing.branch)) {
+        const gate = await repositories.gates?.findByTask(taskId);
+        if (gate) {
+          await repositories.gates.invalidateApprovals(taskId);
+          await repositories.gates.save({ ...gate, approvals: [], approvedHeadSha: null, approvedById: null, approvedAt: null, mergedHeadSha: null, mergedById: null, mergedAt: null, delivery: null, updatedAt: now });
+        }
+      }
       const task = Object.keys(fields).length ? await repositories.tasks.update(taskId, fields) : existing;
       if (!Object.keys(fields).length) await repositories.tasks.update(taskId, { updatedAt: now });
       await this.replaceMetadata(repositories, { ...task, updatedAt: now }, tags, dependencyIds, now);

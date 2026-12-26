@@ -561,6 +561,9 @@ export const api = {
     if (!response.ok) throw new ApiError("Could not download agent artifact", response.status);
     return response.blob();
   },
+  taskGate: (id: string) => request<{ gate: import("@taskforge/contracts").TaskGate | null }>(`/tasks/${id}/gate`),
+  authorizeMerge: (id: string, headSha: string) => request<{ gate: import("@taskforge/contracts").TaskGate }>(`/tasks/${id}/gate/merge`, { method: "POST", body: { headSha } }),
+  approveGate: (id: string, headSha: string) => request<{ gate: import("@taskforge/contracts").TaskGate }>(`/tasks/${id}/gate/approve`, { method: "POST", body: { headSha } }),
   taskPlans: (id: string) => request<{ plans: AgentPlan[] }>(`/tasks/${id}/plans`),
   decideTaskPlan: (taskId: string, planId: string, input: AgentPlanDecision) => request<{ plan: AgentPlan; duplicate: boolean }>(`/tasks/${taskId}/plans/${planId}/decision`, { method: "POST", body: input }),
   interveneRun: (id: string, requestId: string, input: AgentRunIntervention) => request<{ run: AgentRun; duplicate: boolean }>(`/runs/${id}/interventions`, { method: "POST", headers: { "Idempotency-Key": requestId }, body: input }),

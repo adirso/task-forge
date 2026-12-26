@@ -115,6 +115,7 @@ curl -sS -X POST "$TASKFORGE_URL/api/users/$AGENT_ID/tokens" \
 | `task:plan` | `POST /tasks/:taskId/plans`. A plan that needs no approval creates its tasks right away. |
 | `task:gate:evidence` | `PUT /tasks/:taskId/gate` |
 | `task:gate:approve` | `POST /tasks/:taskId/gate/approve` |
+| `task:gate:execute` | `POST /tasks/:taskId/gate/execute`, `POST /tasks/:taskId/gate/result` (dedicated merge worker only) |
 | `task:run` | `POST /tasks/:taskId/runs`, `POST /tasks/:taskId/runs/force-cycle`, `POST /runs/:id/claim`, `POST /runs/:id/heartbeat`, `PUT /runs/:id/model`, `POST /runs/:id/complete`, `POST /runs/:id/interventions`, `POST /runs/:id/context-pack/refresh`, `PUT /runs/:id/handoff`, `POST /runs/:id/handoff/validate`, `POST /runs/:id/usage`, `DELETE /runs/:id/credential` |
 | `task:artifact` | `POST /runs/:id/artifacts` |
 | `task:orchestrate` | `POST /tasks/:id/management`, only for the manager agent chosen in the project's One Above All settings |
@@ -176,3 +177,9 @@ An integration token works only on these endpoints. Everything else, including e
 Responses to integrations leave out emails, webhook settings, local repository paths, attachments, agent logs, and workflow policies. Integrations cannot be assigned tasks. Both the endpoints and the fields are allow-lists in `apps/api/src/lib/integration-access.ts`, so anything new stays hidden until it is added there.
 
 Task updates are free text written by people and agents. An integration, including one with a token issued earlier, can read every update in the projects it was added to. Read them from `GET /api/tasks/:id/updates`, which is paginated; they are not included in the task or context responses.
+
+### Merge delivery
+
+The optional [Merge Worker](../apps/merge-worker/README.md) records GitHub CI evidence automatically, including `pullRequestUrl` and `baseRef`. Human owners/admins authorize a specific head through `POST /tasks/:taskId/gate/merge`; this does not mark the pull request merged. `mergedHeadSha/ById/At` retain their legacy authorization meaning. `delivery` records PR/base binding, WAITING/FAILED/MERGED execution status, a fixed error category, and `confirmedAt`.
+
+`POST /tasks/:taskId/gate/execute` accepts `{ headSha, pullRequestUrl, baseRef }` and revalidates authorization, review policy, findings, artifacts, and passing checks. `POST /tasks/:taskId/gate/result` accepts that binding plus `status: FAILED | MERGED`, with optional `error: GITHUB_ERROR | HEAD_CHANGED | POLICY_BLOCKED | CHECKS_NOT_PASSING`. Both require an AGENT token explicitly scoped with `task:gate:execute`. Only a trusted worker's confirmed GitHub result changes PR state to MERGED. Failed execution is retryable through human merge authorization in the task UI.

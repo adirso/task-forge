@@ -436,3 +436,34 @@ for (const driver of ["sqlite", "mysql"] as const) {
     });
   });
 }
+
+for (const driver of ["sqlite", "mysql"] as const) {
+  test(`merge delivery migration preserves authorization and persists execution on ${driver}`, { skip: driver === "mysql" && !mysqlTestUrl }, async () => {
+    await withFixture(driver, async (adapter) => {
+      await createLegacyFixture(adapter, driver);
+      const index = migrations.findIndex((migration) => migration.version === "0046_gate_merge_delivery");
+      await runMigrations(adapter, driver, migrations.slice(0, index));
+      await adapter.run("INSERT INTO task_gate_evidence (task_id, head_sha, required_checks, checks_json, required_artifact_types, approved_head_sha, approved_by_id, approved_at, merged_head_sha, merged_by_id, merged_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", ["task-1", "a".repeat(40), '["CI"]', "[]", "[]", "a".repeat(40), "user-1", "2026-01-01", "a".repeat(40), "user-1", "2026-01-01", "2026-01-01"]);
+      // Simulate MySQL's DDL auto-commit before a crash: the migration must be restartable.
+      await adapter.run("ALTER TABLE task_gate_evidence ADD COLUMN delivery_json TEXT NULL", []);
+      await runMigrations(adapter, driver);
+      const legacy = await adapter.get("SELECT * FROM task_gate_evidence WHERE task_id = ?", ["task-1"]);
+      assert.equal(legacy?.delivery_json, null);
+      assert.equal(legacy?.merged_head_sha, "a".repeat(40));
+      const { createRepositories } = await import("../src/infrastructure/repositories.js");
+      const port: import("../src/infrastructure/repositories.js").DatabasePort = {
+        dialect: driver,
+        prepare: (sql) => ({ get: (...params) => adapter.get(sql, params), all: (...params) => adapter.all(sql, params), run: (...params) => adapter.run(sql, params) }),
+        transaction: (work) => () => adapter.transaction(() => work()),
+      };
+      const gates = createRepositories(port).gates;
+      const gate = (await gates.findByTask("task-1"))!;
+      const delivery = { pullRequestUrl: "https://github.com/example/repo/pull/1", baseRef: "main", status: "FAILED" as const, error: "GITHUB_ERROR", confirmedAt: null };
+      await gates.save({ ...gate, delivery });
+      assert.deepEqual((await createRepositories(port).gates.findByTask("task-1"))?.delivery, delivery);
+      const authorized = await gates.merge("task-1", "a".repeat(40), "user-1", "2026-01-02");
+      assert.equal(authorized?.mergedAt, "2026-01-02");
+      assert.deepEqual(authorized?.delivery, delivery);
+    });
+  });
+}

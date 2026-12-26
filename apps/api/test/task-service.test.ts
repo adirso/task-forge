@@ -237,3 +237,22 @@ test("claim emits a status-changed event with the source status", async () => {
   assert.equal(JSON.parse(String(deliveries[0]?.payload)).previousStatus, "TODO");
   assert.equal(JSON.parse(String(deliveries[0]?.payload)).runId, "00000000-0000-4000-8000-000000000063");
 });
+
+test("changing the task PR or branch clears reviews and human merge authorization", async () => {
+  for (const input of [{ branch: "agent/new" }, { pullRequestUrl: "https://github.com/example/repo/pull/2" }]) {
+    const existing = { id: "task-gate", projectId: "project-1", status: "IN_PROGRESS", assigneeId: null, creatorId: "owner-1", branch: "agent/old", pullRequestUrl: "https://github.com/example/repo/pull/1" };
+    let gate: any = { headSha: "a".repeat(40), approvals: [{ reviewerId: "reviewer" }], approvedHeadSha: "a".repeat(40), mergedHeadSha: "a".repeat(40), delivery: { status: "WAITING" } };
+    let invalidated = false;
+    const set = repositories({
+      tasks: { findById: async () => existing, update: async (_id: string, fields: Record<string, unknown>) => ({ ...existing, ...fields }) } as never,
+      gates: { findByTask: async () => gate, invalidateApprovals: async () => { invalidated = true; }, save: async (value: unknown) => { gate = value; return gate; } } as never,
+    });
+    const service = new TaskApplicationService({ run: async (work) => work(set) });
+    await service.update({ actor: { userId: "owner-1", kind: "HUMAN", role: "ADMIN", tokenScopes: null } }, existing.id, input);
+    assert.equal(invalidated, true);
+    assert.deepEqual(gate.approvals, []);
+    assert.equal(gate.approvedHeadSha, null);
+    assert.equal(gate.mergedHeadSha, null);
+    assert.equal(gate.delivery, null);
+  }
+});
