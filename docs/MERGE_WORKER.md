@@ -101,4 +101,4 @@ It is not part of the Docker image. Run it from a checkout and point `TASKFORGE_
 
 - GitHub merge queues are not supported. GitHub refuses the merge, and the task shows its message.
 - After a repository is renamed or moved, update the pull request URL on the task.
-- Authorizations made before version 0.1.54 are not acted on. Authorize again.
+- Authorizations made before version 0.1.55 are not acted on. Authorize again.
