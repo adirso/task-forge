@@ -809,7 +809,8 @@ function createAgentContextPackRepository(db: DatabasePort): AgentContextPackRep
 }
 
 function toTaskGate(row: Row, approvals: TaskGateEntity["approvals"] = []): TaskGateEntity {
-  const parse = (value: unknown) => { try { return JSON.parse(String(value ?? "[]")); } catch { return []; } };
+  // MySQL returns JSON columns already parsed. Unreadable evidence must fail: an empty list would mean no check is required.
+  const parse = (value: unknown): unknown => typeof value === "string" ? JSON.parse(value) : value ?? [];
   return {
     taskId: text(row.task_id), headSha: text(row.head_sha), pullRequestUrl: nullableText(row.pull_request_url), baseRef: nullableText(row.base_ref),
     requiredChecks: parse(row.required_checks) as string[], requiredArtifactTypes: parse(row.required_artifact_types) as AgentArtifactType[], checks: parse(row.checks_json) as TaskGateEntity["checks"],
