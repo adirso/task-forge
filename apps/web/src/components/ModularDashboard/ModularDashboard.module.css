@@ -88,12 +88,12 @@
 .empty h3 {
   margin: 0;
   color: #42526e;
-  font-size: 18px;
+  font-size: calc(18px * var(--text-scale));
 }
 
 .empty p {
   margin: 0;
-  font-size: 14px;
+  font-size: calc(14px * var(--text-scale));
 }
 
 .fabArea {
@@ -116,7 +116,7 @@
   color: white;
   border: 0;
   border-radius: 24px;
-  font-size: 14px;
+  font-size: calc(14px * var(--text-scale));
   font-weight: 650;
   cursor: pointer;
   box-shadow: 0 4px 16px rgba(101, 84, 192, 0.4);
@@ -141,7 +141,7 @@
   color: #42526e;
   border: 1px solid #dfe1e6;
   border-radius: 24px;
-  font-size: 13px;
+  font-size: calc(13px * var(--text-scale));
   font-weight: 650;
   cursor: pointer;
   box-shadow: 0 2px 8px rgba(9, 30, 66, 0.08);
@@ -172,7 +172,7 @@
   justify-content: space-between;
   padding: 14px 16px;
   border-bottom: 1px solid #f0f1f3;
-  font-size: 13px;
+  font-size: calc(13px * var(--text-scale));
   font-weight: 650;
   color: #172b4d;
 }
@@ -234,12 +234,12 @@
 }
 
 .pickerText strong {
-  font-size: 13px;
+  font-size: calc(13px * var(--text-scale));
   color: #172b4d;
 }
 
 .pickerText small {
-  font-size: 11px;
+  font-size: calc(11px * var(--text-scale));
   color: #8993a4;
   line-height: 1.4;
 }

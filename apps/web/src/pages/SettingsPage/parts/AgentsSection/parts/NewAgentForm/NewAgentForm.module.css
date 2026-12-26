@@ -9,7 +9,7 @@
   display: flex;
   align-items: center;
   gap: 7px;
-  font-size: 12px;
+  font-size: calc(12px * var(--text-scale));
 }
 
 .root h3 svg {

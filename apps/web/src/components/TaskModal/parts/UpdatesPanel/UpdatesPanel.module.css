@@ -13,7 +13,7 @@
   color: #6b778c;
   padding: 1px 6px;
   border-radius: 9px;
-  font-size: 10px;
+  font-size: calc(11px * var(--text-scale));
 }
 
 .composer {
@@ -58,7 +58,7 @@
 
 .update header strong {
   color: #253858;
-  font-size: 12px;
+  font-size: calc(12px * var(--text-scale));
 }
 
 .update header em {
@@ -67,27 +67,27 @@
   background: #eae6ff;
   border-radius: 4px;
   padding: 2px 5px;
-  font-size: 8px;
+  font-size: calc(11px * var(--text-scale));
   font-style: normal;
   text-transform: uppercase;
 }
 
 .update time {
   color: #a5adba;
-  font-size: 9px;
+  font-size: calc(12px * var(--text-scale));
 }
 
 .update p {
   margin: 6px 0 0;
   color: #42526e;
-  font-size: 12px;
+  font-size: calc(12px * var(--text-scale));
   line-height: 1.55;
   white-space: pre-wrap;
 }
 
 .empty {
   color: #8993a4;
-  font-size: 11px;
+  font-size: calc(12px * var(--text-scale));
   text-align: center;
   padding: 18px;
   margin: 0;
@@ -106,7 +106,7 @@
   color: #6b778c;
   padding: 1px 6px;
   border-radius: 9px;
-  font-size: 10px;
+  font-size: calc(11px * var(--text-scale));
 }
 
 .activityList {
@@ -152,7 +152,7 @@
 
 .activityBody strong {
   color: #253858;
-  font-size: 11px;
+  font-size: calc(12px * var(--text-scale));
 }
 
 .activityBody em {
@@ -160,19 +160,19 @@
   background: #eae6ff;
   border-radius: 4px;
   padding: 1px 5px;
-  font-size: 8px;
+  font-size: calc(11px * var(--text-scale));
   font-style: normal;
   text-transform: uppercase;
 }
 
 .activityBody > span {
   color: #6b778c;
-  font-size: 11px;
+  font-size: calc(12px * var(--text-scale));
 }
 
 .activityBody time {
   color: #a5adba;
-  font-size: 9px;
+  font-size: calc(12px * var(--text-scale));
   margin-left: auto;
   white-space: nowrap;
 }

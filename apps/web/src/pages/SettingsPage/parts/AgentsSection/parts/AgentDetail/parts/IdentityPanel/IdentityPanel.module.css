@@ -12,14 +12,14 @@
 
 .heading h3 {
   margin: 0;
-  font-size: 14px;
+  font-size: calc(14px * var(--text-scale));
   color: #172b4d;
 }
 
 .heading p {
   margin: 0;
   color: #6b778c;
-  font-size: 12px;
+  font-size: calc(12px * var(--text-scale));
   line-height: 1.4;
 }
 
@@ -37,12 +37,12 @@
 }
 
 .copy strong {
-  font-size: 15px;
+  font-size: calc(15px * var(--text-scale));
 }
 
 .copy small {
   color: #7a869a;
-  font-size: 11px;
+  font-size: calc(11px * var(--text-scale));
 }
 
 .actions {

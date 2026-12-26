@@ -22,13 +22,13 @@
 
 .heading h2 {
   margin: 8px 0;
-  font-size: 22px;
+  font-size: calc(22px * var(--text-scale));
 }
 
 .heading p {
   margin: 0;
   color: #6b778c;
-  font-size: 11px;
+  font-size: calc(12px * var(--text-scale));
   line-height: 1.5;
 }
 
@@ -57,13 +57,13 @@
 }
 
 .metrics strong {
-  font-size: 20px;
+  font-size: calc(20px * var(--text-scale));
   color: #172b4d;
 }
 
 .metrics span {
   color: #7a869a;
-  font-size: 10px;
+  font-size: calc(12px * var(--text-scale));
 }
 
 /* Composition with ModularDashboard dual-class hooks */
@@ -81,7 +81,7 @@
 
 .root:global(.project-dashboard-modular) :global(.widget-body) > p {
   color: #6b778c;
-  font-size: 12px;
+  font-size: calc(12px * var(--text-scale));
   line-height: 1.5;
 }
 
