@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import type { AlertChannelInfo, AlertDelivery, AlertPreferences } from "@taskforge/contracts";
 import { ExternalLink, RefreshCw, Send, Unplug } from "lucide-react";
-import { ALERT_ITEM_LABELS, describeAlertDelivery, opensOnlyHere } from "../../../../lib/alerts";
+import { ALERT_ITEM_LABELS, alertSubject, describeAlertDelivery, opensOnlyHere } from "../../../../lib/alerts";
 import { api } from "../../../../lib/api";
 import type { AlertsSectionProps } from "./types";
 import styles from "./AlertsSection.module.css";
@@ -110,7 +110,7 @@ export function AlertsSection({ isAdmin, onSuccess, onError }: AlertsSectionProp
               </div>
             </>
           )}
-          <p className={styles.hint}>Messages contain the reason, task title, and a link. Questions, plans, and errors stay in TaskForge. To answer an agent, reply to its alert; your answer passes through Telegram.</p>
+          <p className={styles.hint}>Messages contain the reason, task title, and a link, or a short summary when a phase is complete. Questions, plans, and errors stay in TaskForge. To answer an agent, reply to its alert. Your answer passes through Telegram.</p>
         </div>
       </section>
 
@@ -142,7 +142,7 @@ export function AlertsSection({ isAdmin, onSuccess, onError }: AlertsSectionProp
             <ul className={styles.deliveries}>
               {deliveries.map((delivery) => (
                 <li key={delivery.id}>
-                  <strong>{delivery.projectKey}-{delivery.taskNumber} · {ALERT_ITEM_LABELS[delivery.itemType]}</strong>
+                  <strong>{alertSubject(delivery)} · {ALERT_ITEM_LABELS[delivery.itemType]}</strong>
                   <small>{delivery.userName} · {new Date(delivery.createdAt).toLocaleString()}</small>
                   <span className={delivery.status === "FAILED" ? styles.failed : undefined}>{describeAlertDelivery(delivery)}</span>
                 </li>

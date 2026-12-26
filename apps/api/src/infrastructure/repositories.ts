@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { DEFAULT_DEPENDENCY_RESOLUTION_STATUSES, DEFAULT_PROJECT_REVIEW_POLICY, DEFAULT_PROJECT_STATUSES, TASK_STATUSES, agentBudgetLimitsSchema, agentCapabilityProfileSchema, agentWorkflowSchema, dependencyResolutionStatusesSchema, projectEscalationPolicySchema, projectManagementPolicySchema, projectReviewPolicySchema, type AgentArtifactMetadata, type AgentArtifactType, type AgentUsageBreakdown, type AgentUsageReport, type AgentUsageTotals, type RunLimitRequest, type TaskStatus } from "@taskforge/contracts";
-import type { AccountLinkEntity, UserCredentials, ActivityEntity, AlertSubscriptionEntity, InboxEntryEntity, AgentArtifactEntity, AgentArtifactSummary, AgentBudgetEntity, AgentContextPackEntity, AgentHandoffEntity, AgentLastActiveEntity, AgentLogEntity, AgentPlanEntity, AgentRunCredentialEntity, AgentRunEntity, AgentUsageEventEntity, ApiTokenEntity, AttachmentEntity, AutomationEntity, DeliveryMonitorHealthEntity, NotificationEntity, PageRequest, PhaseEntity, ProjectEntity, ProjectTrackedTimeEntity, ReportingTaskEntity, TaskDependencyEntity, TaskDispatchEntity, TaskHoldEntity, TaskEntity, TaskFindingEntity, TaskGateEntity, TaskStatusCountEntity, TaskTagEntity, TaskUpdateEntity, UserEntity, WebhookDeliveryEntity } from "../application/models.js";
+import { DEFAULT_DEPENDENCY_RESOLUTION_STATUSES, DEFAULT_PROJECT_REVIEW_POLICY, DEFAULT_PROJECT_STATUSES, TASK_STATUSES, agentBudgetLimitsSchema, agentCapabilityProfileSchema, agentWorkflowSchema, dependencyResolutionStatusesSchema, projectEscalationPolicySchema, projectManagementPolicySchema, projectReviewPolicySchema, type AgentArtifactMetadata, type AgentArtifactType, type AgentUsageBreakdown, type AgentUsageReport, type AgentUsageTotals, type InboxItemType, type RunLimitRequest, type TaskStatus } from "@taskforge/contracts";
+import type { AccountLinkEntity, UserCredentials, ActivityEntity, AlertSubscriptionEntity, InboxEntryEntity, FinishedPhaseEntity, AgentArtifactEntity, AgentArtifactSummary, AgentBudgetEntity, AgentContextPackEntity, AgentHandoffEntity, AgentLastActiveEntity, AgentLogEntity, AgentPlanEntity, AgentRunCredentialEntity, AgentRunEntity, AgentUsageEventEntity, ApiTokenEntity, AttachmentEntity, AutomationEntity, DeliveryMonitorHealthEntity, NotificationEntity, PageRequest, PhaseEntity, ProjectEntity, ProjectTrackedTimeEntity, ReportingTaskEntity, TaskDependencyEntity, TaskDispatchEntity, TaskHoldEntity, TaskEntity, TaskFindingEntity, TaskGateEntity, TaskStatusCountEntity, TaskTagEntity, TaskUpdateEntity, UserEntity, WebhookDeliveryEntity } from "../application/models.js";
 import type { ManagementRepository, AccountLinkRepository, AlertRepository, AgentArtifactRepository, AgentBudgetRepository, AgentContextPackRepository, AgentHandoffRepository, AgentLogRepository, AgentPlanRepository, AgentRunRepository, AgentPerformanceRepository, AgentUsageRepository, ApiTokenRepository, AttachmentRepository, ActivityRepository, AutomationRepository, DeliveryMonitorRepository, MembershipRepository, InboxRepository, NotificationRepository, PhaseRepository, ProjectRepository, ReportingRepository, RepositorySet, SearchRepository, TaskDependencyRepository, TaskFindingRepository, TaskGateRepository, TaskRepository, TaskTagRepository, TaskUpdateRepository, UserRepository, WebhookDeliveryRepository } from "../application/repositories.js";
 import type { TaskFilters } from "../application/services.js";
 import { decodeCursor, toPage } from "./pagination.js";
@@ -331,12 +331,14 @@ function createTaskRepository(db: DatabasePort): TaskRepository {
     }
     if (!terminalStatuses.has(toStatus) && !durationExcludedStatuses.has(toStatus)) await db.prepare("INSERT INTO task_status_history (id, task_id, status, entered_at, exited_at, duration_seconds) VALUES (?, ?, ?, ?, ?, ?)").run(randomUUID(), taskId, toStatus, changedAt, null, null);
   }
+  /** Call before writing the task: inserting it first would take a shared MySQL lock on the phase, and two writers could then deadlock. */
+  const noteUnfinishedWork = (phaseId: string) => db.prepare("UPDATE phases SET work_version = work_version + 1 WHERE id = ?").run(phaseId);
   return {
     async findById(id) { const row = await db.prepare("SELECT * FROM tasks WHERE id = ?").get(id); return row ? (await hydrateTasks(db, [toTask(row)]))[0]! : null; },
     async findByProjectNumber(projectId, number) { const row = await db.prepare("SELECT * FROM tasks WHERE project_id = ? AND number = ?").get(projectId, number); return row ? (await hydrateTasks(db, [toTask(row)]))[0]! : null; },
     async unassignForProjectMember(projectId, userId) { await db.prepare("UPDATE tasks SET assignee_id = NULL, updated_at = ? WHERE project_id = ? AND assignee_id = ?").run(new Date().toISOString(), projectId, userId); },
     async countByPhase(phaseId) { const row = await db.prepare("SELECT COUNT(*) AS count FROM tasks WHERE phase_id = ?").get(phaseId); return Number(row?.count ?? 0); },
-    async reassignPhase(fromPhaseId, toPhaseId) { const result = await db.prepare("UPDATE tasks SET phase_id = ?, updated_at = ? WHERE phase_id = ?").run(toPhaseId, new Date().toISOString(), fromPhaseId); return Number(result.changes ?? 0); },
+    async reassignPhase(fromPhaseId, toPhaseId) { if (await this.hasIncompleteByPhase(fromPhaseId)) await noteUnfinishedWork(toPhaseId); const result = await db.prepare("UPDATE tasks SET phase_id = ?, updated_at = ? WHERE phase_id = ?").run(toPhaseId, new Date().toISOString(), fromPhaseId); return Number(result.changes ?? 0); },
     async deleteByPhase(phaseId) { const result = await db.prepare("DELETE FROM tasks WHERE phase_id = ?").run(phaseId); return Number(result.changes ?? 0); },
     async listByProject(projectId, filters = {}, page) {
       const where = ["project_id = ?"]; const values: unknown[] = [projectId];
@@ -353,11 +355,13 @@ function createTaskRepository(db: DatabasePort): TaskRepository {
       return toPage(mapped, page, (task) => [task.status, task.position, task.createdAt, task.id]);
     },
     async allocateNumber(projectId, status) { const project = await db.prepare(`SELECT next_task_number FROM projects WHERE id = ?${db.dialect === "mysql" ? " FOR UPDATE" : ""}`).get(projectId); if (!project) throw new Error("Project not found"); const positionRow = await db.prepare("SELECT COALESCE(MAX(position), -1) + 1 AS next FROM tasks WHERE project_id = ? AND status = ?").get(projectId, status); const position = Number(positionRow?.next ?? 0); await db.prepare("UPDATE projects SET next_task_number = next_task_number + 1, updated_at = ? WHERE id = ?").run(new Date().toISOString(), projectId); return { number: Number(project.next_task_number), position }; },
-    async create(input) { await db.prepare(`INSERT INTO tasks (id, project_id, number, title, description, definition_of_done, status, priority, type, assignee_id, creator_id, parent_id, branch, due_date, estimate_points, phase_id, pull_request_url, pull_request_title, pull_request_state, position, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(input.id, input.projectId, input.number, input.title, input.description, input.definitionOfDone, input.status, input.priority, input.type, input.assigneeId, input.creatorId, input.parentId, input.branch, input.dueDate, input.estimatePoints, input.phaseId, input.pullRequestUrl, input.pullRequestTitle, input.pullRequestState, input.position, input.createdAt, input.updatedAt); if (!terminalStatuses.has(input.status) && !durationExcludedStatuses.has(input.status)) await db.prepare("INSERT INTO task_status_history (id, task_id, status, entered_at, exited_at, duration_seconds) VALUES (?, ?, ?, ?, ?, ?)").run(randomUUID(), input.id, input.status, input.createdAt, null, null); return (await hydrateTasks(db, [input]))[0]!; },
+    async create(input) { if (input.phaseId && !terminalStatuses.has(input.status)) await noteUnfinishedWork(input.phaseId); await db.prepare(`INSERT INTO tasks (id, project_id, number, title, description, definition_of_done, status, priority, type, assignee_id, creator_id, parent_id, branch, due_date, estimate_points, phase_id, pull_request_url, pull_request_title, pull_request_state, position, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(input.id, input.projectId, input.number, input.title, input.description, input.definitionOfDone, input.status, input.priority, input.type, input.assigneeId, input.creatorId, input.parentId, input.branch, input.dueDate, input.estimatePoints, input.phaseId, input.pullRequestUrl, input.pullRequestTitle, input.pullRequestState, input.position, input.createdAt, input.updatedAt); if (!terminalStatuses.has(input.status) && !durationExcludedStatuses.has(input.status)) await db.prepare("INSERT INTO task_status_history (id, task_id, status, entered_at, exited_at, duration_seconds) VALUES (?, ?, ?, ?, ?, ?)").run(randomUUID(), input.id, input.status, input.createdAt, null, null); return (await hydrateTasks(db, [input]))[0]!; },
     async update(id, input) {
       const existing = await db.prepare("SELECT * FROM tasks WHERE id = ?").get(id); if (!existing) throw new Error("Task not found");
       const columns: Record<string, string> = { title: "title", description: "description", definitionOfDone: "definition_of_done", status: "status", priority: "priority", type: "type", assigneeId: "assignee_id", parentId: "parent_id", branch: "branch", dueDate: "due_date", estimatePoints: "estimate_points", phaseId: "phase_id", pullRequestUrl: "pull_request_url", pullRequestTitle: "pull_request_title", pullRequestState: "pull_request_state", position: "position" }; const fields: string[] = []; const values: unknown[] = [];
       for (const [key, column] of Object.entries(columns)) if (key in input) { fields.push(`${column} = ?`); values.push(input[key as keyof typeof input] ?? null); }
+      const phaseId = "phaseId" in input ? input.phaseId ?? null : nullableText(existing.phase_id);
+      if (phaseId && !terminalStatuses.has(input.status ?? String(existing.status)) && (terminalStatuses.has(String(existing.status)) || phaseId !== existing.phase_id)) await noteUnfinishedWork(phaseId);
       const changedAt = new Date().toISOString(); if (fields.length) { fields.push("updated_at = ?"); values.push(changedAt, id); await db.prepare(`UPDATE tasks SET ${fields.join(", ")} WHERE id = ?`).run(...values); }
       // A hand-over or hold ends when the task moves on, even if it later returns to the same status and assignee.
       if ((input.status && input.status !== existing.status) || ("assigneeId" in input && (input.assigneeId ?? null) !== (existing.assignee_id ?? null))) for (const table of ["task_management", "task_holds"]) await db.prepare(`DELETE FROM ${table} WHERE task_id = ?`).run(id);
@@ -567,6 +571,7 @@ function createInboxRepository(db: DatabasePort): InboxRepository {
   const noRun = "NULL AS run_id, NULL AS control_version";
   const open = "t.status NOT IN ('DONE', 'CANCELLED')";
   const statusSince = "COALESCE((SELECT MAX(h.entered_at) FROM task_status_history h WHERE h.task_id = t.id AND h.exited_at IS NULL), t.updated_at)";
+  const finished = "EXISTS (SELECT 1 FROM tasks t WHERE t.phase_id = ph.id) AND NOT EXISTS (SELECT 1 FROM tasks t WHERE t.phase_id = ph.id AND t.status NOT IN ('DONE', 'CANCELLED'))";
   return {
     async listWaiting(projectIds) {
       if (!projectIds.length) return [];
@@ -586,6 +591,32 @@ function createInboxRepository(db: DatabasePort): InboxRepository {
         // A newer run on the same task supersedes an older failure. The manager retries failures itself and holds the task when it cannot.
         list("FAILED_RUN", `${run}, r.last_error AS detail, COALESCE(r.completed_at, r.updated_at) AS waiting_since`, "JOIN agent_runs r ON r.task_id = t.id", `r.status = 'FAILED' AND r.control_state = 'ACTIVE' AND ${open} AND NOT (${managed} AND ${agentOwned} AND p.management_seen_at IS NOT NULL AND p.management_seen_at > '${managerSeenSince}') AND NOT EXISTS (SELECT 1 FROM agent_runs newer WHERE newer.task_id = r.task_id AND (newer.created_at > r.created_at OR (newer.created_at = r.created_at AND newer.id > r.id)))`),
       ])).flat();
+    },
+    async listFinishedPhases(projectIds) {
+      if (!projectIds.length) return [];
+      const phases = await db.prepare(`SELECT ph.*, p.\`key\` AS project_key, p.name AS project_name, p.management_policy FROM phases ph JOIN projects p ON p.id = ph.project_id WHERE ph.is_active = 1 AND ph.project_id IN (${projectIds.map(() => "?").join(",")}) AND ${finished}`).all(...projectIds);
+      return Promise.all(phases.map(async (row): Promise<FinishedPhaseEntity> => {
+        const [tasks, runs, reported, next] = await Promise.all([
+          db.prepare("SELECT SUM(CASE WHEN t.status = 'DONE' THEN 1 ELSE 0 END) AS shipped, SUM(CASE WHEN t.status = 'CANCELLED' THEN 1 ELSE 0 END) AS cancelled, COUNT(DISTINCT NULLIF(t.pull_request_url, '')) AS pull_requests, COUNT(DISTINCT CASE WHEN t.pull_request_state = 'MERGED' THEN NULLIF(t.pull_request_url, '') END) AS merged, MAX(COALESCE((SELECT MAX(h.exited_at) FROM task_status_history h WHERE h.task_id = t.id), t.updated_at)) AS finished_at FROM tasks t WHERE t.phase_id = ?").get(row.id),
+          db.prepare("SELECT COUNT(*) AS started FROM agent_runs r JOIN tasks t ON t.id = r.task_id WHERE t.phase_id = ? AND r.attempt_count > 0").get(row.id),
+          // A run counts as fully reported only when none of its attempts left the value out.
+          db.prepare("SELECT SUM(tokens) AS tokens, SUM(some_tokens) AS some_tokens, SUM(all_tokens) AS all_tokens, SUM(cost) AS cost, SUM(some_cost) AS some_cost, SUM(all_cost) AS all_cost FROM (SELECT SUM(u.input_tokens + u.output_tokens) AS tokens, MAX(u.tokens_reported) AS some_tokens, MIN(u.tokens_reported) AS all_tokens, SUM(u.cost_micros) AS cost, MAX(u.cost_reported) AS some_cost, MIN(u.cost_reported) AS all_cost FROM agent_usage_events u JOIN tasks t ON t.id = u.task_id WHERE t.phase_id = ? GROUP BY u.run_id) run_usage").get(row.id),
+          db.prepare(`SELECT ph.id, ph.number, ph.goal, (SELECT COUNT(*) FROM tasks t WHERE t.phase_id = ph.id AND t.status NOT IN ('DONE', 'CANCELLED')) AS open_tasks FROM phases ph WHERE ph.project_id = ? AND ph.number > ? AND NOT (${finished}) ORDER BY ph.number LIMIT 1`).get(row.project_id, row.number),
+        ]);
+        return {
+          type: "PHASE_COMPLETE", taskId: null, detail: null, workVersion: Number(row.work_version), waitingSince: date(tasks?.finished_at),
+          projectId: text(row.project_id), projectKey: text(row.project_key), projectName: text(row.project_name),
+          phase: {
+            id: text(row.id), number: Number(row.number), goal: text(row.goal),
+            shippedTasks: Number(tasks?.shipped), cancelledTasks: Number(tasks?.cancelled), pullRequests: Number(tasks?.pull_requests), mergedPullRequests: Number(tasks?.merged),
+            agentRuns: Number(runs?.started),
+            totalTokens: Number(reported?.some_tokens) ? Number(reported?.tokens) : null, tokenRuns: Number(reported?.all_tokens ?? 0),
+            costMicros: Number(reported?.some_cost) ? Number(reported?.cost) : null, costRuns: Number(reported?.all_cost ?? 0),
+            managed: row.management_policy != null,
+            nextPhase: next ? { id: text(next.id), number: Number(next.number), goal: text(next.goal), openTasks: Number(next.open_tasks) } : null,
+          },
+        };
+      }));
     },
   };
 }
@@ -630,8 +661,8 @@ function createAlertRepository(db: DatabasePort): AlertRepository {
     },
     async listOpenItems(userId, channel) { return (await db.prepare("SELECT item_id FROM alert_deliveries WHERE user_id = ? AND channel = ? AND open_key IS NOT NULL").all(userId, channel)).map((row) => text(row.item_id)); },
     async openItem(input) {
-      await db.prepare("INSERT OR IGNORE INTO alert_deliveries (id, user_id, channel, item_id, item_type, task_id, open_key, status, attempt_count, next_attempt_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)")
-        .run(input.id, input.userId, input.channel, input.itemId, input.itemType, input.taskId, openKey(input.userId, input.channel, input.itemId), input.alert ? "PENDING" : "SKIPPED", input.now, input.now, input.now);
+      await db.prepare("INSERT OR IGNORE INTO alert_deliveries (id, user_id, channel, item_id, item_type, task_id, phase_id, open_key, status, attempt_count, next_attempt_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)")
+        .run(input.id, input.userId, input.channel, input.itemId, input.itemType, input.taskId, input.phaseId, openKey(input.userId, input.channel, input.itemId), input.alert ? "PENDING" : "SKIPPED", input.now, input.now, input.now);
     },
     async closeItems(userId, channel, now, itemIds) {
       if (!itemIds) { await db.prepare(`${close} user_id = ? AND channel = ? AND open_key IS NOT NULL`).run(now, userId, channel); return; }
@@ -665,9 +696,9 @@ function createAlertRepository(db: DatabasePort): AlertRepository {
     },
     async findLastError(userId, channel) { return nullableText((await db.prepare("SELECT last_error FROM alert_deliveries WHERE user_id = ? AND channel = ? AND status IN ('RETRYING', 'DELIVERED', 'FAILED') ORDER BY updated_at DESC, id DESC LIMIT 1").get(userId, channel))?.last_error); },
     async listDeliveries(limit) {
-      const rows = await db.prepare(`SELECT d.*, u.name AS user_name, t.number AS task_number, p.\`key\` AS project_key FROM alert_deliveries d JOIN users u ON u.id = d.user_id JOIN tasks t ON t.id = d.task_id JOIN projects p ON p.id = t.project_id WHERE d.status <> 'SKIPPED' ORDER BY d.created_at DESC, d.id DESC LIMIT ${queryLimit(limit)}`).all();
+      const rows = await db.prepare(`SELECT d.*, u.name AS user_name, t.number AS task_number, ph.number AS phase_number, p.\`key\` AS project_key FROM alert_deliveries d JOIN users u ON u.id = d.user_id LEFT JOIN tasks t ON t.id = d.task_id LEFT JOIN phases ph ON ph.id = d.phase_id JOIN projects p ON p.id = COALESCE(t.project_id, ph.project_id) WHERE d.status <> 'SKIPPED' ORDER BY d.created_at DESC, d.id DESC LIMIT ${queryLimit(limit)}`).all();
       return rows.map((row) => ({
-        id: text(row.id), channel: row.channel as AlertSubscriptionEntity["channel"], userId: text(row.user_id), userName: text(row.user_name), itemType: row.item_type as InboxEntryEntity["type"], projectKey: text(row.project_key), taskNumber: Number(row.task_number),
+        id: text(row.id), channel: row.channel as AlertSubscriptionEntity["channel"], userId: text(row.user_id), userName: text(row.user_name), itemType: row.item_type as InboxItemType, projectKey: text(row.project_key), taskNumber: row.task_number == null ? null : Number(row.task_number), phaseNumber: row.phase_number == null ? null : Number(row.phase_number),
         status: row.status as "PENDING", attemptCount: Number(row.attempt_count), nextAttemptAt: date(row.next_attempt_at), lastError: nullableText(row.last_error), deliveredAt: nullableText(row.delivered_at), createdAt: date(row.created_at), updatedAt: date(row.updated_at),
       }));
     },

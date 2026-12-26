@@ -177,7 +177,7 @@ export class AlertApplicationService {
       const updated = { ...subscription, updatedAt: now };
       if (codeHash && !await alerts.consumeLink(updated, codeHash)) return false;
       await alerts.closeItems(subscription.userId, this.channel.id, now);
-      for (const item of waiting) await alerts.openItem({ id: randomUUID(), userId: subscription.userId, channel: this.channel.id, itemId: item.id, itemType: item.type, taskId: item.taskId, alert: false, now });
+      for (const item of waiting) await alerts.openItem({ id: randomUUID(), userId: subscription.userId, channel: this.channel.id, itemId: item.id, itemType: item.type, taskId: item.taskId, phaseId: item.phase?.id ?? null, alert: false, now });
       if (!codeHash) await alerts.saveSubscription(updated);
       return true;
     });

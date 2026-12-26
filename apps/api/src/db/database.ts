@@ -962,7 +962,28 @@ export const migrations: readonly Migration[] = [
     },
   },
   {
-    version: "0044_alert_replies",
+    version: "0044_phase_alerts",
+    async up(executor, dialect) {
+      // Raised whenever unfinished work enters the phase, which tells one completion from the next.
+      if (!(await hasColumn(executor, dialect, "phases", "work_version"))) await executor.run("ALTER TABLE phases ADD COLUMN work_version INTEGER NOT NULL DEFAULT 0", []);
+      // An alert is about a task or a phase, so task_id becomes optional. MySQL auto-commits, so a retry must tolerate either change.
+      if (dialect === "mysql") {
+        await executor.run("ALTER TABLE alert_deliveries MODIFY COLUMN task_id CHAR(36) NULL", []);
+        if (!(await hasColumn(executor, dialect, "alert_deliveries", "phase_id"))) await executor.run("ALTER TABLE alert_deliveries ADD COLUMN phase_id CHAR(36) NULL, ADD CONSTRAINT fk_alert_deliveries_phase FOREIGN KEY (phase_id) REFERENCES phases(id) ON DELETE CASCADE", []);
+        return;
+      }
+      // SQLite cannot drop NOT NULL, so the table is rebuilt. Nothing references it.
+      const columns = "id, user_id, channel, item_id, item_type, task_id, open_key, status, attempt_count, next_attempt_at, locked_until, last_error, delivered_at, created_at, updated_at";
+      await executor.run("CREATE TABLE alert_deliveries_next (id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, channel TEXT NOT NULL, item_id TEXT NOT NULL, item_type TEXT NOT NULL, task_id TEXT NULL REFERENCES tasks(id) ON DELETE CASCADE, phase_id TEXT NULL REFERENCES phases(id) ON DELETE CASCADE, open_key TEXT NULL UNIQUE, status TEXT NOT NULL, attempt_count INTEGER NOT NULL DEFAULT 0, next_attempt_at TEXT NOT NULL, locked_until TEXT NULL, last_error TEXT NULL, delivered_at TEXT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)", []);
+      await executor.run(`INSERT INTO alert_deliveries_next (${columns}) SELECT ${columns} FROM alert_deliveries`, []);
+      await executor.run("DROP TABLE alert_deliveries", []);
+      await executor.run("ALTER TABLE alert_deliveries_next RENAME TO alert_deliveries", []);
+      await executor.run("CREATE INDEX idx_alert_deliveries_user ON alert_deliveries (user_id, channel, created_at)", []);
+      await executor.run("CREATE INDEX idx_alert_deliveries_created ON alert_deliveries (created_at, id)", []);
+    },
+  },
+  {
+    version: "0045_alert_replies",
     async up(executor, dialect) {
       const mysql = dialect === "mysql";
       const string = (length: number) => mysql ? `VARCHAR(${length})` : "TEXT";

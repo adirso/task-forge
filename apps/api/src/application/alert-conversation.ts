@@ -1,4 +1,4 @@
-import { agentRunInterventionSchema, type InboxItem, type InboxItemType } from "@taskforge/contracts";
+import { agentRunInterventionSchema, type InboxTaskItem, type InboxItemType } from "@taskforge/contracts";
 import { alertMessageKey, type AlertAction, type AlertIncoming, type AlertLink } from "./alert-service.js";
 import type { RequestContext } from "./context.js";
 import { ApplicationError, ConflictError } from "./errors.js";
@@ -80,7 +80,7 @@ export class AlertConversation {
     }
   }
 
-  private async answerQuestion(context: RequestContext, item: InboxItem, message: AlertIncoming, key: string): Promise<AlertResponse> {
+  private async answerQuestion(context: RequestContext, item: InboxTaskItem, message: AlertIncoming, key: string): Promise<AlertResponse> {
     if (message.type !== "REPLY" || !message.text?.trim()) return { text: "Only text answers work here. Reply to the alert with a text message." };
     const input = agentRunInterventionSchema.safeParse({ action: "ANSWER", controlVersion: item.controlVersion, input: message.text });
     if (!input.success) return { text: "That answer is too long, so it was not sent. Use up to 4,000 characters." };
@@ -88,7 +88,7 @@ export class AlertConversation {
     return { text: `Your answer to ${taskKey(item)} was sent. The agent will continue.` };
   }
 
-  private async answerRunLimit(context: RequestContext, item: InboxItem, message: AlertIncoming): Promise<AlertResponse> {
+  private async answerRunLimit(context: RequestContext, item: InboxTaskItem, message: AlertIncoming): Promise<AlertResponse> {
     const action = message.type === "ACTION" ? message.action : null;
     if (action !== ALLOW && action !== STOP) return { text: "Use the buttons under the alert to answer this one." };
     const approve = action === ALLOW;
@@ -101,4 +101,4 @@ export class AlertConversation {
   }
 }
 
-const taskKey = (item: InboxItem) => `${item.projectKey}-${item.taskNumber}`;
+const taskKey = (item: InboxTaskItem) => `${item.projectKey}-${item.taskNumber}`;

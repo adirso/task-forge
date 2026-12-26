@@ -1,11 +1,12 @@
 import { useState, type FormEvent, type ReactNode } from "react";
-import { CircleAlert, CircleHelp, CirclePause, Gauge, GitMerge, Inbox, ListChecks, Scale } from "lucide-react";
-import type { InboxItem, InboxItemType } from "@taskforge/contracts";
+import { CircleAlert, CircleHelp, CirclePause, Flag, Gauge, GitMerge, Inbox, ListChecks, Scale } from "lucide-react";
+import type { InboxItem, InboxItemType, InboxPhaseItem, InboxTaskItem } from "@taskforge/contracts";
 import { api, ApiError } from "../../lib/api";
-import { taskHref } from "../../lib/dashboardNav";
+import { projectBoardHref, taskHref } from "../../lib/dashboardNav";
 import { createRequestId } from "../../lib/inbox";
 import { formatAge } from "../../lib/runObservability";
 import { HoldActions, RunLimitDetails } from "../../components/HoldActions";
+import { PhaseSummaryPanel } from "./parts/PhaseSummaryPanel";
 import type { InboxPageProps } from "./types";
 import styles from "./InboxPage.module.css";
 
@@ -17,9 +18,10 @@ const typeMeta: Record<InboxItemType, { label: string; icon: ReactNode; tone: st
   RUN_LIMIT_REQUEST: { label: "Run limit", icon: <Gauge />, tone: styles.decision },
   TASK_STUCK: { label: "Stuck", icon: <CirclePause />, tone: styles.failed },
   FAILED_RUN: { label: "Failed run", icon: <CircleAlert />, tone: styles.failed },
+  PHASE_COMPLETE: { label: "Phase complete", icon: <Flag />, tone: styles.phase },
 };
 
-export function InboxPage({ items, loadFailed, onRefresh, onResolved }: InboxPageProps) {
+export function InboxPage({ items, loadFailed, onRefresh, onResolved, onPhaseStarted }: InboxPageProps) {
   return (
     <div className={styles.root}>
       <header className={styles.header}>
@@ -28,8 +30,10 @@ export function InboxPage({ items, loadFailed, onRefresh, onResolved }: InboxPag
       </header>
       {loadFailed && <div className={styles.loadError} role="alert">Could not refresh your inbox. <button type="button" onClick={onRefresh}>Try again</button></div>}
       {items === null ? !loadFailed && <p className={styles.loading}>Loading…</p>
-        : items.length === 0 ? <div className={styles.empty}><Inbox /><strong>Nothing needs you</strong><span>Agent questions, plans, merges, decisions and failed runs will appear here.</span></div>
-        : <div className={styles.list}>{items.map((item) => <InboxCard key={item.id} item={item} onRefresh={onRefresh} onResolved={onResolved} />)}</div>}
+        : items.length === 0 ? <div className={styles.empty}><Inbox /><strong>Nothing needs you</strong><span>Agent questions, plans, merges, decisions, failed runs and finished phases will appear here.</span></div>
+        : <div className={styles.list}>{items.map((item) => item.phase
+          ? <PhaseCard key={item.id} item={item} onRefresh={onRefresh} onStarted={() => { onResolved(item.id); onPhaseStarted(item.projectId); }} />
+          : <TaskCard key={item.id} item={item} onRefresh={onRefresh} onResolved={onResolved} />)}</div>}
     </div>
   );
 }
@@ -39,11 +43,35 @@ function formatWait(milliseconds: number) {
   return days >= 2 ? `${days}d` : formatAge(milliseconds);
 }
 
-function InboxCard({ item, onRefresh, onResolved }: { item: InboxItem } & Pick<InboxPageProps, "onRefresh" | "onResolved">) {
+function CardShell({ item, name, children }: { item: InboxItem; name: string; children: ReactNode }) {
+  const { label, icon, tone } = typeMeta[item.type];
+  return (
+    <article className={`${styles.card} ${tone ?? ""}`} aria-label={`${label}: ${name}`}>
+      <div className={styles.meta}>
+        <span className={styles.badge}>{icon}{label}</span>
+        <span className={styles.project}>{item.projectName}</span>
+        <time dateTime={item.waitingSince} title={new Date(item.waitingSince).toLocaleString()}>{formatWait(Date.now() - Date.parse(item.waitingSince))}</time>
+      </div>
+      {children}
+    </article>
+  );
+}
+
+function PhaseCard({ item, onRefresh, onStarted }: { item: InboxPhaseItem; onRefresh: () => void; onStarted: () => void }) {
+  const name = `${item.projectKey} Phase ${item.phase.number}`;
+  return (
+    <CardShell item={item} name={`${name} ${item.phase.goal}`}>
+      <a className={styles.task} href={projectBoardHref(window.location.href, item.projectKey)}><span>{name}</span>{item.phase.goal}</a>
+      <p className={styles.reason}>{item.reason}</p>
+      <PhaseSummaryPanel projectKey={item.projectKey} phase={item.phase} onStarted={onStarted} onFailed={onRefresh} />
+    </CardShell>
+  );
+}
+
+function TaskCard({ item, onRefresh, onResolved }: { item: InboxTaskItem } & Pick<InboxPageProps, "onRefresh" | "onResolved">) {
   const [answer, setAnswer] = useState("");
   const [sending, setSending] = useState(false);
   const [error, setError] = useState("");
-  const { label, icon, tone } = typeMeta[item.type];
   const taskKey = `${item.projectKey}-${item.taskNumber}`;
 
   async function submit(event: FormEvent) {
@@ -61,12 +89,7 @@ function InboxCard({ item, onRefresh, onResolved }: { item: InboxItem } & Pick<I
   }
 
   return (
-    <article className={`${styles.card} ${tone ?? ""}`} aria-label={`${label}: ${taskKey} ${item.taskTitle}`}>
-      <div className={styles.meta}>
-        <span className={styles.badge}>{icon}{label}</span>
-        <span className={styles.project}>{item.projectName}</span>
-        <time dateTime={item.waitingSince} title={new Date(item.waitingSince).toLocaleString()}>{formatWait(Date.now() - Date.parse(item.waitingSince))}</time>
-      </div>
+    <CardShell item={item} name={`${taskKey} ${item.taskTitle}`}>
       <a className={styles.task} href={taskHref(window.location.href, item.projectKey, item.taskNumber)}><span>{taskKey}</span>{item.taskTitle}</a>
       <p className={styles.reason}>{item.reason}</p>
       {item.detail && <p className={styles.detail}>{item.detail}</p>}
@@ -80,6 +103,6 @@ function InboxCard({ item, onRefresh, onResolved }: { item: InboxItem } & Pick<I
           <button type="submit" className="button button-primary" disabled={sending || !answer.trim()}>{sending ? "Sending…" : "Answer & resume"}</button>
         </form>
       )}
-    </article>
+    </CardShell>
   );
 }

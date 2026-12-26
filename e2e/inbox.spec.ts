@@ -100,6 +100,34 @@ test.describe("workspace browser smoke", () => {
   });
 });
 
+test.describe("workspace browser smoke", () => {
+  test("a finished phase shows a summary and lets the owner start the next one", async ({ page, request }) => {
+    const headers = { authorization: `Bearer ${await signIn(page)}` };
+    const send = async (method: string, url: string, data?: unknown) => {
+      const response = await request.fetch(`/api${url}`, { method, data, headers });
+      expect(response.ok(), `${method} ${url}: ${await response.text()}`).toBe(true);
+      return response.status() === 204 ? null : response.json();
+    };
+    const key = `PH${Date.now() % 1000000}`;
+    const { project } = await send("POST", "/projects", { key, name: `Phase QA ${key}`, description: "" });
+    await send("POST", `/projects/${project.id}/phases`, { number: 2, goal: "Launch week" });
+    const { task } = await send("POST", `/projects/${project.id}/tasks`, { title: "Last task", status: "TODO" });
+    const card = page.getByRole("article", { name: new RegExp(`Phase complete: ${key} Phase 1`) });
+    await page.goto("/?view=inbox");
+    await expect(page.getByRole("heading", { name: "Needs you" })).toBeVisible();
+    await expect(card).toHaveCount(0);
+    await send("PATCH", `/tasks/${task.id}`, { status: "DONE" });
+    await page.reload();
+    await expect(card).toContainText("Tasks shipped1");
+    await expect(card).toContainText("CostUnknown");
+    await card.getByRole("button", { name: "Start Phase 2" }).click();
+    await expect(card).toHaveCount(0);
+    const { phases } = await send("GET", `/projects/${project.id}/phases`);
+    expect(phases.find((phase: { isActive: boolean }) => phase.isActive).number).toBe(2);
+    await send("POST", `/projects/${project.id}/archive`);
+  });
+});
+
 test.describe("mobile workspace smoke", () => {
   test("inbox is reachable and usable at phone width", async ({ page, request }, testInfo) => {
     const fixture = await seedInbox(request, await signIn(page), "IM");
