@@ -44,7 +44,11 @@ test.describe("mobile workspace smoke", () => {
     const close = drawer.getByRole("button", { name: "Close navigation menu" });
     await expect(close).toBeFocused();
     expect(await unobstructed(drawer)).toBe(true);
-    for (const button of await drawer.getByRole("button").all()) expect(await unobstructed(button)).toBe(true);
+    // A long project list scrolls inside the drawer.
+    for (const button of await drawer.getByRole("button").all()) {
+      await button.scrollIntoViewIfNeeded();
+      expect(await unobstructed(button), (await button.getAttribute("aria-label")) ?? (await button.innerText())).toBe(true);
+    }
     await expectTouchTargets(drawer.getByRole("button"));
     await expect(drawer.locator("kbd")).toBeHidden();
 
