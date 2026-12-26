@@ -41,7 +41,7 @@ const createArchive = async (outputPath: string) => {
   await verifyBackup(outputPath);
 };
 const server = (settings: Partial<ConstructorParameters<typeof BackupScheduler>[1]> = {}, make = createArchive) =>
-  new BackupScheduler(createUnitOfWork(db), { directory: folder, keep: 2, includeSecrets: false, ...settings }, { createArchive: make, now, logger: { warn: (...entry) => { logs.push(entry); } } });
+  new BackupScheduler(createUnitOfWork(db), { directory: folder, keep: 2, includeSecrets: false, ...settings }, { verifyArchive: verifyBackup, createArchive: make, now, logger: { warn: (...entry) => { logs.push(entry); } } });
 const app = await buildApp({ alertChannel: channel });
 const alerts = new AlertDispatcher(createUnitOfWork(db), channel, () => "credential", { now });
 
@@ -115,6 +115,38 @@ test("it runs once a day, across restarts and servers", async () => {
   await Promise.all([server().tick(), server().tick()]);
   assert.equal(created, 2);
   assert.equal((await files()).length, 2);
+});
+
+test("restart reconciles a published archive after rollback before pruning with keep=1", async () => {
+  await server({ keep: 1 }).tick();
+  const [old] = await files();
+  clock += DAY;
+  const unit = createUnitOfWork(db);
+  let rolledBack = false;
+  const interrupted = new BackupScheduler({
+    run: (work) => unit.run(async (repositories) => {
+      const result = await work(repositories);
+      if (!rolledBack && (await files()).length === 2) {
+        rolledBack = true;
+        throw new Error("commit failed after rename");
+      }
+      return result;
+    }),
+  }, { directory: folder, keep: 1, includeSecrets: false }, { createArchive, verifyArchive: verifyBackup, now });
+  await interrupted.tick();
+  assert.ok(rolledBack);
+  const published = (await files()).find((name) => name !== old)!;
+  assert.ok(published.endsWith(".tar.gz"));
+  const tracked = () => unit.run(({ backupSchedule }) => backupSchedule.listFiles(folder));
+  assert.deepEqual(await tracked(), [old]);
+  clock += BACKUP_RETRY_MS;
+  await server({ keep: 1 }).tick();
+  await server({ keep: 1 }).tick();
+  assert.equal(created, 2);
+  assert.deepEqual(await files(), [published]);
+  assert.deepEqual(await tracked(), [published]);
+  assert.equal((await schedule()).lastFileName, published);
+  await verifyBackup(path.join(folder, published));
 });
 
 test("a server that stops mid-backup is replaced after its claim expires, and cannot finish late", async () => {

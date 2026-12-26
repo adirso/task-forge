@@ -275,6 +275,7 @@ export interface AlertSubscriptionEntity {
 }
 
 export interface BackupScheduleEntity {
+  pendingFileName: string | null;
   nextRunAt: string;
   /** The run that holds the claim. Still set after its server stopped mid-backup. */
   lockedBy: string | null;

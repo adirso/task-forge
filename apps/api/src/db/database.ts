@@ -984,6 +984,14 @@ export const migrations: readonly Migration[] = [
       await executor.run("CREATE INDEX idx_alert_deliveries_created ON alert_deliveries (created_at, id)", []);
     },
   },
+  {
+    version: "0045_pending_backup",
+    async up(executor, dialect) {
+      if (!(await hasColumn(executor, dialect, "backup_schedule", "pending_file_name"))) {
+        await executor.run("ALTER TABLE backup_schedule ADD COLUMN pending_file_name VARCHAR(120) NULL", []);
+      }
+    },
+  },
 ];
 
 async function validateMigrationLedger(adapter: Adapter, registry: readonly Migration[]) {

@@ -60,6 +60,7 @@ export async function buildApp(options: { startWebhookDispatcher?: boolean; forc
     logger: { warn: (details, message) => app.log.warn(details, message) },
   });
   const backupScheduler = new BackupScheduler(createUnitOfWork(db), { directory: config.backupDirectory, keep: config.backupKeep, includeSecrets: config.backupIncludeSecrets }, {
+    verifyArchive: verifyBackup,
     createArchive: async (outputPath) => {
       await createBackup({ outputPath, includeSecrets: config.backupIncludeSecrets });
       await verifyBackup(outputPath);

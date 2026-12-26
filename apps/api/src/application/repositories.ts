@@ -293,7 +293,7 @@ export interface AlertRepository {
 export interface BackupScheduleRepository {
   find(): Promise<BackupScheduleEntity | null>;
   /** Take the due backup so no other server makes it. False if it is not due or was taken. */
-  claim(owner: string, now: string, lockedUntil: string): Promise<boolean>;
+  claim(owner: string, now: string, lockedUntil: string, fileName: string): Promise<boolean>;
   /** These three return false when the owner no longer holds the claim. */
   renew(owner: string, lockedUntil: string): Promise<boolean>;
   succeed(owner: string, input: { startedAt: string; folder: string; fileName: string; fileSize: number; nextRunAt: string }): Promise<boolean>;

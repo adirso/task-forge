@@ -22,6 +22,7 @@ export interface BackupSettings { directory: string | null; keep: number; includ
 type Options = {
   /** Write a complete, checked archive to this path, or throw. */
   createArchive: (outputPath: string) => Promise<void>;
+  verifyArchive: (inputPath: string) => Promise<unknown>;
   now?: () => Date;
   logger?: { info?: (details: Record<string, unknown>, message: string) => void; warn?: (details: Record<string, unknown>, message: string) => void };
 };
@@ -66,8 +67,10 @@ export class BackupScheduler {
       const claim = await this.claim(owner, startedAt);
       if (!claim) return;
       // A server that stopped mid-backup leaves an incomplete file behind.
-      if (claim.abandonedBy) await this.removePartial(directory, claim.abandonedBy);
-      if (await this.backUp(directory, owner, startedAt)) await this.prune(directory);
+      if (claim.abandonedBy && /^[0-9a-f]{8}-/.test(claim.abandonedBy) && claim.recover) {
+        await fs.rm(this.partialPath(directory, claim.fileName, claim.abandonedBy), { force: true }).catch(() => undefined);
+      }
+      if (await this.backUp(directory, owner, startedAt, claim.fileName, claim.recover)) await this.prune(directory);
     } catch (error) {
       this.options.logger?.warn?.({ reason: describeBackupFailure(error) }, "Could not run the scheduled backup");
     }
@@ -78,28 +81,46 @@ export class BackupScheduler {
     return this.unitOfWork.run(async ({ backupSchedule }) => {
       const schedule = await backupSchedule.find();
       if (schedule && (schedule.nextRunAt > time || (schedule.lockedUntil && schedule.lockedUntil > time))) return null;
-      return await backupSchedule.claim(owner, time, this.after(now, BACKUP_LEASE_MS)) ? { abandonedBy: schedule?.lockedBy ?? null } : null;
+      const pending = schedule?.pendingFileName;
+      const stamp = time.replace(/\.\d+Z$/, "Z").replace(/[-:]/g, "");
+      const recover = Boolean(pending && FILE_NAME.test(pending));
+      const fileName = recover && pending ? pending : `taskforge-scheduled-${stamp}-${fileId(owner)}.tar.gz`;
+      if (!await backupSchedule.claim(owner, time, this.after(now, BACKUP_LEASE_MS), fileName)) return null;
+      return { abandonedBy: schedule?.lockedBy, fileName, recover };
     });
   }
 
-  private async backUp(directory: string, owner: string, startedAt: Date) {
-    const stamp = startedAt.toISOString().replace(/\.\d+Z$/, "Z").replace(/[-:]/g, "");
-    const fileName = `taskforge-scheduled-${stamp}-${fileId(owner)}.tar.gz`;
+  // A replacement server must never publish the previous writer's partial file.
+  private partialPath(directory: string, fileName: string, owner: string) {
+    return path.join(directory, `${fileName}.${fileId(owner)}${PARTIAL}`);
+  }
+
+  private async backUp(directory: string, owner: string, startedAt: Date, fileName: string, recover: boolean) {
     const target = path.join(directory, fileName);
-    // Written under another name, so a file with the final name is always complete.
-    const partial = `${target}${PARTIAL}`;
+    const partial = this.partialPath(directory, fileName, owner);
     const heartbeat = setInterval(() => {
       void this.unitOfWork.run(({ backupSchedule }) => backupSchedule.renew(owner, this.after(this.now(), BACKUP_LEASE_MS))).catch(() => undefined);
     }, BACKUP_LEASE_MS / 10);
     heartbeat.unref?.();
     try {
       await fs.mkdir(directory, { recursive: true, mode: 0o700 });
-      await this.options.createArchive(partial);
-      const { size } = await fs.stat(partial);
+      // Rename can survive a rolled-back transaction. Verify that exact file before
+      // recording success, even if several recovery attempts have failed.
+      const existing = recover ? await fs.lstat(target).catch((error: NodeJS.ErrnoException) => {
+        if (error.code !== "ENOENT") throw error;
+        return null;
+      }) : null;
+      if (existing) {
+        if (!existing.isFile() || (existing.mode & 0o077)) throw new Error("Invalid backup archive");
+        await this.options.verifyArchive(target);
+      } else {
+        await this.options.createArchive(partial);
+      }
+      const { size } = existing ?? await fs.stat(partial);
       // Renamed inside the transaction: the file appears only if this server still holds the claim.
       const saved = await this.unitOfWork.run(async ({ backupSchedule }) => {
         const recorded = await backupSchedule.succeed(owner, { startedAt: startedAt.toISOString(), folder: directory, fileName, fileSize: size, nextRunAt: this.after(startedAt, DAY_MS) });
-        if (recorded) await fs.rename(partial, target);
+        if (recorded && !existing) await fs.rename(partial, target);
         return recorded;
       });
       if (saved) this.options.logger?.info?.({ fileName, size }, "Scheduled backup created");
@@ -123,13 +144,6 @@ export class BackupScheduler {
       const administrators = (await users.list()).filter((user) => user.kind === "HUMAN" && user.role === "ADMIN" && !user.deactivatedAt);
       for (const { id } of administrators) await notifications.notify({ userId: id, type: "BACKUP_FAILED", title: "Scheduled backup failed", message: reason });
     });
-  }
-
-  private async removePartial(directory: string, owner: string) {
-    const ending = `-${fileId(owner)}.tar.gz${PARTIAL}`;
-    for (const entry of await fs.readdir(directory).catch(() => [])) {
-      if (entry.endsWith(ending) && FILE_NAME.test(entry.slice(0, -PARTIAL.length))) await fs.rm(path.join(directory, entry), { force: true }).catch(() => undefined);
-    }
   }
 
   /** Delete the oldest scheduled copies. Runs only after a new one is in place, and only touches recorded files. */

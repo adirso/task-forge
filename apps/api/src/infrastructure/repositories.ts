@@ -1050,18 +1050,19 @@ function createBackupScheduleRepository(db: DatabasePort): BackupScheduleReposit
     async find() {
       const row = await db.prepare("SELECT * FROM backup_schedule WHERE id = 'daily'").get();
       return row ? {
+        pendingFileName: nullableText(row.pending_file_name),
         nextRunAt: date(row.next_run_at), lockedBy: nullableText(row.locked_by), lockedUntil: nullableText(row.locked_until), lastSuccessAt: nullableText(row.last_success_at), lastFileName: nullableText(row.last_file_name),
         lastFileSize: row.last_file_size === null ? null : Number(row.last_file_size), lastError: nullableText(row.last_error), lastFailedAt: nullableText(row.last_failed_at), failingSince: nullableText(row.failing_since),
       } : null;
     },
-    async claim(owner, now, lockedUntil) {
-      const claimed = await db.prepare("UPDATE backup_schedule SET locked_by = ?, locked_until = ? WHERE id = 'daily' AND next_run_at <= ? AND (locked_until IS NULL OR locked_until <= ?)").run(owner, lockedUntil, now, now);
+    async claim(owner, now, lockedUntil, fileName) {
+      const claimed = await db.prepare("UPDATE backup_schedule SET pending_file_name = ?, locked_by = ?, locked_until = ? WHERE id = 'daily' AND next_run_at <= ? AND (locked_until IS NULL OR locked_until <= ?)").run(fileName, owner, lockedUntil, now, now);
       if (claimed.changes) return true;
-      return Boolean((await db.prepare("INSERT OR IGNORE INTO backup_schedule (id, next_run_at, locked_by, locked_until) VALUES ('daily', ?, ?, ?)").run(now, owner, lockedUntil)).changes);
+      return Boolean((await db.prepare("INSERT OR IGNORE INTO backup_schedule (id, next_run_at, locked_by, locked_until, pending_file_name) VALUES ('daily', ?, ?, ?, ?)").run(now, owner, lockedUntil, fileName)).changes);
     },
     async renew(owner, lockedUntil) { return Boolean((await db.prepare("UPDATE backup_schedule SET locked_until = ? WHERE id = 'daily' AND locked_by = ?").run(lockedUntil, owner)).changes); },
     async succeed(owner, input) {
-      const saved = await db.prepare(`UPDATE backup_schedule SET last_success_at = ?, last_file_name = ?, last_file_size = ?, failing_since = NULL, next_run_at = ?, ${release} WHERE id = 'daily' AND locked_by = ?`).run(input.startedAt, input.fileName, input.fileSize, input.nextRunAt, owner);
+      const saved = await db.prepare(`UPDATE backup_schedule SET pending_file_name = NULL, last_success_at = ?, last_file_name = ?, last_file_size = ?, failing_since = NULL, next_run_at = ?, ${release} WHERE id = 'daily' AND locked_by = ?`).run(input.startedAt, input.fileName, input.fileSize, input.nextRunAt, owner);
       if (!saved.changes) return false;
       await db.prepare("INSERT INTO scheduled_backup_files (file_name, folder, created_at) VALUES (?, ?, ?)").run(input.fileName, input.folder, input.startedAt);
       return true;
