@@ -98,13 +98,13 @@
 
 .fabArea {
   position: fixed;
-  bottom: 28px;
-  right: 28px;
+  bottom: calc(28px + var(--safe-bottom));
+  right: calc(28px + var(--safe-right));
   display: flex;
   flex-direction: column;
   align-items: flex-end;
   gap: 12px;
-  z-index: 1000;
+  z-index: var(--z-fab);
 }
 
 .fab {
@@ -247,7 +247,7 @@
 .mobileList {
   display: grid;
   gap: 12px;
-  padding: 14px 12px 120px;
+  padding: 14px 12px calc(120px + var(--safe-bottom));
 }
 
 .mobileItem {
@@ -262,16 +262,25 @@
 
   .fabArea {
     right: 12px;
-    bottom: 12px;
+    bottom: calc(12px + var(--safe-bottom));
     gap: 8px;
   }
 
   .fab,
   .fabReset {
+    min-height: 44px;
     border-radius: 14px;
   }
 
   .picker {
     width: min(92vw, 320px);
+  }
+
+  .pickerClose {
+    width: 44px;
+    height: 44px;
+    margin: -10px -12px -10px 0;
+    align-items: center;
+    justify-content: center;
   }
 }

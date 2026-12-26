@@ -2,7 +2,7 @@
   /* CSS Modules ownership hook; rules live in :global below */
 }
 
-:global(.project-modal) { width: min(560px, 100%); max-height: calc(100vh - 48px); border-radius: 12px; background: white; box-shadow: 0 24px 70px rgba(9,30,66,.3); animation: modal-in .16s ease-out; display: flex; flex-direction: column; overflow: hidden; padding: 0; }
+:global(.project-modal) { width: min(560px, 100%); max-height: calc(100dvh - 48px - var(--safe-y)); border-radius: 12px; background: white; box-shadow: 0 24px 70px rgba(9,30,66,.3); animation: modal-in .16s ease-out; display: flex; flex-direction: column; overflow: hidden; padding: 0; }
 :global(.project-modal.project-modal-wide) { width: min(960px, 100%); }
 :global(.project-modal > header) { display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 22px; }
 :global(.project-modal > header) { flex: 0 0 auto; align-items: center; gap: 16px; margin: 0; padding: 18px 25px 14px; border-bottom: 0; background: #fff; }

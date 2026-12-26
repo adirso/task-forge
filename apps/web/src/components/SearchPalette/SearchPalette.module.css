@@ -2,7 +2,7 @@
   /* CSS Modules ownership hook; rules live in :global below */
 }
 
-:global(.search-backdrop) { position: fixed; inset: 0; z-index: 180; background: rgba(9,30,66,.43); backdrop-filter: blur(3px); display: flex; justify-content: center; align-items: flex-start; padding: 10vh 22px 30px; }
+:global(.search-backdrop) { position: fixed; inset: 0; z-index: var(--z-search); background: rgba(9,30,66,.43); backdrop-filter: blur(3px); display: flex; justify-content: center; align-items: flex-start; padding: 10vh 22px 30px; }
 :global(.search-palette) { width: min(700px, 100%); max-height: min(680px, 80vh); background: white; border-radius: 13px; box-shadow: 0 28px 80px rgba(9,30,66,.32); overflow: hidden; display: flex; flex-direction: column; animation: modal-in .15s ease-out; }
 :global(.search-palette > header) { height: 64px; display: flex; align-items: center; gap: 12px; padding: 0 17px; border-bottom: 1px solid #dfe1e6; color: #6554c0; }
 :global(.search-palette > header > svg) { width: 21px; }
@@ -34,15 +34,15 @@
 :global(.search-palette > footer span) { display: flex; align-items: center; gap: 4px; }
 
 @media (max-width: 650px) {
-  :global(.search-backdrop) { padding: 12px; }
+  :global(.search-backdrop) { padding: calc(12px + var(--safe-top)) 12px calc(12px + var(--safe-bottom)); }
 
-:global(.search-palette) { max-height: calc(100vh - 24px); }
+:global(.search-palette) { max-height: calc(100dvh - 24px - var(--safe-y)); }
 
 :global(.search-palette > header) { padding-inline: 13px; }
 
 :global(.search-palette > header kbd) { display: none; }
 
-:global(.search-palette > header button) { display: grid; }
+:global(.search-palette > header button) { display: grid; place-items: center; flex: 0 0 44px; height: 44px; margin-right: -8px; padding: 0; }
 
 :global(.search-palette > footer) { display: none; }
 }

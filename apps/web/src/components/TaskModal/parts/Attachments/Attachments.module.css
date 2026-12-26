@@ -79,7 +79,7 @@ button.icon {
 .backdrop {
   position: fixed;
   inset: 0;
-  z-index: 300;
+  z-index: var(--z-preview);
   display: grid;
   place-items: center;
   padding: 24px;
@@ -182,7 +182,7 @@ button.icon {
 }
 @media (max-width: 640px) {
   .backdrop {
-    padding: 8px;
+    padding: calc(8px + var(--safe-top)) 8px calc(8px + var(--safe-bottom));
   }
   .stage {
     padding: 8px 44px;

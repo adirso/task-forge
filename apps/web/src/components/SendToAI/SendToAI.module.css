@@ -1,12 +1,12 @@
 .backdrop {
-  z-index: 130;
+  z-index: var(--z-modal-nested);
   background: rgba(9, 30, 66, 0.56);
   backdrop-filter: blur(3px);
 }
 
 .dialog {
   width: min(760px, 100%);
-  max-height: calc(100vh - 48px);
+  max-height: calc(100dvh - 48px - var(--safe-y));
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -250,7 +250,7 @@
 
 @media (max-width: 900px) {
   .dialog {
-    max-height: calc(100vh - 20px);
+    max-height: calc(100dvh - 20px - var(--safe-y));
   }
 
   .dialog > header {

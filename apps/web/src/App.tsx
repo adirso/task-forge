@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type SetStateAction } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type SetStateAction } from "react";
 import { phaseBranchName, type AuthResponse, type InboxItem, type Notification, type Phase, type Project, type Tag, type Task, type TaskCreate, type TaskPriority, type TaskSearchResult, type TaskStatus, type User } from "@taskforge/contracts";
 import { Archive, BarChart3, Bell, Filter, Flag, Inbox, Kanban, LayoutList, Link2, Menu, Search, Settings, Tag as TagIcon, X, Zap } from "lucide-react";
 import { api, ApiError, SIGNED_OUT_EVENT } from "./lib/api";
@@ -82,6 +82,7 @@ export default function App() {
   const [showMembersModal, setShowMembersModal] = useState(false);
   const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
   const [showMobileNav, setShowMobileNav] = useState(false);
+  const mobileMenuButton = useRef<HTMLButtonElement>(null);
   const [showMobileFilters, setShowMobileFilters] = useState(false);
   const [phaseMergeDraft, setPhaseMergeDraft] = useState<{ phaseNumber: number; sourceBranch: string; title: string; body: string; compareUrl: string } | null>(null);
 
@@ -163,13 +164,25 @@ export default function App() {
   useEffect(() => {
     function handleShortcut(event: KeyboardEvent) {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
-        event.preventDefault(); setShowSearch(true);
+        event.preventDefault(); setShowMobileNav(false); setShowSearch(true);
       }
       if (event.key === "Escape") setShowSearch(false);
     }
     window.addEventListener("keydown", handleShortcut);
     return () => window.removeEventListener("keydown", handleShortcut);
   }, []);
+
+  const closeMobileNav = useCallback(() => {
+    setShowMobileNav(false);
+    mobileMenuButton.current?.focus();
+  }, []);
+
+  useEffect(() => {
+    if (!showMobileNav) return;
+    function closeOnEscape(event: KeyboardEvent) { if (event.key === "Escape") closeMobileNav(); }
+    window.addEventListener("keydown", closeOnEscape);
+    return () => window.removeEventListener("keydown", closeOnEscape);
+  }, [showMobileNav, closeMobileNav]);
 
   useEffect(() => {
     document.documentElement.dataset.textSize = textSize;
@@ -406,15 +419,15 @@ export default function App() {
   return (
     <div className={`app-shell ${styles.root}`}>
       <Sidebar projects={projects} archivedProjects={archivedProjects} showArchived={showArchived} onToggleArchived={() => setShowArchived((shown) => !shown)} currentId={showSettings || showInbox ? null : currentProject?.id ?? null} user={user} unreadCount={notifications.filter((item) => !item.readAt).length} inboxCount={inboxItems?.length ?? 0} inboxActive={showInbox && !showSettings} onInbox={openInbox} settingsActive={showSettings} dashboardActive={!showSettings && !showInbox && !currentProject} onSearch={() => setShowSearch(true)} onNotifications={() => setShowNotifications((shown) => !shown)} onSettings={() => { setSelectedTask(null); setShowSettings(true); }} onSelect={(id) => { leaveWorkspacePages(); setSelectedTask(null); loadProject(id).catch(() => flash("Could not load project")); }} onCreate={() => { leaveWorkspacePages(); setShowProjectModal(true); }} onLogout={() => setShowLogoutConfirm(true)} onReorder={(projectIds) => reorderProjects(projectIds).catch(() => undefined)} onHome={() => { leaveWorkspacePages(); setCurrentProject(null); setSelectedTask(null); }} />
-      {showMobileNav && <button className="mobile-nav-scrim" type="button" aria-label="Close navigation menu" onClick={() => setShowMobileNav(false)} />}
-      <Sidebar className={`mobile-sidebar${showMobileNav ? " mobile-open" : ""}`} onNavigate={() => setShowMobileNav(false)} projects={projects} archivedProjects={archivedProjects} showArchived={showArchived} onToggleArchived={() => setShowArchived((shown) => !shown)} currentId={showSettings || showInbox ? null : currentProject?.id ?? null} user={user} unreadCount={notifications.filter((item) => !item.readAt).length} inboxCount={inboxItems?.length ?? 0} inboxActive={showInbox && !showSettings} onInbox={openInbox} settingsActive={showSettings} dashboardActive={!showSettings && !showInbox && !currentProject} onSearch={() => setShowSearch(true)} onNotifications={() => setShowNotifications((shown) => !shown)} onSettings={() => { setSelectedTask(null); setShowSettings(true); }} onSelect={(id) => { leaveWorkspacePages(); setSelectedTask(null); loadProject(id).catch(() => flash("Could not load project")); }} onCreate={() => { leaveWorkspacePages(); setShowProjectModal(true); }} onLogout={() => setShowLogoutConfirm(true)} onReorder={(projectIds) => reorderProjects(projectIds).catch(() => undefined)} onHome={() => { leaveWorkspacePages(); setCurrentProject(null); setSelectedTask(null); }} />
+      {showMobileNav && <button className="mobile-nav-scrim" type="button" tabIndex={-1} aria-hidden="true" onClick={closeMobileNav} />}
+      <Sidebar className="mobile-sidebar" drawer={{ open: showMobileNav, onClose: closeMobileNav }} onNavigate={() => setShowMobileNav(false)} projects={projects} archivedProjects={archivedProjects} showArchived={showArchived} onToggleArchived={() => setShowArchived((shown) => !shown)} currentId={showSettings || showInbox ? null : currentProject?.id ?? null} user={user} unreadCount={notifications.filter((item) => !item.readAt).length} inboxCount={inboxItems?.length ?? 0} inboxActive={showInbox && !showSettings} onInbox={openInbox} settingsActive={showSettings} dashboardActive={!showSettings && !showInbox && !currentProject} onSearch={() => setShowSearch(true)} onNotifications={() => setShowNotifications((shown) => !shown)} onSettings={() => { setSelectedTask(null); setShowSettings(true); }} onSelect={(id) => { leaveWorkspacePages(); setSelectedTask(null); loadProject(id).catch(() => flash("Could not load project")); }} onCreate={() => { leaveWorkspacePages(); setShowProjectModal(true); }} onLogout={() => setShowLogoutConfirm(true)} onReorder={(projectIds) => reorderProjects(projectIds).catch(() => undefined)} onHome={() => { leaveWorkspacePages(); setCurrentProject(null); setSelectedTask(null); }} />
       <main className="workspace">
         <header className="mobile-topbar">
-          <button type="button" className="mobile-topbar-menu" aria-label="Open navigation menu" onClick={() => setShowMobileNav(true)}><Menu /></button>
+          <button type="button" ref={mobileMenuButton} className="mobile-topbar-menu" aria-label="Open navigation menu" aria-expanded={showMobileNav} onClick={() => setShowMobileNav(true)}><Menu /></button>
           <strong>TaskForge</strong>
           <div>
             <button type="button" className="mobile-topbar-icon" aria-label="Search" onClick={() => setShowSearch(true)}><Search /></button>
-            <button type="button" className="mobile-topbar-icon" aria-label={`Needs you${inboxItems?.length ? `, ${inboxItems.length} waiting` : ""}`} onClick={openInbox}><Inbox />{Boolean(inboxItems?.length) && <i>{inboxItems!.length}</i>}</button>
+            <button type="button" className={`mobile-topbar-icon${showInbox && !showSettings ? " active" : ""}`} aria-current={showInbox && !showSettings ? "page" : undefined} aria-label={`Needs you${inboxItems?.length ? `, ${inboxItems.length} waiting` : ""}`} onClick={openInbox}><Inbox />{Boolean(inboxItems?.length) && <i>{inboxItems!.length > 99 ? "99+" : inboxItems!.length}</i>}</button>
             <button type="button" className="mobile-topbar-icon" aria-label="Notifications" onClick={() => setShowNotifications(true)}><Bell />{notifications.some((item) => !item.readAt) && <i>{notifications.filter((item) => !item.readAt).length}</i>}</button>
           </div>
         </header>

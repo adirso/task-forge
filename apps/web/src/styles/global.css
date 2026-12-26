@@ -11,6 +11,27 @@
   --purple: #6554c0;
   --purple-dark: #5243aa;
   --sidebar: #111827;
+
+  /* Page-level stacking order, lowest first. Every fixed or overlay surface takes its layer from here. */
+  --z-sidebar: 20;
+  --z-fab: 30;
+  --z-topbar: 35;
+  --z-dropdown: 40;
+  --z-nav-scrim: 50;
+  --z-nav-drawer: 60;
+  --z-notification-scrim: 69;
+  --z-notification-panel: 70;
+  --z-modal: 100;
+  --z-modal-nested: 130;
+  --z-toast: 150;
+  --z-search: 180;
+  --z-preview: 300;
+
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-left: env(safe-area-inset-left, 0px);
+  --safe-y: calc(var(--safe-top) + var(--safe-bottom));
 }
 
 * { box-sizing: border-box; }
@@ -52,7 +73,7 @@ html[data-text-size="large"] body { zoom: 1.08; }
 .tone-slate { color: #505f79; background: #ebecf0; }.tone-teal { color: #006b7a; background: #e6fcff; }.tone-blue { color: #0052cc; background: #deebff; }.tone-indigo { color: #253b80; background: #e9edff; }.tone-purple { color: #403294; background: #eae6ff; }.tone-orange { color: #8f4700; background: #fff1e0; }.tone-amber { color: #974f0c; background: #fff0d3; }.tone-green { color: #006644; background: #e3fcef; }.tone-red { color: #bf2600; background: #ffebe6; }
 .muted { color: #a5adba; }
 
-.modal-backdrop { position: fixed; inset: 0; z-index: 100; background: rgba(9,30,66,.48); backdrop-filter: blur(2px); display: grid; place-items: center; padding: 24px; overflow: hidden; overscroll-behavior: none; }
+.modal-backdrop { position: fixed; inset: 0; z-index: var(--z-modal); background: rgba(9,30,66,.48); backdrop-filter: blur(2px); display: grid; place-items: center; padding: 24px; overflow: hidden; overscroll-behavior: none; }
 @keyframes modal-in { from { opacity: 0; transform: translateY(8px) scale(.985); } }
 .modal-kicker { color: #6554c0; font-weight: 700; font-size: 10px; text-transform: uppercase; letter-spacing: .07em; }
 .icon-button { width: 32px; height: 32px; border-radius: 6px; border: 0; background: transparent; display: grid; place-items: center; color: #6b778c; }
@@ -69,5 +90,9 @@ html[data-text-size="large"] body { zoom: 1.08; }
 @keyframes spin { to { transform: rotate(360deg); } }
 
 @media (max-width: 650px) {
-  .modal-backdrop { padding: 10px; }
+  .modal-backdrop { padding: calc(10px + var(--safe-top)) 10px calc(10px + var(--safe-bottom)); }
+  .button { min-height: 44px; }
+  .icon-button { width: 44px; height: 44px; }
+  /* iOS zooms the page when a focused field is smaller than 16px. !important outranks every module's own field size. */
+  input:not([type="checkbox"], [type="radio"], [type="color"]), textarea, select { font-size: 16px !important; }
 }

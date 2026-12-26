@@ -2,7 +2,7 @@
   /* CSS Modules ownership hook; rules live in :global below */
 }
 
-:global(.phase-merge-modal) { width: min(680px, 100%); max-height: calc(100vh - 48px); display: flex; flex-direction: column; overflow: hidden; border-radius: 12px; background: white; box-shadow: 0 24px 70px rgba(9,30,66,.3); animation: modal-in .16s ease-out; }
+:global(.phase-merge-modal) { width: min(680px, 100%); max-height: calc(100dvh - 48px - var(--safe-y)); display: flex; flex-direction: column; overflow: hidden; border-radius: 12px; background: white; box-shadow: 0 24px 70px rgba(9,30,66,.3); animation: modal-in .16s ease-out; }
 :global(.phase-merge-modal > header) { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; padding: 22px 25px 16px; }
 :global(.phase-merge-modal h2) { margin: 4px 0 0; color: #172b4d; font-size: 22px; }
 :global(.phase-merge-modal-body) { min-height: 0; overflow: auto; padding: 0 25px 20px; display: grid; gap: 15px; }
@@ -21,7 +21,7 @@
 :global(.phase-merge-modal > footer) { display: flex; justify-content: flex-end; gap: 8px; border-top: 1px solid #ebecf0; padding: 14px 25px 16px; }
 
 @media (max-width: 650px) {
-  :global(.phase-merge-modal) { max-height: calc(100vh - 20px); }
+  :global(.phase-merge-modal) { max-height: calc(100dvh - 20px - var(--safe-y)); }
 
 :global(.phase-merge-modal > header), :global(.phase-merge-modal-body) { padding-left: 16px; padding-right: 16px; }
 

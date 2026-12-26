@@ -1,4 +1,4 @@
-.page { min-height: 100vh; display: grid; place-items: center; padding: 28px 22px; background: #fbfbfd; }
+.page { min-height: 100vh; min-height: 100dvh; display: grid; place-items: center; padding: 28px 22px; background: #fbfbfd; }
 .card { width: min(400px, 100%); display: grid; gap: 18px; }
 .brand { display: flex; align-items: center; gap: 9px; margin-bottom: 14px; color: #172b4d; font-weight: 750; }
 .card h1 { margin: 0; color: #172b4d; font-size: 27px; letter-spacing: -0.7px; }
@@ -8,3 +8,9 @@
 .card input:not([hidden]) { width: 100%; height: 44px; border: 1px solid #dfe1e6; border-radius: 6px; background: white; color: #172b4d; outline: none; padding: 10px 11px; font-size: 13px; }
 .card input:focus { border-color: #8777d9; box-shadow: 0 0 0 3px rgba(101, 84, 192, 0.1); }
 .card > button { height: 44px; justify-content: center; }
+
+@media (max-width: 650px) {
+  .page { padding-block: calc(28px + var(--safe-top)) calc(28px + var(--safe-bottom)); }
+  /* 16px stops iOS from zooming the page when a field is focused. */
+  .card input:not([hidden]) { font-size: 16px; }
+}

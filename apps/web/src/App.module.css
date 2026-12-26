@@ -4,7 +4,7 @@
 
 :global(.automations-hidden) { display: none; }
 
-:global(.app-shell) { height: 100vh; height: 100dvh; display: flex; overflow: hidden; background: #f7f8fa; }
+:global(.app-shell) { height: 100vh; height: 100dvh; padding-inline: var(--safe-left) var(--safe-right); display: flex; overflow: hidden; background: #f7f8fa; }
 :global(.mobile-nav-scrim), :global(.mobile-topbar) { display: none; }
 
 :global(.workspace) { margin-left: 244px; width: calc(100% - 244px); height: 100%; display: flex; flex-direction: column; overflow: hidden; }
@@ -53,7 +53,7 @@
 :global(.mobile-filter-toggle) { display: none; }
 :global(.content-area) { flex: 1; min-height: 0; padding: 19px 24px 25px 30px; overflow: auto; }
 
-:global(.toast) { position: fixed; z-index: 150; left: 50%; bottom: 24px; transform: translateX(-50%); background: #172b4d; color: white; padding: 10px 16px; border-radius: 7px; font-size: 11px; box-shadow: 0 10px 30px rgba(9,30,66,.24); animation: toast-in .18s ease-out; }
+:global(.toast) { position: fixed; z-index: var(--z-toast); left: 50%; bottom: calc(24px + var(--safe-bottom)); transform: translateX(-50%); background: #172b4d; color: white; padding: 10px 16px; border-radius: 7px; font-size: 11px; box-shadow: 0 10px 30px rgba(9,30,66,.24); animation: toast-in .18s ease-out; }
 @keyframes toast-in { from { opacity: 0; transform: translate(-50%, 7px); } }
 :global(.loading-screen) { min-height: 100vh; display: flex; align-items: center; justify-content: center; gap: 10px; color: #6b778c; font-size: 12px; }
 :global(.loading-mark) { width: 18px; height: 18px; border-radius: 50%; border: 2px solid #dfe1e6; border-top-color: #6554c0; animation: spin .7s linear infinite; }
@@ -66,13 +66,14 @@
 
 @media (max-width: 650px) {
   :global(.workspace) { margin-left: 0; width: 100%; }
-  :global(.mobile-topbar) { position: sticky; top: 0; z-index: 35; height: 56px; display: flex; align-items: center; justify-content: space-between; gap: 10px; background: #111827; color: #e8edf6; padding: 0 12px; border-bottom: 1px solid #293449; }
+  :global(.mobile-topbar) { position: sticky; top: 0; z-index: var(--z-topbar); flex: 0 0 auto; height: calc(56px + var(--safe-top)); display: flex; align-items: center; justify-content: space-between; gap: 10px; background: #111827; color: #e8edf6; padding: var(--safe-top) 12px 0; border-bottom: 1px solid #293449; }
   :global(.mobile-topbar strong) { font-size: 15px; letter-spacing: -.2px; }
   :global(.mobile-topbar > div) { display: flex; align-items: center; gap: 6px; }
-  :global(.mobile-topbar-menu), :global(.mobile-topbar-icon) { position: relative; width: 34px; height: 34px; border: 1px solid #334155; border-radius: 8px; background: #1f2937; color: #dbe4f3; display: grid; place-items: center; }
-  :global(.mobile-topbar-menu svg), :global(.mobile-topbar-icon svg) { width: 16px; }
-  :global(.mobile-topbar-icon i) { position: absolute; top: -5px; right: -5px; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 999px; background: #de350b; color: white; display: grid; place-items: center; font-style: normal; font-weight: 700; font-size: 9px; line-height: 1; }
-  :global(.mobile-nav-scrim) { display: block; position: fixed; inset: 0; z-index: 29; border: 0; background: rgba(9,30,66,.45); }
+  :global(.mobile-topbar-menu), :global(.mobile-topbar-icon) { position: relative; width: 44px; height: 44px; padding: 0; border: 1px solid #334155; border-radius: 8px; background: #1f2937; color: #dbe4f3; display: grid; place-items: center; }
+  :global(.mobile-topbar-menu svg), :global(.mobile-topbar-icon svg) { width: 18px; }
+  :global(.mobile-topbar-icon.active) { border-color: #8777d9; background: #5243aa; color: white; }
+  :global(.mobile-topbar-icon i) { position: absolute; top: 3px; right: 3px; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 999px; background: #de350b; color: white; display: grid; place-items: center; font-style: normal; font-weight: 700; font-size: 9px; line-height: 1; }
+  :global(.mobile-nav-scrim) { display: block; position: fixed; inset: 0; z-index: var(--z-nav-scrim); border: 0; background: rgba(9,30,66,.45); }
   :global(.project-header) { padding: 14px 12px 0; }
   :global(.breadcrumbs) { margin-bottom: 10px; }
   :global(.project-title-row) { align-items: flex-start; flex-direction: column; gap: 10px; }
@@ -88,9 +89,13 @@
   :global(.mobile-notification-button svg), :global(.mobile-search-button svg), :global(.mobile-settings-button svg) { width: 15px; }
   :global(.mobile-notification-button i) { position: absolute; top: -5px; right: -5px; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 999px; background: #de350b; color: white; display: grid; place-items: center; font-style: normal; font-weight: 700; font-size: 9px; line-height: 1; font-variant-numeric: tabular-nums; }
   :global(.content-toolbar) { padding: 10px 12px; flex-wrap: wrap; }
-  :global(.search-field) { width: 100%; }
+  :global(.search-field) { width: 100%; height: 44px; }
+  :global(.search-field button) { width: 44px; height: 42px; margin-right: -10px; place-items: center; }
+  :global(.estimate-filter) { height: 44px; }
+  :global(.estimate-filter input[type="number"]) { width: 56px; }
+  :global(.clear-filters) { height: 44px; padding: 0 12px; }
   :global(.toolbar-spacer) { display: none; }
-  :global(.mobile-filter-toggle) { display: inline-flex; align-items: center; gap: 6px; height: 34px; padding: 0 10px; border: 1px solid #dfe1e6; border-radius: 6px; background: white; color: #42526e; font-size: 12px; font-weight: 650; }
+  :global(.mobile-filter-toggle) { display: inline-flex; align-items: center; gap: 6px; height: 44px; padding: 0 12px; border: 1px solid #dfe1e6; border-radius: 6px; background: white; color: #42526e; font-size: 12px; font-weight: 650; }
   :global(.mobile-filter-toggle svg) { width: 13px; }
   :global(.mobile-filter-toggle i) { min-width: 16px; height: 16px; border-radius: 999px; background: #efecff; color: #5243aa; display: grid; place-items: center; font-style: normal; font-size: 9px; font-weight: 700; padding: 0 4px; }
   :global(.mobile-filter-toggle.open) { border-color: #8777d9; background: #f8f7ff; color: #403294; }
@@ -99,7 +104,7 @@
   :global(.toolbar-filters.open .estimate-filter) { grid-column: 1 / -1; }
   :global(.toolbar-filters.open .clear-filters) { justify-self: end; }
   :global(.task-total) { margin-left: auto; }
-  :global(.content-area) { padding: 14px 12px; }
+  :global(.content-area) { padding: 14px 12px calc(14px + var(--safe-bottom)); }
   :global(.project-tabs) { overflow-x: auto; scrollbar-width: thin; }
   :global(.project-tabs button), :global(.project-tabs a) { flex: 0 0 auto; }
 }
