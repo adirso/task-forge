@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, type SetStateAction } from "react";
 import { phaseBranchName, type AuthResponse, type InboxItem, type Notification, type Phase, type Project, type Tag, type Task, type TaskCreate, type TaskPriority, type TaskSearchResult, type TaskStatus, type User } from "@taskforge/contracts";
 import { Archive, BarChart3, Bell, Filter, Flag, Inbox, Kanban, LayoutList, Link2, Menu, Search, Settings, Tag as TagIcon, X, Zap } from "lucide-react";
 import { api, ApiError, SIGNED_OUT_EVENT } from "./lib/api";
@@ -20,6 +20,7 @@ import { ProjectDeleteModal } from "./components/ProjectDeleteModal";
 import { ProjectArchiveModal } from "./components/ProjectArchiveModal";
 import { ProjectMembersModal } from "./components/ProjectMembersModal";
 import { ManagementBadge } from "./components/ManagementBadge";
+import { useLiveTasks } from "./lib/useLiveTasks";
 import { useManagementStatus } from "./lib/useManagementStatus";
 import { ProjectHeaderActions } from "./components/ProjectHeaderActions";
 import { LogoutConfirmModal } from "./components/LogoutConfirmModal";
@@ -84,19 +85,24 @@ export default function App() {
   const [showMobileFilters, setShowMobileFilters] = useState(false);
   const [phaseMergeDraft, setPhaseMergeDraft] = useState<{ phaseNumber: number; sourceBranch: string; title: string; body: string; compareUrl: string } | null>(null);
 
+  const showsTasks = (view === "board" || view === "list") && !showSettings && !showInbox;
+  const liveTasks = useLiveTasks(showsTasks ? currentProject?.id ?? null : null, (data) => { setTasks(data.tasks); setPhases(data.phases); });
+  /** Every change made here goes through this, so a refresh that started earlier cannot undo it. */
+  const changeTasks = useCallback((next: SetStateAction<Task[]>) => { liveTasks.discard(); setTasks(next); }, [liveTasks]);
+
   function applyProjectMembers(updated: Project) {
     if (currentProject?.id !== updated.id) return;
     const memberIds = new Set(updated.members?.map((member) => member.id) ?? []);
     setCurrentProject(updated);
-    setTasks((items) => items.map((task) => task.assigneeId && !memberIds.has(task.assigneeId) ? { ...task, assigneeId: null, assignee: null } : task));
+    changeTasks((items) => items.map((task) => task.assigneeId && !memberIds.has(task.assigneeId) ? { ...task, assigneeId: null, assignee: null } : task));
   }
 
-  const loadProject = useCallback(async (id: string, phaseRef?: string | null) => {
+  const loadProject = useCallback((id: string, phaseRef?: string | null) => liveTasks.during(async () => {
     const [{ project }, taskData, phaseData, tagData] = await Promise.all([api.project(id), api.tasks(id), api.phases(id), api.tags(id)]);
-    setCurrentProject(project); setTasks(taskData.tasks); setPhases(phaseData.phases); setTags(tagData.tags); setTagFilter([]);
+    setCurrentProject(project); changeTasks(taskData.tasks); setPhases(phaseData.phases); setTags(tagData.tags); setTagFilter([]);
     setBoardPhaseId(resolveBoardPhase(phaseData.phases, phaseRef)?.id ?? null);
     return { project, tasks: taskData.tasks, phases: phaseData.phases };
-  }, []);
+  }), [liveTasks, changeTasks]);
 
   const applyInbox = useMemo(() => createLatestOnly<InboxItem[]>(setInboxItems), []);
   const refreshInbox = useCallback(() => applyInbox(async () => (await api.inbox()).items)
@@ -266,22 +272,22 @@ export default function App() {
   async function saveTask(input: TaskCreate) {
     if (!currentProject) return;
     if (selectedTask) {
-      const { task } = await api.updateTask(selectedTask.id, input); setTasks((items) => items.map((item) => item.id === task.id ? task : item)); flash("Task updated");
+      const { task } = await api.updateTask(selectedTask.id, input); changeTasks((items) => items.map((item) => item.id === task.id ? task : item)); flash("Task updated");
     } else {
-      const { task } = await api.createTask(currentProject.id, input); setTasks((items) => [...items, task]); flash("Task created");
+      const { task } = await api.createTask(currentProject.id, input); changeTasks((items) => [...items, task]); flash("Task created");
     }
     const [phaseData, tagData] = await Promise.all([api.phases(currentProject.id), api.tags(currentProject.id)]); setPhases(phaseData.phases); setTags(tagData.tags);
   }
   async function moveTask(id: string, status: TaskStatus) {
     const existing = tasks.find((task) => task.id === id); if (!existing || existing.status === status) return;
-    setTasks((items) => items.map((task) => task.id === id ? { ...task, status } : task));
-    try { const { task } = await api.updateTask(id, { status }); setTasks((items) => items.map((item) => item.id === id ? task : item)); }
-    catch { setTasks((items) => items.map((task) => task.id === id ? existing : task)); flash("Could not move task"); }
+    changeTasks((items) => items.map((task) => task.id === id ? { ...task, status } : task));
+    try { const { task } = await api.updateTask(id, { status }); changeTasks((items) => items.map((item) => item.id === id ? task : item)); }
+    catch { changeTasks((items) => items.map((task) => task.id === id ? existing : task)); flash("Could not move task"); }
   }
   async function refreshTasksAfterPlan() {
     if (!currentProject) return;
     const [taskData, phaseData] = await Promise.all([api.tasks(currentProject.id), api.phases(currentProject.id)]);
-    setTasks(taskData.tasks);
+    changeTasks(taskData.tasks);
     setPhases(phaseData.phases);
   }
   async function mergeActivePhase() {
@@ -298,7 +304,7 @@ export default function App() {
   }
   async function deleteSelected() {
     if (!selectedTask || !window.confirm(`Delete ${currentProject?.key}-${selectedTask.number} and any subtasks?`)) return;
-    await api.deleteTask(selectedTask.id); setTasks((items) => items.filter((item) => item.id !== selectedTask.id && item.parentId !== selectedTask.id));
+    await api.deleteTask(selectedTask.id); changeTasks((items) => items.filter((item) => item.id !== selectedTask.id && item.parentId !== selectedTask.id));
     if (currentProject) setPhases((await api.phases(currentProject.id)).phases);
     setSelectedTask(null); flash("Task deleted");
   }
@@ -357,7 +363,7 @@ export default function App() {
     if (!currentProject) return;
     await api.deleteProject(currentProject.id);
     const remaining = projects.filter((project) => project.id !== currentProject.id);
-    setProjects(remaining); setArchivedProjects((items) => items.filter((project) => project.id !== currentProject.id)); setCurrentProject(null); setTasks([]); setPhases([]); setTags([]); setSelectedTask(null); setShowDeleteProject(false);
+    setProjects(remaining); setArchivedProjects((items) => items.filter((project) => project.id !== currentProject.id)); setCurrentProject(null); changeTasks([]); setPhases([]); setTags([]); setSelectedTask(null); setShowDeleteProject(false);
     if (remaining[0]) await loadProject(remaining[0].id);
     else {
       const url = new URL(window.location.href); url.searchParams.delete("project"); url.searchParams.delete("task"); url.searchParams.delete("view"); window.history.replaceState({}, "", url);
@@ -407,7 +413,7 @@ export default function App() {
             <button type="button" className="mobile-topbar-icon" aria-label="Notifications" onClick={() => setShowNotifications(true)}><Bell />{notifications.some((item) => !item.readAt) && <i>{notifications.filter((item) => !item.readAt).length}</i>}</button>
           </div>
         </header>
-        {showSettings ? <SettingsPage user={user} users={allUsers} defaultView={localStorage.getItem("taskforge_default_view") === "list" ? "list" : "board"} textSize={textSize} onUserUpdated={(updated) => { setUser(updated); setAllUsers((items) => items.map((item) => item.id === updated.id ? updated : item)); }} onAgentCreated={(created) => setAllUsers((items) => [...items, created])} onAgentUpdated={(updated) => { setAllUsers((items) => items.map((item) => item.id === updated.id ? updated : item)); setTasks((items) => items.map((task) => task.assigneeId === updated.id ? { ...task, assignee: updated } : task)); }} onUsersChanged={refreshUsers} onAgentDeleted={(id) => setAllUsers((items) => items.filter((item) => item.id !== id))} onDefaultViewChange={changeDefaultView} onTextSizeChange={changeTextSize} /> : showInbox ? <InboxPage items={inboxItems} loadFailed={inboxFailed} onRefresh={() => { void refreshInbox(); }} onResolved={(id) => { setInboxItems((items) => items?.filter((item) => item.id !== id) ?? null); void refreshInbox(); }} onPhaseStarted={(projectId) => { flash("Phase started"); if (currentProject?.id === projectId) loadProject(projectId).catch(() => undefined); }} /> : currentProject ? <>
+        {showSettings ? <SettingsPage user={user} users={allUsers} defaultView={localStorage.getItem("taskforge_default_view") === "list" ? "list" : "board"} textSize={textSize} onUserUpdated={(updated) => { setUser(updated); setAllUsers((items) => items.map((item) => item.id === updated.id ? updated : item)); }} onAgentCreated={(created) => setAllUsers((items) => [...items, created])} onAgentUpdated={(updated) => { setAllUsers((items) => items.map((item) => item.id === updated.id ? updated : item)); changeTasks((items) => items.map((task) => task.assigneeId === updated.id ? { ...task, assignee: updated } : task)); }} onUsersChanged={refreshUsers} onAgentDeleted={(id) => setAllUsers((items) => items.filter((item) => item.id !== id))} onDefaultViewChange={changeDefaultView} onTextSizeChange={changeTextSize} /> : showInbox ? <InboxPage items={inboxItems} loadFailed={inboxFailed} onRefresh={() => { void refreshInbox(); }} onResolved={(id) => { setInboxItems((items) => items?.filter((item) => item.id !== id) ?? null); void refreshInbox(); }} onPhaseStarted={(projectId) => { flash("Phase started"); if (currentProject?.id === projectId) loadProject(projectId).catch(() => undefined); }} /> : currentProject ? <>
           <header className="project-header">
             <div className="breadcrumbs"><span>{currentProject.archivedAt ? "Archived projects" : "Projects"}</span><span>/</span><strong>{currentProject.name}</strong>{currentProject.archivedAt && <span className="project-archived-badge" title={`Archived ${new Date(currentProject.archivedAt).toLocaleDateString()}`}><Archive /> Archived</span>}</div>
             <div className="project-title-row">
@@ -490,11 +496,12 @@ export default function App() {
           {view === "dashboard" && <ProjectDashboardPage project={currentProject} canManage={user.role === "ADMIN" || currentProject.ownerId === user.id} />}
           <section className={`content-area${view === "automations" ? " automations-hidden" : ""}${view === "dashboard" ? " dashboard-hidden" : ""}`}>
             {view === "phases" ? <PhasesPage project={currentProject} phases={phases} canStart={user.role === "ADMIN" || currentProject.ownerId === user.id} onChange={({ phases: updated, deletedPhaseId, taskAction, targetPhaseId }) => {
+              liveTasks.discard();
               setPhases(updated);
               setBoardPhaseId((selectedId) => updated.some((phase) => phase.id === selectedId) ? selectedId : resolveBoardPhase(updated)?.id ?? null);
               if (!deletedPhaseId) return;
-              if (taskAction === "delete") setTasks((items) => items.filter((task) => task.phaseId !== deletedPhaseId));
-              else if (taskAction === "move" && targetPhaseId) setTasks((items) => items.map((task) => task.phaseId === deletedPhaseId ? { ...task, phaseId: targetPhaseId, phase: updated.find((phase) => phase.id === targetPhaseId) ?? task.phase } : task));
+              if (taskAction === "delete") changeTasks((items) => items.filter((task) => task.phaseId !== deletedPhaseId));
+              else if (taskAction === "move" && targetPhaseId) changeTasks((items) => items.map((task) => task.phaseId === deletedPhaseId ? { ...task, phaseId: targetPhaseId, phase: updated.find((phase) => phase.id === targetPhaseId) ?? task.phase } : task));
             }} /> : view === "board" ? (
               <BoardPage
                 project={currentProject}
@@ -506,7 +513,7 @@ export default function App() {
                 onPhaseChange={setBoardPhaseId}
                 onOpen={setSelectedTask}
                 onCreate={setNewTaskStatus}
-                onMove={moveTask}
+                onMove={(id, status) => { void liveTasks.during(() => moveTask(id, status)); }}
                 onManagePhases={() => setView("phases")}
                 onMergePhase={() => { void mergeActivePhase(); }}
               />
@@ -515,7 +522,7 @@ export default function App() {
         </> : <DashboardPage currentUser={user} />}
       </main>
       {phaseMergeDraft && currentProject && <PhaseMergeModal {...phaseMergeDraft} targetBranch="main" onClose={() => setPhaseMergeDraft(null)} onAuthorize={async () => { await api.mergePhaseToMain(currentProject.id, activePhase!.id); flash("Phase merge authorized; GitHub compare opened"); setPhaseMergeDraft(null); }} />}
-      {(selectedTask || newTaskStatus) && currentProject && <TaskModal task={selectedTask} initialStatus={newTaskStatus ?? selectedTask?.status ?? currentProject.defaultStatus} defaultPhaseId={(view === "board" ? selectedBoardPhase : activePhase)?.id ?? null} project={currentProject} currentUser={user} members={members} phases={phases} availableTags={tags} tasks={tasks} managementHold={managementStatus?.holds.find((item) => item.taskId === selectedTask?.id)?.hold ?? null} onManagementChanged={() => { void refreshManagement(); void refreshInbox(); }} onClose={() => { setSelectedTask(null); setNewTaskStatus(null); }} onSave={saveTask} onDelete={selectedTask ? deleteSelected : null} onRouted={(routed) => { setTasks((items) => items.map((item) => item.id === routed.id ? routed : item)); setSelectedTask(routed); }} onPlanApplied={refreshTasksAfterPlan} />}
+      {(selectedTask || newTaskStatus) && currentProject && <TaskModal task={selectedTask} initialStatus={newTaskStatus ?? selectedTask?.status ?? currentProject.defaultStatus} defaultPhaseId={(view === "board" ? selectedBoardPhase : activePhase)?.id ?? null} project={currentProject} currentUser={user} members={members} phases={phases} availableTags={tags} tasks={tasks} managementHold={managementStatus?.holds.find((item) => item.taskId === selectedTask?.id)?.hold ?? null} onManagementChanged={() => { void refreshManagement(); void refreshInbox(); }} onClose={() => { setSelectedTask(null); setNewTaskStatus(null); }} onSave={(input) => liveTasks.during(() => saveTask(input))} onDelete={selectedTask ? () => liveTasks.during(deleteSelected) : null} onRouted={(routed) => { changeTasks((items) => items.map((item) => item.id === routed.id ? routed : item)); setSelectedTask(routed); }} onPlanApplied={() => liveTasks.during(refreshTasksAfterPlan)} />}
       {showProjectModal && <ProjectModal projects={projects} sourceProjects={projects.filter((project) => user.role === "ADMIN" || project.ownerId === user.id)} onClose={() => setShowProjectModal(false)} onSave={createProject} />}
       {showEditProject && currentProject && <ProjectModal project={currentProject} onClose={() => setShowEditProject(false)} onEnableWorkflow={enableAgentWorkflow} onToggleArchive={() => { setShowEditProject(false); setShowArchiveProject(true); }} onSave={async ({ name, description, repoUrl, localRepoPath, color, availableStatuses, defaultStatus, agentWorkflow, hiddenEmptyStatuses, mergeTarget, dependencyResolutionStatuses, reviewPolicy, escalationPolicy, managementPolicy }) => updateProject({ name, description, repoUrl, localRepoPath, color, availableStatuses: availableStatuses!, defaultStatus: defaultStatus!, agentWorkflow, hiddenEmptyStatuses, mergeTarget, dependencyResolutionStatuses, reviewPolicy, escalationPolicy, managementPolicy })} />}
       {showArchiveProject && currentProject && <ProjectArchiveModal project={currentProject} onClose={() => setShowArchiveProject(false)} onConfirm={toggleCurrentProjectArchive} />}
