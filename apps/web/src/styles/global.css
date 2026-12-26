@@ -27,6 +27,7 @@
   --z-search: 180;
   --z-preview: 300;
 
+  --text-zoom: 1;
   --safe-top: env(safe-area-inset-top, 0px);
   --safe-right: env(safe-area-inset-right, 0px);
   --safe-bottom: env(safe-area-inset-bottom, 0px);
@@ -41,7 +42,9 @@ button { color: inherit; }
 button, select { cursor: pointer; }
 svg { flex: 0 0 auto; }
 
-html[data-text-size="large"] body { zoom: 1.08; }
+/* Viewport units grow with the zoom too, so surfaces that must fit the screen divide by --text-zoom. */
+html[data-text-size="large"] { --text-zoom: 1.08; }
+html[data-text-size="large"] body { zoom: var(--text-zoom); }
 
 .brand-lockup-light { padding-left: 0; }
 .brand-lockup { display: flex; align-items: center; gap: 10px; color: white; font-size: 18px; font-weight: 720; letter-spacing: -.25px; padding: 0 9px 20px; }

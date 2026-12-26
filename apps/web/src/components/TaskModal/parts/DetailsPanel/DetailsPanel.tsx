@@ -31,11 +31,15 @@ export function DetailsPanel({
   onDownloadAttachment,
   onRemoveAttachment,
   onAutoRoute,
+  children,
 }: DetailsPanelProps) {
+  // Focusing a field opens the virtual keyboard over a task someone may only want to read.
+  const focusName = !task || !window.matchMedia("(max-width: 650px), (pointer: coarse)").matches;
   return (
     <div className={styles.grid}>
+      <div className={styles.lead}>{children}</div>
       <div className={styles.main}>
-        <label>Task name<input autoFocus value={form.title} onChange={(e) => set("title", e.target.value)} placeholder="What needs to be done?" required /></label>
+        <label className={styles.name}>Task name<input autoFocus={focusName} value={form.title} onChange={(e) => set("title", e.target.value)} placeholder="What needs to be done?" required /></label>
         <label>Description<textarea value={form.description} onChange={(e) => set("description", e.target.value)} placeholder="Add context, requirements, or useful links…" rows={5} /></label>
         <label>Definition of done<textarea value={form.definitionOfDone} onChange={(e) => set("definitionOfDone", e.target.value)} placeholder="Describe the observable outcome that marks this complete…" rows={4} /></label>
         <section className={`${styles.dependencyField} ${styles.dependencySection}`}>
@@ -105,26 +109,30 @@ export function DetailsPanel({
         )}
       </div>
       <aside className={styles.fields}>
-        <div className={styles.tagField}>
-          <span>Tags</span>
-          <TaskTagEditor value={form.tags ?? []} availableTags={availableTags} onChange={(tags) => set("tags", tags)} />
+        <div className={styles.quick}>
+          <label>Status<select aria-label="Task status" value={form.status ?? initialStatus} onChange={(e) => set("status", e.target.value as TaskStatus)}>{project.availableStatuses.map((status) => <option key={status} value={status}>{statusMeta[status].label}</option>)}</select></label>
+          <label>Assignee<select value={form.assigneeId ?? ""} onChange={(e) => set("assigneeId", e.target.value || null)}><option value="">Unassigned</option>{assignableUsers(members).filter((user) => !user.deactivatedAt || user.id === form.assigneeId).map((user) => <option key={user.id} value={user.id}>{userLabel(user)}{user.kind === "AGENT" ? " (Agent)" : ""}</option>)}</select></label>
+          <label>Priority<select aria-label="Task priority" value={form.priority} onChange={(e) => set("priority", e.target.value as TaskPriority)}>{Object.entries(priorityMeta).map(([value, meta]) => <option key={value} value={value}>{meta.label}</option>)}</select></label>
+          <label>Type<select value={form.type} onChange={(e) => set("type", e.target.value as TaskType)}>{Object.entries(taskTypeMeta).map(([value, meta]) => <option key={value} value={value}>{meta.label}</option>)}</select></label>
+          <label>Phase<select value={form.phaseId ?? ""} onChange={(e) => set("phaseId", e.target.value || null)}><option value="">No phase</option>{phases.map((phase) => <option key={phase.id} value={phase.id}>Phase {phase.number}{phase.isActive ? " · Active" : ""}</option>)}</select></label>
         </div>
-        <label>Type<select value={form.type} onChange={(e) => set("type", e.target.value as TaskType)}>{Object.entries(taskTypeMeta).map(([value, meta]) => <option key={value} value={value}>{meta.label}</option>)}</select></label>
-        <label>Phase<select value={form.phaseId ?? ""} onChange={(e) => set("phaseId", e.target.value || null)}><option value="">No phase</option>{phases.map((phase) => <option key={phase.id} value={phase.id}>Phase {phase.number}{phase.isActive ? " · Active" : ""}</option>)}</select></label>
-        <label>Status<select aria-label="Task status" value={form.status ?? initialStatus} onChange={(e) => set("status", e.target.value as TaskStatus)}>{project.availableStatuses.map((status) => <option key={status} value={status}>{statusMeta[status].label}</option>)}</select></label>
-        <label>Assignee<select value={form.assigneeId ?? ""} onChange={(e) => set("assigneeId", e.target.value || null)}><option value="">Unassigned</option>{assignableUsers(members).filter((user) => !user.deactivatedAt || user.id === form.assigneeId).map((user) => <option key={user.id} value={user.id}>{userLabel(user)}{user.kind === "AGENT" ? " (Agent)" : ""}</option>)}</select></label>
-        {task && currentUser.kind === "HUMAN" && (currentUser.role === "ADMIN" || currentUser.id === project.ownerId) && (
-          <div className={styles.routingControl}>
-            <label>Required agent skills<input value={routingSkills} onChange={(event) => setRoutingSkills(event.target.value)} placeholder="typescript, security" /></label>
-            <button type="button" className="button button-secondary" disabled={routing} onClick={() => void onAutoRoute()}><Sparkles /> {routing ? "Routing…" : "Auto-route"}</button>
-            <small>Chooses an available project agent by capability and capacity. Selecting an assignee above is the operator override.</small>
+        <div className={styles.more}>
+          {task && currentUser.kind === "HUMAN" && (currentUser.role === "ADMIN" || currentUser.id === project.ownerId) && (
+            <div className={styles.routingControl}>
+              <label>Required agent skills<input value={routingSkills} onChange={(event) => setRoutingSkills(event.target.value)} placeholder="typescript, security" /></label>
+              <button type="button" className="button button-secondary" disabled={routing} onClick={() => void onAutoRoute()}><Sparkles /> {routing ? "Routing…" : "Auto-route"}</button>
+              <small>Chooses an available project agent by capability and capacity. Selecting an assignee above is the operator override.</small>
+            </div>
+          )}
+          <div className={styles.tagField}>
+            <span>Tags</span>
+            <TaskTagEditor value={form.tags ?? []} availableTags={availableTags} onChange={(tags) => set("tags", tags)} />
           </div>
-        )}
-        <label>Priority<select aria-label="Task priority" value={form.priority} onChange={(e) => set("priority", e.target.value as TaskPriority)}>{Object.entries(priorityMeta).map(([value, meta]) => <option key={value} value={value}>{meta.label}</option>)}</select></label>
-        <label>Parent task<select value={form.parentId ?? ""} onChange={(e) => set("parentId", e.target.value || null)}><option value="">None</option>{tasks.filter((candidate) => candidate.id !== task?.id).map((candidate) => <option key={candidate.id} value={candidate.id}>{project.key}-{candidate.number} · {candidate.title}</option>)}</select></label>
-        <label>Due date<input type="date" value={form.dueDate ?? ""} onChange={(e) => set("dueDate", e.target.value || null)} /></label>
-        <label>Estimate<input type="number" min="0" max="100" value={form.estimatePoints ?? ""} onChange={(e) => set("estimatePoints", e.target.value ? Number(e.target.value) : null)} placeholder="Points" /></label>
-        <label>Branch<div className={styles.inputIcon}><GitBranch /><input value={form.branch ?? ""} onChange={(e) => set("branch", e.target.value || null)} placeholder="feature/my-branch" /></div></label>
+          <label>Parent task<select value={form.parentId ?? ""} onChange={(e) => set("parentId", e.target.value || null)}><option value="">None</option>{tasks.filter((candidate) => candidate.id !== task?.id).map((candidate) => <option key={candidate.id} value={candidate.id}>{project.key}-{candidate.number} · {candidate.title}</option>)}</select></label>
+          <label>Due date<input type="date" value={form.dueDate ?? ""} onChange={(e) => set("dueDate", e.target.value || null)} /></label>
+          <label>Estimate<input type="number" min="0" max="100" value={form.estimatePoints ?? ""} onChange={(e) => set("estimatePoints", e.target.value ? Number(e.target.value) : null)} placeholder="Points" /></label>
+          <label>Branch<div className={styles.inputIcon}><GitBranch /><input value={form.branch ?? ""} onChange={(e) => set("branch", e.target.value || null)} placeholder="feature/my-branch" /></div></label>
+        </div>
       </aside>
     </div>
   );

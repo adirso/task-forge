@@ -1,7 +1,14 @@
 .grid {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 250px;
-  gap: 26px;
+  column-gap: 26px;
+}
+.lead {
+  grid-column: 1 / -1;
+  min-width: 0;
+}
+.lead:empty {
+  display: none;
 }
 .main, .fields {
   display: grid;
@@ -15,8 +22,12 @@
   padding: 15px;
   gap: 12px;
 }
+.quick, .more {
+  display: contents;
+}
 .tagField, .dependencyField {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 7px;
   color: #42526e;
   font-size: 12px;
@@ -34,12 +45,14 @@
 .inputIcon > svg {
   width: 13px;
   position: absolute;
-  left: 9px;
-  top: 9px;
+  left: 11px;
+  top: 50%;
+  transform: translateY(-50%);
   color: #8993a4;
 }
-.inputIcon input {
-  padding-left: 29px;
+/* Outranks the padding the modal gives every input. */
+.inputIcon svg + input {
+  padding-left: 32px;
 }
 .prEditor {
   border: 1px solid #dfe1e6;
@@ -261,7 +274,25 @@
 }
 
 @media (max-width: 650px) {
-  .grid { grid-template-columns: 1fr; }
-  .fields { grid-template-columns: 1fr; }
-  .prFieldsRow { grid-template-columns: 1fr; }
+  /* One column: name, main properties, delivery state, long text, then everything else. */
+  .grid { grid-template-columns: minmax(0, 1fr); row-gap: 16px; }
+  .main, .fields { display: contents; }
+  .main > * { order: 4; min-width: 0; }
+  .main > .name { order: 1; }
+  .quick, .more {
+    min-width: 0;
+    display: grid;
+    gap: 12px;
+    border: 1px solid #ebecf0;
+    border-radius: 8px;
+    background: #fafbfc;
+    padding: 12px;
+  }
+  .quick { order: 2; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .quick > :last-child { grid-column: 1 / -1; }
+  .lead { order: 3; }
+  .lead > * { margin: 0; }
+  .more { order: 5; grid-template-columns: minmax(0, 1fr); }
+  .prFieldsRow { grid-template-columns: minmax(0, 1fr); }
+  .dropzone > span, .routingControl small, .browse { font-size: 12px; }
 }

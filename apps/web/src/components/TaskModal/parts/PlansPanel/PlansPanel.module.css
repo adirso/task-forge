@@ -161,3 +161,20 @@
   font-size: 11px;
   line-height: 1.45;
 }
+
+@media (max-width: 650px) {
+  .root :global(.section-heading) { flex-direction: column; align-items: flex-start; gap: 4px; }
+  .root small { font-size: 12px; line-height: 1.4; }
+  .item { padding: 12px; overflow-wrap: anywhere; }
+  .status { flex: 0 0 auto; font-size: 11px; }
+  .taskHeading { flex-direction: column; gap: 4px; }
+  .taskReview { grid-template-columns: minmax(0, 1fr); }
+  .taskReview p { font-size: 13px; }
+  .taskReview p strong { font-size: 11px; }
+  .createdTasks > strong { font-size: 13px; }
+  .createdTasks li { grid-template-columns: minmax(0, 1fr); gap: 4px; padding: 10px; }
+  .createdTasks a { white-space: normal; padding: 6px 0; }
+  .createdTasks code { font-size: 11px; }
+  .item footer { flex-wrap: wrap; }
+  .item footer :global(.button) { flex: 1 1 auto; }
+}
