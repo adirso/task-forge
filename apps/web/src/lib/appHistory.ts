@@ -1,3 +1,5 @@
+import type { TaskStatus } from "@taskforge/contracts";
+
 export type ProjectView = "dashboard" | "board" | "list" | "phases" | "automations";
 const PROJECT_VIEWS: readonly string[] = ["dashboard", "board", "list", "phases", "automations"];
 
@@ -25,14 +27,14 @@ export function readAppLocation(search: string): AppLocation {
   return { ...place, screen: "home", view: projectView };
 }
 
-/** Browser history state. The new-task sheet has no address of its own, so its entry is marked here. */
-export type AppHistoryState = { newTask?: boolean } | null;
+/** Browser history state. The new-task sheet has no address of its own, so its entry holds the sheet's starting status, never the draft. */
+export type AppHistoryState = { newTask?: TaskStatus } | null;
 
-type Entry = { href: string; newTask: boolean };
+type Entry = { href: string; newTask: TaskStatus | null };
 
 function screenOf({ href, newTask }: Entry): string {
   const { screen, project, task, view } = readAppLocation(new URL(href).search);
-  return JSON.stringify([screen, project, task, view, newTask]);
+  return JSON.stringify([screen, project, task, view, Boolean(newTask)]);
 }
 
 /**

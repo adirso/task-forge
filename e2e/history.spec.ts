@@ -8,7 +8,7 @@ async function signIn(page: Page, address = "/") {
   await expect(page.locator("main.workspace")).toBeVisible({ timeout: 15_000 });
 }
 
-/** A project with a phase that is not the active one, and a task in it. */
+/** A project with a phase that is not the active one, and tasks in it. */
 async function createFixture(page: Page, request: APIRequestContext, prefix: string) {
   const token = await page.evaluate(() => localStorage.getItem("taskforge_token"));
   const call = async (method: string, url: string, data?: unknown) => {
@@ -19,7 +19,7 @@ async function createFixture(page: Page, request: APIRequestContext, prefix: str
   const key = `${prefix}${Date.now() % 1000000}`;
   const { project } = await call("POST", "/projects", { key, name: `History ${key}`, description: "", color: "#6554C0" });
   const { phase } = await call("POST", `/projects/${project.id}/phases`, { number: 7, goal: "Later work" });
-  for (const title of ["Walk back", "Stay put"]) await call("POST", `/projects/${project.id}/tasks`, { title, phaseId: phase.id });
+  for (const task of [{ title: "Walk back" }, { title: "Stay put" }, { title: "Walk on", status: "IN_PROGRESS" }]) await call("POST", `/projects/${project.id}/tasks`, { ...task, phaseId: phase.id });
   return { key, name: project.name as string, phase: String(phase.number), archive: () => call("POST", `/projects/${project.id}/archive`) };
 }
 
@@ -59,19 +59,46 @@ async function backClosesTask(page: Page, request: APIRequestContext, prefix: st
   await expect(projectTab(page, "Board")).toHaveClass(/active/);
   expect(address(page)).toBe(board);
 
-  // The new-task sheet has no address, and closing it by hand leaves nothing behind to go back to.
-  const newTask = page.getByRole("button", { name: "Create task" }).first();
-  await newTask.click();
-  await expect(taskSheet(page)).toBeVisible();
-  await page.goBack();
-  await expect(taskSheet(page)).toHaveCount(0);
-  expect(address(page)).toBe(board);
+  // The new-task sheet has no address, but it is still one step: Back closes it and Forward reopens it as it started.
+  const status = taskSheet(page).getByLabel("Task status");
+  const title = taskSheet(page).getByLabel("Task name");
   await projectTab(page, "Phases").click();
   await projectTab(page, "Board").click();
-  await newTask.click();
+  await page.getByRole("region", { name: "In progress tasks" }).getByRole("button", { name: "Add task" }).click();
+  await expect(status).toHaveValue("IN_PROGRESS");
+  await title.fill("Unsaved draft");
+  await page.goBack();
+  await expect(taskSheet(page)).toHaveCount(0);
+  await page.goForward();
+  await expect(status).toHaveValue("IN_PROGRESS");
+  await expect(title).toHaveValue("");
+  // After a reload the project has to load again before its sheet can show.
+  await page.reload();
+  await expect(status).toHaveValue("IN_PROGRESS");
+  await page.goBack();
+  await expect(taskSheet(page)).toHaveCount(0);
+  await expect(projectTab(page, "Board")).toHaveClass(/active/);
+  await page.goBack();
+  await expect(projectTab(page, "Phases")).toHaveClass(/active/);
+
+  // Closing the sheet by hand steps back too, so there is never a second Board entry in either direction.
+  await projectTab(page, "Board").click();
+  await page.getByRole("button", { name: "Create task" }).first().click();
   await taskSheet(page).getByRole("button", { name: "Cancel" }).click();
   await expect(taskSheet(page)).toHaveCount(0);
   await expect.poll(() => page.evaluate(() => window.history.state)).toEqual({});
+  await page.goForward();
+  await expect(title).toHaveValue("");
+  // A task opened over the sheet does not leave its details in the sheet on the way back.
+  await page.keyboard.press("Control+k");
+  const search = page.getByRole("dialog", { name: "Search all tasks" });
+  await search.getByRole("textbox").fill("Walk back");
+  await search.getByRole("button", { name: new RegExp(`${key}-1`) }).click();
+  await expect(title).toHaveValue("Walk back");
+  await page.goBack();
+  await expect(title).toHaveValue("");
+  await page.goBack();
+  await expect(taskSheet(page)).toHaveCount(0);
   await page.goBack();
   await expect(projectTab(page, "Phases")).toHaveClass(/active/);
   await archive();

@@ -39,6 +39,13 @@ import styles from "./App.module.css";
 type DefaultView = "board" | "list";
 const INBOX_REFRESH_MS = 30_000;
 
+/** The starting status of the new-task sheet recorded in the current history entry, or null when it has none. */
+function recordedNewTask(project: Project): TaskStatus | null {
+  const status = (window.history.state as AppHistoryState)?.newTask;
+  if (!status) return null;
+  return project.availableStatuses.includes(status) ? status : project.defaultStatus;
+}
+
 export default function App() {
   const [user, setUser] = useState<User | null>(null);
   const [accountLink, setAccountLink] = useState(() => readAccountLink(window.location.hash));
@@ -137,6 +144,7 @@ export default function App() {
     if (place.view) setView(place.view);
     setShowSettings(false); setShowInbox(false);
     setSelectedTask(context.task ? loaded.tasks.find((task) => task.id === context.task?.id) ?? context.task : null);
+    setNewTaskStatus(recordedNewTask(loaded.project));
   }, [loadProject]);
 
   const loadWorkspace = useCallback(() => navigate(async (isCurrent) => {
@@ -256,10 +264,10 @@ export default function App() {
     }
     if (showArchived && !showSettings) url.searchParams.set("projects", "archived");
     else url.searchParams.delete("projects");
-    const newTask = Boolean(newTaskStatus && currentProject && !selectedTask && !showSettings && !showInbox);
+    const newTask = currentProject && !selectedTask && !showSettings && !showInbox ? newTaskStatus : null;
     const replace = navigation.replace && recordedNavigation.current !== navigation;
     recordedNavigation.current = navigation;
-    const action = historyAction({ href: window.location.href, newTask: Boolean((window.history.state as AppHistoryState)?.newTask) }, { href: url.toString(), newTask });
+    const action = historyAction({ href: window.location.href, newTask: (window.history.state as AppHistoryState)?.newTask ?? null }, { href: url.toString(), newTask });
     if (action === "none") return;
     const state: AppHistoryState = newTask ? { newTask } : {};
     if (action === "push" && !replace) window.history.pushState(state, "", url);
@@ -283,6 +291,7 @@ export default function App() {
       const { project, task: taskRef } = place;
       const task = tasks.find((item) => `${currentProject.key}-${item.number}` === taskRef) ?? null;
       setSelectedTask(task);
+      setNewTaskStatus(recordedNewTask(currentProject));
       if (taskRef && !task) {
         navigate(async (isCurrent) => {
           const context = await api.context({ project, task: taskRef });
@@ -337,8 +346,13 @@ export default function App() {
   function openTask(task: Task) { startNavigation(); setNewTaskStatus(null); setSelectedTask(task); }
   function closeTask() {
     setSelectedTask(null); setNewTaskStatus(null);
-    // A closed new-task sheet is not worth returning to, so closing it steps back over its entry instead of adding one.
-    if ((window.history.state as AppHistoryState)?.newTask) { startNavigation(true); window.history.back(); }
+    // Closing the new-task sheet steps back over its entry instead of adding one. The move settles in restoreLocation,
+    // so the sheet's entry is not overwritten with the project's before the browser has left it.
+    if ((window.history.state as AppHistoryState)?.newTask) {
+      navigationId.current += 1;
+      setNavigation({ settled: false, replace: true });
+      window.history.back();
+    }
   }
   function openInbox() { startNavigation(); setShowSettings(false); setSelectedTask(null); setNewTaskStatus(null); setShowInbox(true); void refreshInbox(); }
   function flash(message: string) { setToast(message); window.setTimeout(() => setToast(""), 2600); }
@@ -635,7 +649,7 @@ export default function App() {
         </> : <DashboardPage currentUser={user} />}
       </main>
       {phaseMergeDraft && currentProject && <PhaseMergeModal {...phaseMergeDraft} targetBranch="main" onClose={() => setPhaseMergeDraft(null)} onAuthorize={async () => { await api.mergePhaseToMain(currentProject.id, activePhase!.id); flash("Phase merge authorized; GitHub compare opened"); setPhaseMergeDraft(null); }} />}
-      {(selectedTask || newTaskStatus) && currentProject && <TaskModal task={selectedTask} initialStatus={newTaskStatus ?? selectedTask?.status ?? currentProject.defaultStatus} defaultPhaseId={(view === "board" ? selectedBoardPhase : activePhase)?.id ?? null} project={currentProject} currentUser={user} members={members} phases={phases} availableTags={tags} tasks={tasks} managementHold={managementStatus?.holds.find((item) => item.taskId === selectedTask?.id)?.hold ?? null} onManagementChanged={() => { void refreshManagement(); void refreshInbox(); }} onClose={closeTask} onSave={(input) => liveTasks.during(() => saveTask(input))} onDelete={selectedTask ? () => liveTasks.during(deleteSelected) : null} onRouted={(routed) => { changeTasks((items) => items.map((item) => item.id === routed.id ? routed : item)); setSelectedTask(routed); }} onPlanApplied={() => liveTasks.during(refreshTasksAfterPlan)} />}
+      {(selectedTask || newTaskStatus) && currentProject && <TaskModal key={selectedTask?.id ?? newTaskStatus} task={selectedTask} initialStatus={newTaskStatus ?? selectedTask?.status ?? currentProject.defaultStatus} defaultPhaseId={(view === "board" ? selectedBoardPhase : activePhase)?.id ?? null} project={currentProject} currentUser={user} members={members} phases={phases} availableTags={tags} tasks={tasks} managementHold={managementStatus?.holds.find((item) => item.taskId === selectedTask?.id)?.hold ?? null} onManagementChanged={() => { void refreshManagement(); void refreshInbox(); }} onClose={closeTask} onSave={(input) => liveTasks.during(() => saveTask(input))} onDelete={selectedTask ? () => liveTasks.during(deleteSelected) : null} onRouted={(routed) => { changeTasks((items) => items.map((item) => item.id === routed.id ? routed : item)); setSelectedTask(routed); }} onPlanApplied={() => liveTasks.during(refreshTasksAfterPlan)} />}
       {showProjectModal && <ProjectModal projects={projects} sourceProjects={projects.filter((project) => user.role === "ADMIN" || project.ownerId === user.id)} onClose={() => setShowProjectModal(false)} onSave={createProject} />}
       {showEditProject && currentProject && <ProjectModal project={currentProject} onClose={() => setShowEditProject(false)} onEnableWorkflow={enableAgentWorkflow} onToggleArchive={() => { setShowEditProject(false); setShowArchiveProject(true); }} onSave={async ({ name, description, repoUrl, localRepoPath, color, availableStatuses, defaultStatus, agentWorkflow, hiddenEmptyStatuses, mergeTarget, dependencyResolutionStatuses, reviewPolicy, escalationPolicy, managementPolicy }) => updateProject({ name, description, repoUrl, localRepoPath, color, availableStatuses: availableStatuses!, defaultStatus: defaultStatus!, agentWorkflow, hiddenEmptyStatuses, mergeTarget, dependencyResolutionStatuses, reviewPolicy, escalationPolicy, managementPolicy })} />}
       {showArchiveProject && currentProject && <ProjectArchiveModal project={currentProject} onClose={() => setShowArchiveProject(false)} onConfirm={toggleCurrentProjectArchive} />}

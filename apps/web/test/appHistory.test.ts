@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import test from "node:test";
+import type { TaskStatus } from "@taskforge/contracts";
 import { historyAction, readAppLocation } from "../src/lib/appHistory.js";
 
-const at = (search: string, newTask = false) => ({ href: `http://127.0.0.1:5173/${search}`, newTask });
+const at = (search: string, newTask: TaskStatus | null = null) => ({ href: `http://127.0.0.1:5173/${search}`, newTask });
 
 test("readAppLocation recognises every deep link", () => {
   const nowhere = { project: null, task: null, view: null, phase: null };
@@ -18,7 +19,7 @@ test("readAppLocation recognises every deep link", () => {
 
 test("historyAction adds an entry for each change of screen", () => {
   const board = at("?project=TF&view=board");
-  for (const next of [at(""), at("?view=inbox"), at("?settings=account"), at("?project=TF&view=list"), at("?project=OP&view=board"), at("?project=TF&view=board&task=TF-3"), at("?project=TF&view=board", true)]) {
+  for (const next of [at(""), at("?view=inbox"), at("?settings=account"), at("?project=TF&view=list"), at("?project=OP&view=board"), at("?project=TF&view=board&task=TF-3"), at("?project=TF&view=board", "TODO")]) {
     assert.equal(historyAction(board, next), "push", next.href);
     assert.equal(historyAction(next, board), "push", next.href);
   }
@@ -27,6 +28,8 @@ test("historyAction adds an entry for each change of screen", () => {
 test("historyAction updates the entry for details of the same screen", () => {
   assert.equal(historyAction(at("?project=TF&view=board"), at("?project=TF&view=board")), "none");
   assert.equal(historyAction(at("?project=TF&view=board"), at("?project=TF&view=board&phase=2")), "replace");
+  assert.equal(historyAction(at("?project=TF&view=board", "TODO"), at("?project=TF&view=board", "TODO")), "none");
+  assert.equal(historyAction(at("?project=TF&view=board", "TODO"), at("?project=TF&view=board", "BACKLOG")), "replace");
   assert.equal(historyAction(at("?settings=account"), at("?settings=agents&agent=a1")), "replace");
   assert.equal(historyAction(at(""), at("?projects=archived")), "replace");
 });
