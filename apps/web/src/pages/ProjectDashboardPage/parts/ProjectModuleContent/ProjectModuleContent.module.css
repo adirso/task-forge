@@ -9,7 +9,7 @@
 .monitorList li {
   display: grid;
   gap: 6px;
-  font-size: 12px;
+  font-size: calc(12px * var(--text-scale));
   overflow-wrap: anywhere;
 }
 
@@ -25,7 +25,7 @@
 
 .attentionGroup ul {
   padding-left: 18px;
-  font-size: 12px;
+  font-size: calc(12px * var(--text-scale));
   overflow-wrap: anywhere;
 }
 
@@ -36,6 +36,6 @@
 .attentionGroup p,
 .copy {
   color: #6b778c;
-  font-size: 12px;
+  font-size: calc(12px * var(--text-scale));
   line-height: 1.5;
 }

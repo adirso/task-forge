@@ -46,7 +46,7 @@
 .dialog > header h2 {
   margin: 4px 0 0;
   color: #172b4d;
-  font-size: 23px;
+  font-size: calc(23px * var(--text-scale));
   letter-spacing: -0.3px;
 }
 
@@ -64,7 +64,7 @@
 .description {
   margin: 0 0 14px;
   color: #6b778c;
-  font-size: 12px;
+  font-size: calc(12px * var(--text-scale));
   line-height: 1.45;
 }
 
@@ -80,7 +80,7 @@
   background: transparent;
   color: #6b778c;
   padding: 8px 12px;
-  font-size: 11px;
+  font-size: calc(12px * var(--text-scale));
   font-weight: 750;
   cursor: pointer;
 }
@@ -134,19 +134,19 @@
   color: #5243aa;
   display: grid;
   place-items: center;
-  font-size: 11px;
+  font-size: calc(12px * var(--text-scale));
   font-weight: 850;
 }
 
 .providerGrid > button strong {
   align-self: end;
-  font-size: 12px;
+  font-size: calc(12px * var(--text-scale));
 }
 
 .providerGrid > button small {
   align-self: start;
   color: #7a869a;
-  font-size: 9px;
+  font-size: calc(12px * var(--text-scale));
   line-height: 1.35;
 }
 
@@ -179,11 +179,11 @@
 }
 
 .handoffNote strong {
-  font-size: 10px;
+  font-size: calc(12px * var(--text-scale));
 }
 
 .handoffNote small {
-  font-size: 9px;
+  font-size: calc(12px * var(--text-scale));
 }
 
 .promptPreview {
@@ -191,7 +191,7 @@
   display: grid;
   gap: 7px;
   color: #42526e;
-  font-size: 11px;
+  font-size: calc(12px * var(--text-scale));
   font-weight: 700;
 }
 
@@ -205,7 +205,7 @@
   padding: 13px;
   outline: 0;
   resize: vertical;
-  font: 10px/1.55 ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font: calc(12px * var(--text-scale))/1.55 ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 }
 
 .promptPreview textarea:focus {
@@ -219,7 +219,7 @@
   align-items: center;
   gap: 7px;
   color: #006644;
-  font-size: 9px;
+  font-size: calc(12px * var(--text-scale));
 }
 
 .securityNote svg {
@@ -296,8 +296,9 @@
 
 @media (max-width: 650px) {
   .modeTabs { gap: 0; }
-  .modeTabs button { flex: 1 1 auto; min-height: 44px; padding: 8px 6px; font-size: 12px; white-space: nowrap; }
-  .providerGrid > button strong, .handoffNote strong { font-size: 13px; }
-  .providerGrid > button small, .handoffNote small, .securityNote { font-size: 11px; }
-  .footer :global(.button) { padding: 0 8px; }
+  .modeTabs button { flex: 1 1 auto; min-height: 44px; padding: 8px 6px; white-space: nowrap; }
+  .providerGrid > button strong, .handoffNote strong { font-size: calc(13px * var(--text-scale)); }
+  /* The primary label is long, so it takes its own width and Cancel fills the rest. */
+  .footer > div { grid-template-columns: minmax(0, 1fr) auto; }
+  .footer :global(.button) { padding: 0 12px; }
 }

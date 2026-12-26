@@ -1,16 +1,27 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { CalendarDays, ChevronDown, ChevronRight, GitBranch, GitPullRequest } from "lucide-react";
 import { formatDate, priorityMeta, statusMeta } from "../../lib/ui";
 import { Avatar } from "../../components/Avatar";
 import { TaskTagPills } from "../../components/TaskTags";
 import { TaskDependencyPills } from "../../components/TaskDependencies";
 import { TaskTypePill } from "../../components/TaskTypePill";
+import { TaskListCard } from "./parts/TaskListCard";
 import type { ListPageProps } from "./types";
 import styles from "./ListPage.module.css";
 
 const storageKey = (projectId: string) => `taskforge_list_collapsed_phases:${projectId}`;
 
+const emptyMessage = "No tasks match this phase and the current filters.";
+const phoneQuery = "(max-width: 650px)";
+
+function subscribeToPhone(onChange: () => void) {
+  const query = window.matchMedia(phoneQuery);
+  query.addEventListener("change", onChange);
+  return () => query.removeEventListener("change", onChange);
+}
+
 export function ListPage({ tasks, phases, project, onOpen }: ListPageProps) {
+  const isPhone = useSyncExternalStore(subscribeToPhone, () => window.matchMedia(phoneQuery).matches);
   const [collapsed, setCollapsed] = useState<Set<string>>(() => {
     try {
       const raw = localStorage.getItem(storageKey(project.id));
@@ -68,7 +79,13 @@ export function ListPage({ tasks, phases, project, onOpen }: ListPageProps) {
               </div>
               <b>{group.tasks.length} {group.tasks.length === 1 ? "task" : "tasks"}</b>
             </button>
-            {!isCollapsed && (
+            {!isCollapsed && isPhone && (group.tasks.length ? (
+              // Safari drops list semantics from unstyled lists unless the role is explicit.
+              <ul className={styles.cards} role="list">
+                {group.tasks.map((task) => <TaskListCard key={task.id} task={task} project={project} onOpen={onOpen} />)}
+              </ul>
+            ) : <p className={styles.emptyCards}>{emptyMessage}</p>)}
+            {!isCollapsed && !isPhone && (
               <div className={styles.shell}>
                 <table className={styles.table}>
                   <thead><tr><th>Task</th><th>Type</th><th>Status</th><th>Assignee</th><th>Priority</th><th>Tags</th><th>Dependencies</th><th>Pull request</th><th>Due date</th><th>Points</th></tr></thead>
@@ -111,7 +128,7 @@ export function ListPage({ tasks, phases, project, onOpen }: ListPageProps) {
                       <td>{task.dueDate ? <span className={styles.dateCell}><CalendarDays /> {formatDate(task.dueDate)}</span> : <span className="muted">—</span>}</td>
                       <td>{task.estimatePoints ?? <span className="muted">—</span>}</td>
                     </tr>
-                  )) : <tr className={styles.emptyRow}><td colSpan={10}>No tasks match this phase and the current filters.</td></tr>}</tbody>
+                  )) : <tr className={styles.emptyRow}><td colSpan={10}>{emptyMessage}</td></tr>}</tbody>
                 </table>
               </div>
             )}

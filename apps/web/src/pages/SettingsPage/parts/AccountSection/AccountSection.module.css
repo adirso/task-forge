@@ -15,13 +15,13 @@
 
 .heading h2 {
   margin: 0 0 5px;
-  font-size: 19px;
+  font-size: calc(19px * var(--text-scale));
 }
 
 .heading p {
   margin: 0;
   color: #6b778c;
-  font-size: 12px;
+  font-size: calc(12px * var(--text-scale));
 }
 
 .form {
@@ -45,12 +45,12 @@
 }
 
 .summary strong {
-  font-size: 14px;
+  font-size: calc(14px * var(--text-scale));
 }
 
 .summary small {
   color: #7a869a;
-  font-size: 10px;
+  font-size: calc(12px * var(--text-scale));
   text-transform: capitalize;
 }
 
@@ -58,7 +58,7 @@
   display: grid;
   gap: 7px;
   color: #42526e;
-  font-size: 12px;
+  font-size: calc(12px * var(--text-scale));
   font-weight: 650;
 }
 
@@ -72,7 +72,7 @@
   color: #172b4d;
   outline: 0;
   padding: 0 11px;
-  font-size: 13px;
+  font-size: calc(13px * var(--text-scale));
 }
 
 .form input:focus {
@@ -84,5 +84,4 @@
   .heading { padding: 18px 16px 14px; }
   .form { padding: 16px; }
   .form input { height: 44px; }
-  .summary small { font-size: 12px; }
 }

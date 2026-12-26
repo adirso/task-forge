@@ -4,7 +4,7 @@
 }
 .root :global(.section-heading) small {
   color: #6b778c;
-  font-size: 10px;
+  font-size: calc(12px * var(--text-scale));
 }
 .groups {
   display: grid;
@@ -20,7 +20,7 @@
 .group h4 {
   margin: 0;
   color: #42526e;
-  font-size: 11px;
+  font-size: calc(12px * var(--text-scale));
 }
 .capture {
   display: grid;
@@ -31,7 +31,7 @@
 .capture figcaption {
   overflow-wrap: anywhere;
   color: #6b778c;
-  font-size: 10px;
+  font-size: calc(12px * var(--text-scale));
 }
 .media {
   display: block;
@@ -50,5 +50,5 @@
   border: 1px dashed #dfe1e6;
   border-radius: 7px;
   color: #6b778c;
-  font-size: 11px;
+  font-size: calc(12px * var(--text-scale));
 }

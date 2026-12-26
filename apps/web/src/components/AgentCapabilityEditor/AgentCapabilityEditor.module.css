@@ -26,7 +26,7 @@
 .fields > label {
   display: grid;
   gap: 5px;
-  font-size: 10px;
+  font-size: calc(12px * var(--text-scale));
   color: #42526e;
 }
 
@@ -50,7 +50,7 @@
 
 .root legend {
   margin-bottom: 7px;
-  font-size: 10px;
+  font-size: calc(12px * var(--text-scale));
   color: #42526e;
 }
 
@@ -69,7 +69,7 @@
   padding: 0 11px;
   border: 1px solid #dfe1e6;
   border-radius: 999px;
-  font-size: 12px;
+  font-size: calc(12px * var(--text-scale));
   color: #42526e;
   cursor: pointer;
 }
@@ -95,9 +95,8 @@
 
 @media (max-width: 650px) {
   .fields { grid-template-columns: minmax(0, 1fr); }
-  .root > label, .fields > label, .root legend { font-size: 12px; }
-  .root > label > small { font-size: 11px; font-weight: 400; }
+  .root > label > small { font-size: calc(12px * var(--text-scale)); font-weight: 400; }
   .root input, .root select { min-height: 44px; }
-  .root .taskTypes label { min-height: 44px; padding: 0 14px; font-size: 13px; }
+  .root .taskTypes label { min-height: 44px; padding: 0 14px; font-size: calc(13px * var(--text-scale)); }
   .root .taskTypes input { width: 18px; height: 18px; }
 }

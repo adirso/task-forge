@@ -4,7 +4,7 @@
   gap: 4px;
   border-radius: 4px;
   padding: 3px 6px;
-  font-size: 10px;
+  font-size: calc(11px * var(--text-scale));
   font-weight: 650;
   white-space: nowrap;
 }

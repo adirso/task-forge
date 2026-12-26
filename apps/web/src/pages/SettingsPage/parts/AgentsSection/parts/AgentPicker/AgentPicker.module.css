@@ -39,7 +39,7 @@
 }
 
 .copy strong {
-  font-size: 12px;
+  font-size: calc(12px * var(--text-scale));
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -47,7 +47,7 @@
 
 .copy small {
   color: #7a869a;
-  font-size: 10px;
+  font-size: calc(12px * var(--text-scale));
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -68,6 +68,5 @@
 
 @media (max-width: 650px) {
   .item { min-height: 48px; }
-  .copy strong { font-size: 13px; }
-  .copy small { font-size: 11px; }
+  .copy strong { font-size: calc(13px * var(--text-scale)); }
 }

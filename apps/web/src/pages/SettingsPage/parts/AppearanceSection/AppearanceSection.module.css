@@ -13,13 +13,13 @@
 
 .heading h2 {
   margin: 0 0 5px;
-  font-size: 19px;
+  font-size: calc(19px * var(--text-scale));
 }
 
 .heading p {
   margin: 0;
   color: #6b778c;
-  font-size: 12px;
+  font-size: calc(12px * var(--text-scale));
 }
 
 .group {
@@ -34,7 +34,7 @@
 .group h3 {
   margin: 0 0 13px;
   color: #42526e;
-  font-size: 12px;
+  font-size: calc(12px * var(--text-scale));
 }
 
 .choiceGrid {
@@ -83,12 +83,12 @@
 }
 
 .choiceCopy strong {
-  font-size: 12px;
+  font-size: calc(12px * var(--text-scale));
 }
 
 .choiceCopy small {
   color: #7a869a;
-  font-size: 10px;
+  font-size: calc(12px * var(--text-scale));
 }
 
 .textPreview {
@@ -97,11 +97,11 @@
 }
 
 .textPreviewComfortable {
-  font-size: 18px;
+  font-size: calc(18px * var(--text-scale));
 }
 
 .textPreviewLarge {
-  font-size: 24px;
+  font-size: calc(24px * var(--text-scale));
 }
 
 @media (max-width: 650px) {
@@ -109,6 +109,5 @@
   .group { padding: 16px; }
   .choiceGrid { grid-template-columns: minmax(0, 1fr); gap: 10px; }
   .choice { min-height: 64px; }
-  .choiceCopy strong { font-size: 13px; }
-  .choiceCopy small { font-size: 12px; }
+  .choiceCopy strong { font-size: calc(13px * var(--text-scale)); }
 }

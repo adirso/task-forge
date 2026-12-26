@@ -221,6 +221,18 @@ test.describe("mobile workspace smoke", () => {
       await page.getByRole("button", { name: "Send to AI" }).click();
       const handoff = page.getByRole("dialog", { name: /AI/ }).last();
       await expectDialogFits(page, handoff);
+      // Large text must not push a footer label into its button's edges.
+      await page.locator("html").evaluate((html) => html.setAttribute("data-text-size", "large"));
+      for (const button of await handoff.locator("footer button").all()) {
+        expect(await button.evaluate((element) => {
+          const label = document.createRange();
+          label.selectNodeContents(element);
+          const [outer, inner] = [element.getBoundingClientRect(), label.getBoundingClientRect()];
+          return Math.min(inner.left - outer.left, outer.right - inner.right);
+        }), await button.innerText()).toBeGreaterThanOrEqual(8);
+      }
+      await expectDialogFits(page, handoff);
+      await page.locator("html").evaluate((html) => html.setAttribute("data-text-size", "comfortable"));
       await handoff.getByRole("button", { name: "Cancel" }).click();
 
       await page.getByRole("button", { name: "Preview phone-notes.txt" }).click();
