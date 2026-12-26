@@ -1,8 +1,6 @@
 import { randomUUID } from "node:crypto";
-import type { InboxItem } from "@taskforge/contracts";
+import { listAlertItems, type AlertItem } from "./alert-items.js";
 import { AlertSendError, type AlertChannel } from "./alert-service.js";
-import { redactArtifactText } from "./artifact-service.js";
-import { InboxApplicationService } from "./inbox-service.js";
 import type { AlertSubscriptionEntity } from "./models.js";
 import type { UnitOfWork } from "./repositories.js";
 
@@ -15,18 +13,16 @@ const LEASE_MS = 60_000;
 type Options = { now?: () => Date; logger?: { warn?: (details: Record<string, unknown>, message: string) => void } };
 
 /**
- * Compares each person's "Needs you" list with the alerts already sent. It runs on its own timer,
- * apart from task changes, so a slow or broken channel can never delay or fail one. Reading the same
- * list the person sees also means access is checked again before every send.
+ * Compares what each person should know about with the alerts already sent. It runs on its own timer,
+ * apart from task changes, so a slow or broken channel can never delay or fail one. Reading the
+ * "Needs you" list the person sees also means access is checked again before every send.
  */
 export class AlertDispatcher {
-  private readonly inbox: InboxApplicationService;
   private readonly now: () => Date;
   private timer: ReturnType<typeof setInterval> | null = null;
   private running: Promise<void> | null = null;
 
   constructor(private readonly unitOfWork: UnitOfWork, private readonly channel: AlertChannel, private readonly decrypt: (ciphertext: string) => string, private readonly options: Options = {}) {
-    this.inbox = new InboxApplicationService(unitOfWork);
     this.now = options.now ?? (() => new Date());
   }
 
@@ -64,7 +60,7 @@ export class AlertDispatcher {
 
   private async alert(person: AlertSubscriptionEntity & { userRole: "ADMIN" | "MEMBER" }, credential: string, publicUrl: string) {
     const channel = this.channel.id;
-    const items = new Map((await this.inbox.list({ actor: { userId: person.userId, kind: "HUMAN", role: person.userRole, tokenScopes: null } })).map((item) => [item.id, item]));
+    const items = new Map((await listAlertItems(this.unitOfWork, { actor: { userId: person.userId, kind: "HUMAN", role: person.userRole, tokenScopes: null } })).map((item) => [item.id, item]));
     const now = this.now().toISOString();
     const due = await this.unitOfWork.run(async ({ alerts }) => {
       const current = await alerts.findSubscription(person.userId, channel);
@@ -80,12 +76,12 @@ export class AlertDispatcher {
     }
   }
 
-  private async send(id: string, item: InboxItem, destination: string, credential: string, publicUrl: string) {
+  private async send(id: string, item: AlertItem, destination: string, credential: string, publicUrl: string) {
     const claimedAt = this.now();
     const attempt = await this.unitOfWork.run(({ alerts }) => alerts.claim(id, claimedAt.toISOString(), new Date(claimedAt.getTime() + LEASE_MS).toISOString()));
     if (attempt === null) return;
     try {
-      await this.channel.send(credential, destination, alertText(item, publicUrl));
+      await this.channel.send(credential, destination, item.text(publicUrl));
     } catch (error) {
       const failure = error instanceof AlertSendError ? error : new AlertSendError("The alert could not be sent");
       const now = this.now();
@@ -97,11 +93,4 @@ export class AlertDispatcher {
     }
     await this.unitOfWork.run(({ alerts }) => alerts.markDelivered(id, this.now().toISOString()));
   }
-}
-
-/** Leaves out the question, plan or error itself: agents write those, and they can contain secrets. */
-function alertText(item: InboxItem, publicUrl: string) {
-  const key = `${item.projectKey}-${item.taskNumber}`;
-  const link = `${publicUrl}/?view=board&project=${encodeURIComponent(item.projectKey)}&task=${encodeURIComponent(key)}`;
-  return `${item.reason}\n\n${key}: ${redactArtifactText(item.taskTitle).slice(0, 200)}\n${link}`;
 }

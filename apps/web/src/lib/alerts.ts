@@ -1,6 +1,6 @@
-import type { AlertDelivery, InboxItemType } from "@taskforge/contracts";
+import type { AlertDelivery, AlertItemType } from "@taskforge/contracts";
 
-export const ALERT_ITEM_LABELS: Record<InboxItemType, string> = {
+export const ALERT_ITEM_LABELS: Record<AlertItemType, string> = {
   AGENT_QUESTION: "Agent question",
   PLAN_APPROVAL: "Plan approval",
   MERGE_DECISION: "Merge decision",
@@ -8,7 +8,13 @@ export const ALERT_ITEM_LABELS: Record<InboxItemType, string> = {
   RUN_LIMIT_REQUEST: "More agent runs",
   TASK_STUCK: "Stuck task",
   FAILED_RUN: "Failed run",
+  BACKUP_FAILED: "Failed backup",
 };
+
+/** What the alert was about. Alerts about the server have no task. */
+export function alertSubject({ projectKey, taskNumber, itemType }: Pick<AlertDelivery, "projectKey" | "taskNumber" | "itemType">): string {
+  return projectKey === null ? ALERT_ITEM_LABELS[itemType] : `${projectKey}-${taskNumber} · ${ALERT_ITEM_LABELS[itemType]}`;
+}
 
 export function describeAlertDelivery({ status, attemptCount, lastError }: AlertDelivery): string {
   const attempts = `${attemptCount} ${attemptCount === 1 ? "attempt" : "attempts"}`;

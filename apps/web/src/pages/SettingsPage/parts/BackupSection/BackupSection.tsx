@@ -1,4 +1,5 @@
 import { Check, Download, Upload } from "lucide-react";
+import { BackupSchedule } from "./BackupSchedule";
 import type { BackupSectionProps } from "./types";
 import styles from "./BackupSection.module.css";
 
@@ -7,9 +8,10 @@ export function BackupSection({ backupBusy, backupError, backupMessage, onExport
     <div className={styles.root}>
       <div className={styles.heading}>
         <h2>Database backup</h2>
-        <p>Export a redacted transfer backup or restore a compatible secure archive. Redacted exports cannot be restored because they do not contain credentials; secrets are never shown in this interface.</p>
+        <p>Export a redacted transfer backup or restore a compatible secure archive. Redacted exports cannot be restored here because they do not contain credentials; secrets are never shown in this interface.</p>
       </div>
       <div className={styles.actions}>
+        <BackupSchedule />
         <section className={styles.card}>
           <Download />
           <div>

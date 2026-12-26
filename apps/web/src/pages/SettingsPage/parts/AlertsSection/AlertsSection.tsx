@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import type { AlertChannelInfo, AlertDelivery, AlertPreferences } from "@taskforge/contracts";
 import { ExternalLink, RefreshCw, Send, Unplug } from "lucide-react";
-import { ALERT_ITEM_LABELS, describeAlertDelivery, opensOnlyHere } from "../../../../lib/alerts";
+import { alertSubject, describeAlertDelivery, opensOnlyHere } from "../../../../lib/alerts";
 import { api } from "../../../../lib/api";
 import type { AlertsSectionProps } from "./types";
 import styles from "./AlertsSection.module.css";
@@ -72,7 +72,7 @@ export function AlertsSection({ isAdmin, onSuccess, onError }: AlertsSectionProp
       <section className={styles.card} aria-labelledby="my-alerts">
         <div className={styles.heading}>
           <h2 id="my-alerts">Telegram alerts</h2>
-          <p>Get a message when something new needs you: agent questions, plans, decisions, and failed runs. It works with TaskForge closed.</p>
+          <p>Get a message when something new needs you: agent questions, plans, decisions, and failed runs.{isAdmin && " Administrators also hear about failed scheduled backups."} It works with TaskForge closed.</p>
         </div>
         <div className={styles.body}>
           {loadError && <p className="form-error" role="alert">{loadError}</p>}
@@ -131,7 +131,7 @@ export function AlertsSection({ isAdmin, onSuccess, onError }: AlertsSectionProp
             <ul className={styles.deliveries}>
               {deliveries.map((delivery) => (
                 <li key={delivery.id}>
-                  <strong>{delivery.projectKey}-{delivery.taskNumber} · {ALERT_ITEM_LABELS[delivery.itemType]}</strong>
+                  <strong>{alertSubject(delivery)}</strong>
                   <small>{delivery.userName} · {new Date(delivery.createdAt).toLocaleString()}</small>
                   <span className={delivery.status === "FAILED" ? styles.failed : undefined}>{describeAlertDelivery(delivery)}</span>
                 </li>

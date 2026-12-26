@@ -1010,9 +1010,10 @@ export interface AlertDelivery {
   channel: AlertChannelId;
   userId: string;
   userName: string;
-  itemType: InboxItemType;
-  projectKey: string;
-  taskNumber: number;
+  itemType: AlertItemType;
+  /** Null when the alert is about the server, not a task. */
+  projectKey: string | null;
+  taskNumber: number | null;
   status: AlertDeliveryStatus;
   attemptCount: number;
   nextAttemptAt: string;
@@ -1023,6 +1024,27 @@ export interface AlertDelivery {
 }
 
 export type InboxItemType = "AGENT_QUESTION" | "PLAN_APPROVAL" | "MERGE_DECISION" | "PENDING_DECISION" | "RUN_LIMIT_REQUEST" | "TASK_STUCK" | "FAILED_RUN";
+
+/** What an alert can be about: anything in the inbox, or a problem only administrators hear about. */
+export type AlertItemType = InboxItemType | "BACKUP_FAILED";
+
+export interface BackupScheduleStatus {
+  enabled: boolean;
+  folder: string | null;
+  /** How many scheduled copies are kept. */
+  keep: number;
+  includeSecrets: boolean;
+  running: boolean;
+  lastSuccessAt: string | null;
+  lastFileName: string | null;
+  lastFileSize: number | null;
+  /** The latest failure, kept after a later backup succeeds. */
+  lastError: string | null;
+  lastFailedAt: string | null;
+  /** True until a backup succeeds again. */
+  failing: boolean;
+  nextRunAt: string | null;
+}
 
 export interface InboxItem {
   id: string;

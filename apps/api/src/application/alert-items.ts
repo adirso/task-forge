@@ -1,0 +1,29 @@
+import type { AlertItemType, InboxItem } from "@taskforge/contracts";
+import { redactArtifactText } from "./artifact-service.js";
+import type { RequestContext } from "./context.js";
+import { InboxApplicationService } from "./inbox-service.js";
+import type { UnitOfWork } from "./repositories.js";
+
+export interface AlertItem {
+  id: string;
+  type: AlertItemType;
+  taskId: string | null;
+  /** The message to send. It never includes text that agents or errors produced, because that can contain secrets. */
+  text: (publicUrl: string) => string;
+}
+
+/** Everything a person should be alerted about: their "Needs you" list and, for administrators, failing backups. */
+export async function listAlertItems(unitOfWork: UnitOfWork, context: RequestContext): Promise<AlertItem[]> {
+  const inbox = (await new InboxApplicationService(unitOfWork).list(context)).map((item): AlertItem => ({ id: item.id, type: item.type, taskId: item.taskId, text: (publicUrl) => taskText(item, publicUrl) }));
+  if (context.actor.kind !== "HUMAN" || context.actor.role !== "ADMIN") return inbox;
+  const failingSince = (await unitOfWork.run(({ backupSchedule }) => backupSchedule.find()))?.failingSince;
+  if (!failingSince) return inbox;
+  // The id stays the same until a backup succeeds, so repeated failures send one alert.
+  return [...inbox, { id: `BACKUP_FAILED:${failingSince}`, type: "BACKUP_FAILED", taskId: null, text: (publicUrl) => `The scheduled database backup failed\n\nOpen Settings to see why.\n${publicUrl}/?settings=backup` }];
+}
+
+function taskText(item: InboxItem, publicUrl: string) {
+  const key = `${item.projectKey}-${item.taskNumber}`;
+  const link = `${publicUrl}/?view=board&project=${encodeURIComponent(item.projectKey)}&task=${encodeURIComponent(key)}`;
+  return `${item.reason}\n\n${key}: ${redactArtifactText(item.taskTitle).slice(0, 200)}\n${link}`;
+}

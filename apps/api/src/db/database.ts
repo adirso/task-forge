@@ -961,6 +961,29 @@ export const migrations: readonly Migration[] = [
       for (const [table, column, type] of columns) if (!(await hasColumn(executor, dialect, table, column))) await executor.run(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`, []);
     },
   },
+  {
+    version: "0044_scheduled_backups",
+    async up(executor, dialect) {
+      const mysql = dialect === "mysql";
+      const table = mysql ? ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci" : ")";
+      const id = mysql ? "CHAR(36)" : "TEXT";
+      const at = mysql ? "VARCHAR(30)" : "TEXT";
+      const string = (length: number) => mysql ? `VARCHAR(${length})` : "TEXT";
+      // One row shared by every API server. locked_by names the server that is making a backup.
+      await executor.run(`CREATE TABLE IF NOT EXISTS backup_schedule (id ${string(16)} PRIMARY KEY, next_run_at ${at} NOT NULL, locked_by ${id} NULL, locked_until ${at} NULL, last_success_at ${at} NULL, last_file_name ${string(120)} NULL, last_file_size BIGINT NULL, last_error ${string(250)} NULL, last_failed_at ${at} NULL, failing_since ${at} NULL${table}`, []);
+      // Only files listed here are ever deleted.
+      await executor.run(`CREATE TABLE IF NOT EXISTS scheduled_backup_files (file_name ${string(120)} PRIMARY KEY, folder TEXT NOT NULL, created_at ${at} NOT NULL${table}`, []);
+      // Alerts about the server have no task.
+      if (mysql) { await executor.run("ALTER TABLE alert_deliveries MODIFY COLUMN task_id CHAR(36) NULL", []); return; }
+      await executor.run("CREATE TABLE alert_deliveries_new (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, channel TEXT NOT NULL, item_id TEXT NOT NULL, item_type TEXT NOT NULL, task_id TEXT NULL, open_key TEXT NULL UNIQUE, status TEXT NOT NULL, attempt_count INTEGER NOT NULL DEFAULT 0, next_attempt_at TEXT NOT NULL, locked_until TEXT NULL, last_error TEXT NULL, delivered_at TEXT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE, FOREIGN KEY (task_id) REFERENCES tasks(id) ON DELETE CASCADE)", []);
+      const columns = "id, user_id, channel, item_id, item_type, task_id, open_key, status, attempt_count, next_attempt_at, locked_until, last_error, delivered_at, created_at, updated_at";
+      await executor.run(`INSERT INTO alert_deliveries_new (${columns}) SELECT ${columns} FROM alert_deliveries`, []);
+      await executor.run("DROP TABLE alert_deliveries", []);
+      await executor.run("ALTER TABLE alert_deliveries_new RENAME TO alert_deliveries", []);
+      await executor.run("CREATE INDEX idx_alert_deliveries_user ON alert_deliveries (user_id, channel, created_at)", []);
+      await executor.run("CREATE INDEX idx_alert_deliveries_created ON alert_deliveries (created_at, id)", []);
+    },
+  },
 ];
 
 async function validateMigrationLedger(adapter: Adapter, registry: readonly Migration[]) {

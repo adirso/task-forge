@@ -325,6 +325,11 @@ export default function App() {
       const { notification: updated } = await api.readNotification(notification.id);
       setNotifications((items) => items.map((item) => item.id === updated.id ? updated : item));
     }
+    if (notification.type === "BACKUP_FAILED") {
+      // A full load, because an open settings page keeps its own tab.
+      window.location.assign("/?settings=backup");
+      return;
+    }
     if (notification.projectId) { leaveWorkspacePages(); await loadProject(notification.projectId); }
     if (notification.taskId) {
       try { const { task } = await api.task(notification.taskId); setSelectedTask(task); }

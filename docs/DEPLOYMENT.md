@@ -47,6 +47,9 @@ Put these in a `.env` file next to `compose.yaml`, then run `docker compose up -
 | `TASKFORGE_ADMIN_EMAIL` | `admin@taskforge.local` | Email of the first administrator. Set it before the first start; password resets use it too |
 | `TASKFORGE_TRUST_PROXY` | unset | Set to `uniquelocal` when a proxy on the same computer forwards requests, so login limits see real client addresses. Use it only with the default `TASKFORGE_BIND` |
 | `TASKFORGE_WEBHOOK_ALLOWED_ORIGINS` | unset | Local webhook receivers, such as Smithy (see below) |
+| `TASKFORGE_BACKUP_DIR` | unset | Folder on this computer for [daily backups](#daily-backups). Setting it turns them on |
+| `TASKFORGE_BACKUP_KEEP` | `7` | How many daily backups to keep |
+| `TASKFORGE_BACKUP_INCLUDE_SECRETS` | `false` | Set to `true` to include password hashes, tokens, and webhook secrets in daily backups |
 
 The other variables on this page, such as `JWT_SECRET` and `DATABASE_PATH`, are not read from `.env` by the Docker setup.
 
@@ -54,7 +57,7 @@ Put TaskForge behind TLS before anyone reaches it over a network.
 
 ### What is stored where
 
-Everything lives in the `taskforge_data` volume, mounted at `/data`: the SQLite database, attachments, and two random secrets created on the first start. `secrets/jwt-secret` signs sessions. `secrets/token-encryption-key` encrypts webhook secrets and agent tokens, and nothing can recover them without it. The image contains no secrets, and TaskForge runs as a non-root user.
+Everything except daily backups lives in the `taskforge_data` volume, mounted at `/data`: the SQLite database, attachments, and two random secrets created on the first start. `secrets/jwt-secret` signs sessions. `secrets/token-encryption-key` encrypts webhook secrets and agent tokens, and nothing can recover them without it. The image contains no secrets, and TaskForge runs as a non-root user.
 
 Restarting or replacing the container keeps the volume. `docker compose down -v` deletes it.
 
@@ -71,7 +74,7 @@ Fill in the password with the output of `openssl rand -hex 24`, then start as us
 
 ### Back up
 
-This works while TaskForge is running, for both databases:
+For automatic copies, turn on [daily backups](#daily-backups). To make a full backup by hand, including secrets, use the commands below. This works while TaskForge is running, for both databases:
 
 ```bash
 docker compose exec taskforge node apps/api/dist/backup.js create --output /data/backups/workspace.tar.gz --include-secrets
@@ -136,6 +139,9 @@ Important variables:
 | `DATABASE_URL` | — | MySQL connection URL |
 | `JWT_SECRET` | placeholder | Session signing secret; replace outside local demos |
 | `JWT_SECRET_FILE` / `TOKEN_ENCRYPTION_KEY_FILE` | unset | Read the secret from this file instead; the file wins over the plain variable |
+| `BACKUP_DIR` | unset | Folder for [daily backups](#daily-backups). Setting it turns them on |
+| `BACKUP_KEEP` | `7` | How many daily backups to keep |
+| `BACKUP_INCLUDE_SECRETS` | `false` | Set to `true` to include password hashes, tokens, and webhook secrets in daily backups |
 | `WEB_ROOT` | unset | Folder of the built web app (`apps/web/dist`) for the API to serve |
 | `CORS_ORIGIN` | localhost and loopback web origins | Allowed browser origins |
 | `WEB_HOST` | `127.0.0.1` | Address the development web app listens on; set a LAN address to share it |
@@ -168,6 +174,54 @@ Administrators manage people in **Settings > People**. No email server is needed
 - **The last active administrator** cannot be deactivated. If every administrator forgets their password, use the [command above](#start), which also reactivates the account.
 - Account actions are rate limited and recorded in the `security_audit_events` table.
 
+## Daily backups
+
+TaskForge can back up its database and attachments once a day, with SQLite or MySQL.
+
+> **Use another disk.** Copies on the same disk as TaskForge do not protect you when that disk fails or the computer is lost. Choose a folder on another disk or a network drive, or copy the files to another computer regularly.
+
+**With Docker**, add the folder to `.env`, then run `docker compose up -d --wait`:
+
+```dotenv
+TASKFORGE_BACKUP_DIR=/mnt/backup-disk/taskforge
+```
+
+On Linux, create the folder first and give it to the container's user: `sudo install -d -o 1000 -g 1000 -m 700 /mnt/backup-disk/taskforge`.
+
+**With Node.js**, set `BACKUP_DIR` in the root `.env` and restart the API.
+
+How it behaves:
+
+- The first backup starts right away, and the next one 24 hours after the last. If the server was off at that time, the backup runs when it starts. Restarting does not make an extra one, and API servers that share a database make one between them.
+- Each backup is read back and checked before it counts. The newest 7 are kept; change that with `BACKUP_KEEP` (`TASKFORGE_BACKUP_KEEP` in Docker).
+- Older copies are deleted only after a new backup succeeds. TaskForge deletes only files it recorded making in the current folder, so other files, copies in a previous folder, and copies newer than a restored database stay until you delete them.
+- Files are readable only by the user TaskForge runs as.
+- **Settings > Backup** shows the last backup and the last error. A failed backup is tried again every 15 minutes. Administrators get one notification, and one [Telegram alert](#telegram-alerts) if they connected it, until a backup succeeds again.
+- While a backup is made, the system's temporary folder needs space for an uncompressed copy of the database and attachments.
+
+### Restore a daily backup
+
+Stop TaskForge first. This replaces the current workspace.
+
+With Docker:
+
+```bash
+docker compose stop taskforge
+docker compose run --rm taskforge ls /backups
+docker compose run --rm taskforge node apps/api/dist/backup.js restore --input /backups/FILE_NAME --force
+docker compose up -d --wait
+```
+
+With Node.js:
+
+```bash
+npm run backup:restore -w @taskforge/api -- --input /path/to/FILE_NAME --force
+```
+
+Daily backups leave out password hashes, API tokens, webhook secrets, and the Telegram bot. After restoring one, set an administrator password with the [command above](#start) (or `npm run admin:bootstrap` without Docker), send everyone a reset link, and set up agent tokens, webhooks, and alerts again.
+
+To avoid that, set `BACKUP_INCLUDE_SECRETS=true` (`TASKFORGE_BACKUP_INCLUDE_SECRETS=true` in Docker) and protect the files like passwords. Webhook secrets, agent tokens, and the Telegram bot also need the same `TOKEN_ENCRYPTION_KEY` on the restored server. It is never in the backup, so keep a copy of it (in Docker, `/data/secrets`) somewhere safe.
+
 ## Telegram alerts
 
 TaskForge can message people when something new appears in their **Needs you** list, even with no tab open.
@@ -180,6 +234,7 @@ How it behaves:
 
 - The API checks every 10 seconds and needs outgoing HTTPS access to `api.telegram.org`. No incoming connection is needed.
 - People are alerted only about items in their own **Needs you** list, and access is checked again before each retry. Administrators see every project there, so they are alerted about every project.
+- Administrators are also alerted when a [daily backup](#daily-backups) fails.
 - Each item is sent once. It is sent again only if it leaves the list and comes back. If the API stops, or the connection drops, in the moment between Telegram accepting a message and TaskForge recording it, that message can arrive twice.
 - A failed send is tried up to 5 times over about 8 minutes, or later if Telegram asks. Errors that cannot fix themselves, such as a blocked bot, are not retried. Administrators see recent alerts and failures in **Settings > Alerts**.
 - Messages pass through Telegram's servers. They contain the reason, task key, task title, and a link. The question, plan, or error is left out because it could contain a secret.

@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
-import { DEFAULT_DEPENDENCY_RESOLUTION_STATUSES, DEFAULT_PROJECT_REVIEW_POLICY, DEFAULT_PROJECT_STATUSES, TASK_STATUSES, agentBudgetLimitsSchema, agentCapabilityProfileSchema, agentWorkflowSchema, dependencyResolutionStatusesSchema, projectEscalationPolicySchema, projectManagementPolicySchema, projectReviewPolicySchema, type AgentArtifactMetadata, type AgentArtifactType, type AgentUsageBreakdown, type AgentUsageReport, type AgentUsageTotals, type RunLimitRequest, type TaskStatus } from "@taskforge/contracts";
+import { type AlertItemType, DEFAULT_DEPENDENCY_RESOLUTION_STATUSES, DEFAULT_PROJECT_REVIEW_POLICY, DEFAULT_PROJECT_STATUSES, TASK_STATUSES, agentBudgetLimitsSchema, agentCapabilityProfileSchema, agentWorkflowSchema, dependencyResolutionStatusesSchema, projectEscalationPolicySchema, projectManagementPolicySchema, projectReviewPolicySchema, type AgentArtifactMetadata, type AgentArtifactType, type AgentUsageBreakdown, type AgentUsageReport, type AgentUsageTotals, type RunLimitRequest, type TaskStatus } from "@taskforge/contracts";
 import type { AccountLinkEntity, UserCredentials, ActivityEntity, AlertSubscriptionEntity, InboxEntryEntity, AgentArtifactEntity, AgentArtifactSummary, AgentBudgetEntity, AgentContextPackEntity, AgentHandoffEntity, AgentLastActiveEntity, AgentLogEntity, AgentPlanEntity, AgentRunCredentialEntity, AgentRunEntity, AgentUsageEventEntity, ApiTokenEntity, AttachmentEntity, AutomationEntity, DeliveryMonitorHealthEntity, NotificationEntity, PageRequest, PhaseEntity, ProjectEntity, ProjectTrackedTimeEntity, ReportingTaskEntity, TaskDependencyEntity, TaskDispatchEntity, TaskHoldEntity, TaskEntity, TaskFindingEntity, TaskGateEntity, TaskStatusCountEntity, TaskTagEntity, TaskUpdateEntity, UserEntity, WebhookDeliveryEntity } from "../application/models.js";
-import type { ManagementRepository, AccountLinkRepository, AlertRepository, AgentArtifactRepository, AgentBudgetRepository, AgentContextPackRepository, AgentHandoffRepository, AgentLogRepository, AgentPlanRepository, AgentRunRepository, AgentPerformanceRepository, AgentUsageRepository, ApiTokenRepository, AttachmentRepository, ActivityRepository, AutomationRepository, DeliveryMonitorRepository, MembershipRepository, InboxRepository, NotificationRepository, PhaseRepository, ProjectRepository, ReportingRepository, RepositorySet, SearchRepository, TaskDependencyRepository, TaskFindingRepository, TaskGateRepository, TaskRepository, TaskTagRepository, TaskUpdateRepository, UserRepository, WebhookDeliveryRepository } from "../application/repositories.js";
+import type { ManagementRepository, AccountLinkRepository, AlertRepository, BackupScheduleRepository, AgentArtifactRepository, AgentBudgetRepository, AgentContextPackRepository, AgentHandoffRepository, AgentLogRepository, AgentPlanRepository, AgentRunRepository, AgentPerformanceRepository, AgentUsageRepository, ApiTokenRepository, AttachmentRepository, ActivityRepository, AutomationRepository, DeliveryMonitorRepository, MembershipRepository, InboxRepository, NotificationRepository, PhaseRepository, ProjectRepository, ReportingRepository, RepositorySet, SearchRepository, TaskDependencyRepository, TaskFindingRepository, TaskGateRepository, TaskRepository, TaskTagRepository, TaskUpdateRepository, UserRepository, WebhookDeliveryRepository } from "../application/repositories.js";
 import type { TaskFilters } from "../application/services.js";
 import { decodeCursor, toPage } from "./pagination.js";
 import { parseTokenScopes } from "../lib/token-access.js";
@@ -645,9 +645,9 @@ function createAlertRepository(db: DatabasePort): AlertRepository {
     },
     async findLastError(userId, channel) { return nullableText((await db.prepare("SELECT last_error FROM alert_deliveries WHERE user_id = ? AND channel = ? AND status IN ('RETRYING', 'DELIVERED', 'FAILED') ORDER BY updated_at DESC, id DESC LIMIT 1").get(userId, channel))?.last_error); },
     async listDeliveries(limit) {
-      const rows = await db.prepare(`SELECT d.*, u.name AS user_name, t.number AS task_number, p.\`key\` AS project_key FROM alert_deliveries d JOIN users u ON u.id = d.user_id JOIN tasks t ON t.id = d.task_id JOIN projects p ON p.id = t.project_id WHERE d.status <> 'SKIPPED' ORDER BY d.created_at DESC, d.id DESC LIMIT ${queryLimit(limit)}`).all();
+      const rows = await db.prepare(`SELECT d.*, u.name AS user_name, t.number AS task_number, p.\`key\` AS project_key FROM alert_deliveries d JOIN users u ON u.id = d.user_id LEFT JOIN tasks t ON t.id = d.task_id LEFT JOIN projects p ON p.id = t.project_id WHERE d.status <> 'SKIPPED' ORDER BY d.created_at DESC, d.id DESC LIMIT ${queryLimit(limit)}`).all();
       return rows.map((row) => ({
-        id: text(row.id), channel: row.channel as AlertSubscriptionEntity["channel"], userId: text(row.user_id), userName: text(row.user_name), itemType: row.item_type as InboxEntryEntity["type"], projectKey: text(row.project_key), taskNumber: Number(row.task_number),
+        id: text(row.id), channel: row.channel as AlertSubscriptionEntity["channel"], userId: text(row.user_id), userName: text(row.user_name), itemType: row.item_type as AlertItemType, projectKey: nullableText(row.project_key), taskNumber: row.task_number === null ? null : Number(row.task_number),
         status: row.status as "PENDING", attemptCount: Number(row.attempt_count), nextAttemptAt: date(row.next_attempt_at), lastError: nullableText(row.last_error), deliveredAt: nullableText(row.delivered_at), createdAt: date(row.created_at), updatedAt: date(row.updated_at),
       }));
     },
@@ -1044,6 +1044,39 @@ function createSearchRepository(db: DatabasePort): SearchRepository {
   return { async searchAccessible(input) { const access = input.isAdmin ? "1 = 1" : "EXISTS (SELECT 1 FROM project_members pm WHERE pm.project_id = t.project_id AND pm.user_id = ?)"; const values: unknown[] = input.isAdmin ? [`%${input.query}%`, `%${input.query}%`] : [input.actorId, `%${input.query}%`, `%${input.query}%`]; const where = [access, "(t.title LIKE ? OR t.description LIKE ?)"]; const cursor = decodeCursor(input.page.cursor, 2); if (cursor) { where.push("(t.updated_at < ? OR (t.updated_at = ? AND t.id > ?))"); values.push(cursor[0], cursor[0], cursor[1]); } const rows = await db.prepare(`SELECT t.*, p.name AS project_name, p.\`key\` AS project_key, p.color AS project_color FROM tasks t JOIN projects p ON p.id = t.project_id WHERE ${where.join(" AND ")} ORDER BY t.updated_at DESC, t.id ASC LIMIT ${input.page.limit + 1}`).all(...values); const hydrated = await hydrateTasks(db, rows.map((row) => ({ ...toTask(row), projectName: text(row.project_name), projectKey: text(row.project_key), projectColor: text(row.project_color) }))); return toPage(hydrated, input.page, (task) => [task.updatedAt, task.id]); } };
 }
 
+function createBackupScheduleRepository(db: DatabasePort): BackupScheduleRepository {
+  const release = "locked_by = NULL, locked_until = NULL";
+  return {
+    async find() {
+      const row = await db.prepare("SELECT * FROM backup_schedule WHERE id = 'daily'").get();
+      return row ? {
+        nextRunAt: date(row.next_run_at), lockedBy: nullableText(row.locked_by), lockedUntil: nullableText(row.locked_until), lastSuccessAt: nullableText(row.last_success_at), lastFileName: nullableText(row.last_file_name),
+        lastFileSize: row.last_file_size === null ? null : Number(row.last_file_size), lastError: nullableText(row.last_error), lastFailedAt: nullableText(row.last_failed_at), failingSince: nullableText(row.failing_since),
+      } : null;
+    },
+    async claim(owner, now, lockedUntil) {
+      const claimed = await db.prepare("UPDATE backup_schedule SET locked_by = ?, locked_until = ? WHERE id = 'daily' AND next_run_at <= ? AND (locked_until IS NULL OR locked_until <= ?)").run(owner, lockedUntil, now, now);
+      if (claimed.changes) return true;
+      return Boolean((await db.prepare("INSERT OR IGNORE INTO backup_schedule (id, next_run_at, locked_by, locked_until) VALUES ('daily', ?, ?, ?)").run(now, owner, lockedUntil)).changes);
+    },
+    async renew(owner, lockedUntil) { return Boolean((await db.prepare("UPDATE backup_schedule SET locked_until = ? WHERE id = 'daily' AND locked_by = ?").run(lockedUntil, owner)).changes); },
+    async succeed(owner, input) {
+      const saved = await db.prepare(`UPDATE backup_schedule SET last_success_at = ?, last_file_name = ?, last_file_size = ?, failing_since = NULL, next_run_at = ?, ${release} WHERE id = 'daily' AND locked_by = ?`).run(input.startedAt, input.fileName, input.fileSize, input.nextRunAt, owner);
+      if (!saved.changes) return false;
+      await db.prepare("INSERT INTO scheduled_backup_files (file_name, folder, created_at) VALUES (?, ?, ?)").run(input.fileName, input.folder, input.startedAt);
+      return true;
+    },
+    async fail(owner, input) {
+      return Boolean((await db.prepare(`UPDATE backup_schedule SET last_error = ?, last_failed_at = ?, failing_since = COALESCE(failing_since, ?), next_run_at = ?, ${release} WHERE id = 'daily' AND locked_by = ?`).run(input.error, input.now, input.now, input.nextRunAt, owner)).changes);
+    },
+    async listFiles(folder) {
+      // Compared here because MySQL ignores case, and folder names may differ only by case.
+      return (await db.prepare("SELECT file_name, folder FROM scheduled_backup_files ORDER BY created_at DESC, file_name DESC").all()).filter((row) => row.folder === folder).map((row) => text(row.file_name));
+    },
+    async forgetFile(fileName) { await db.prepare("DELETE FROM scheduled_backup_files WHERE file_name = ?").run(fileName); },
+  };
+}
+
 export function createRepositories(db: DatabasePort): RepositorySet {
-  return { users: createUserRepository(db), projects: createProjectRepository(db), memberships: createMembershipRepository(db), phases: createPhaseRepository(db), tasks: createTaskRepository(db), management: createManagementRepository(db), tags: createTagRepository(db), dependencies: createDependencyRepository(db), updates: createUpdateRepository(db), agentLogs: createAgentLogRepository(db), attachments: createAttachmentRepository(db), automations: createAutomationRepository(db), notifications: createNotificationRepository(db), inbox: createInboxRepository(db), alerts: createAlertRepository(db), accountLinks: createAccountLinkRepository(db), activity: createActivityRepository(db), webhookDeliveries: createWebhookDeliveryRepository(db), reporting: createReportingRepository(db), tokens: createTokenRepository(db), search: createSearchRepository(db), runs: createAgentRunRepository(db), contextPacks: createAgentContextPackRepository(db), handoffs: createAgentHandoffRepository(db), plans: createAgentPlanRepository(db), gates: createTaskGateRepository(db), findings: createTaskFindingRepository(db), deliveryMonitor: createDeliveryMonitorRepository(db), agentUsage: createAgentUsageRepository(db), agentPerformance: createAgentPerformanceRepository(db), agentBudgets: createAgentBudgetRepository(db), artifacts: createAgentArtifactRepository(db) };
+  return { users: createUserRepository(db), projects: createProjectRepository(db), memberships: createMembershipRepository(db), phases: createPhaseRepository(db), tasks: createTaskRepository(db), management: createManagementRepository(db), tags: createTagRepository(db), dependencies: createDependencyRepository(db), updates: createUpdateRepository(db), agentLogs: createAgentLogRepository(db), attachments: createAttachmentRepository(db), automations: createAutomationRepository(db), notifications: createNotificationRepository(db), inbox: createInboxRepository(db), alerts: createAlertRepository(db), backupSchedule: createBackupScheduleRepository(db), accountLinks: createAccountLinkRepository(db), activity: createActivityRepository(db), webhookDeliveries: createWebhookDeliveryRepository(db), reporting: createReportingRepository(db), tokens: createTokenRepository(db), search: createSearchRepository(db), runs: createAgentRunRepository(db), contextPacks: createAgentContextPackRepository(db), handoffs: createAgentHandoffRepository(db), plans: createAgentPlanRepository(db), gates: createTaskGateRepository(db), findings: createTaskFindingRepository(db), deliveryMonitor: createDeliveryMonitorRepository(db), agentUsage: createAgentUsageRepository(db), agentPerformance: createAgentPerformanceRepository(db), agentBudgets: createAgentBudgetRepository(db), artifacts: createAgentArtifactRepository(db) };
 }

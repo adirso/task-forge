@@ -75,7 +75,7 @@ async function hashFile(filePath: string) {
   return { size: data.byteLength, sha256: crypto.createHash("sha256").update(data).digest("hex") };
 }
 async function runTar(args: string[]) {
-  try { return await execFile("tar", args, { maxBuffer: 16 * 1024 * 1024, env: { ...process.env, LC_ALL: "C", LANG: "C" } }); }
+  try { return await execFile("tar", args, { maxBuffer: 64 * 1024 * 1024, env: { ...process.env, LC_ALL: "C", LANG: "C" } }); }
   catch (error) { throw new BackupError(`tar failed: ${error instanceof Error ? error.message : String(error)}`); }
 }
 async function copyAttachments(keys: string[], sourcePath: string, stagingPath: string) {
@@ -116,7 +116,6 @@ function attachmentKeys(tables: BackupTables) { return (tables.task_attachments 
 async function sqliteSnapshot(databasePath: string, stagingPath: string, includeSecrets: boolean) {
   if (!(await exists(databasePath))) throw new BackupError(`SQLite database does not exist: ${databasePath}`);
   const source = new Sqlite(databasePath, { readonly: true, fileMustExist: true });
-  const keys = (source.prepare("SELECT storage_key FROM task_attachments ORDER BY storage_key").all() as Array<{ storage_key: string }>).map((row) => row.storage_key);
   const targetPath = path.join(stagingPath, "database.sqlite");
   await source.backup(targetPath);
   source.close();
@@ -126,11 +125,15 @@ async function sqliteSnapshot(databasePath: string, stagingPath: string, include
       snapshot.prepare("UPDATE users SET password_hash = NULL, webhook_url = NULL, webhook_secret_ciphertext = NULL, webhook_secret_version = 0").run();
       for (const table of ["api_tokens", "alert_channels", "alert_subscriptions", "account_links"]) snapshot.prepare(`DELETE FROM ${table}`).run();
     })();
+    // Deleted values stay readable in the file's free pages until it is rebuilt.
+    snapshot.exec("VACUUM");
     snapshot.close();
   }
   const inspect = new Sqlite(targetPath, { readonly: true, fileMustExist: true });
   const versions = (inspect.prepare("SELECT version FROM schema_migrations ORDER BY version").all() as Array<{ version: string }>).map((row) => row.version);
   validateVersions(versions);
+  // Read from the snapshot: an attachment added to the live database meanwhile would not match it.
+  const keys = (inspect.prepare("SELECT storage_key FROM task_attachments ORDER BY storage_key").all() as Array<{ storage_key: string }>).map((row) => row.storage_key);
   const integrity = inspect.prepare("PRAGMA integrity_check").get() as { integrity_check?: string };
   inspect.close();
   if (integrity.integrity_check !== "ok") throw new BackupError(`SQLite snapshot failed integrity check: ${integrity.integrity_check}`);
@@ -194,16 +197,20 @@ export async function createBackup(options: BackupOptions): Promise<BackupManife
     }
     const manifest: BackupManifest = { formatVersion: FORMAT_VERSION, createdAt: new Date().toISOString(), databaseDriver: driver, includeSecrets, redacted: includeSecrets ? [] : REDACTED_FIELDS, migrationVersions: snapshot.versions, attachmentKeys: snapshot.keys, files };
     await fs.writeFile(path.join(stagingPath, "manifest.json"), `${JSON.stringify(manifest, null, 2)}\n`);
-    await runTar(["-czf", outputPath, "-C", stagingPath, "manifest.json", snapshot.databaseName, "attachments"]);
+    // Created first, so the archive is never readable by other users, whatever the umask is.
+    await fs.writeFile(outputPath, "", { mode: 0o600, flag: "wx" });
+    try { await runTar(["-czf", outputPath, "-C", stagingPath, "manifest.json", snapshot.databaseName, "attachments"]); }
+    catch (error) { await fs.rm(outputPath, { force: true }); throw error; }
     return manifest;
   } finally { await fs.rm(stagingPath, { recursive: true, force: true }).catch(() => {}); }
 }
 
-async function extractAndVerify(inputPath: string) {
+/** `limits` guards against uploads that expand to fill the disk. A workspace's own backup may be larger. */
+async function extractAndVerify(inputPath: string, { limits }: { limits: boolean }) {
   if (!(await exists(inputPath))) throw new BackupError(`Backup archive does not exist: ${inputPath}`);
   const listing = await runTar(["-tzf", inputPath]);
   const entries = listing.stdout.split("\n").map((line) => line.trim()).filter(Boolean).map(safeArchivePath);
-  if (entries.length > MAX_ARCHIVE_ENTRIES) throw new BackupError("Backup contains too many archive entries");
+  if (limits && entries.length > MAX_ARCHIVE_ENTRIES) throw new BackupError("Backup contains too many archive entries");
   const details = await runTar(["-tvzf", inputPath]);
   const months = new Set(["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]);
   let expandedBytes = 0;
@@ -218,7 +225,7 @@ async function extractAndVerify(inputPath: string) {
     const size = Number(fields[sizeIndex]);
     if (!Number.isSafeInteger(size) || size < 0) throw new BackupError("Backup entry size is invalid");
     expandedBytes += size;
-    if (expandedBytes > MAX_ARCHIVE_BYTES) throw new BackupError("Backup expands beyond the allowed size");
+    if (limits && expandedBytes > MAX_ARCHIVE_BYTES) throw new BackupError("Backup expands beyond the allowed size");
   }
   for (const entry of entries) if (entry !== "manifest.json" && entry !== "database.sqlite" && entry !== "database.json" && entry !== "attachments" && !entry.startsWith("attachments/")) throw new BackupError(`Unexpected archive entry: ${entry}`);
   const stagingPath = await fs.mkdtemp(path.join(os.tmpdir(), "taskforge-restore-"));
@@ -247,8 +254,15 @@ async function extractAndVerify(inputPath: string) {
   }
 }
 
+/** Read an archive back and compare every file with its checksum, as a restore does first. */
+export async function verifyBackup(inputPath: string) {
+  const { stagingPath, manifest } = await extractAndVerify(path.resolve(inputPath), { limits: false });
+  await fs.rm(stagingPath, { recursive: true, force: true });
+  return manifest;
+}
+
 export async function validateBackup(options: Pick<RestoreOptions, "inputPath" | "databaseDriver">) {
-  const extracted = await extractAndVerify(path.resolve(options.inputPath));
+  const extracted = await extractAndVerify(path.resolve(options.inputPath), { limits: true });
   try {
     const driver = driverOf(options.databaseDriver);
     if (extracted.manifest.databaseDriver !== driver) throw new BackupError(`Backup driver ${extracted.manifest.databaseDriver} does not match restore driver ${driver}`);
@@ -390,7 +404,7 @@ async function restoreMysql(databaseUrl: string, sourcePath: string, attachments
 }
 
 export async function restoreBackup(options: RestoreOptions) {
-  const extracted = await extractAndVerify(path.resolve(options.inputPath));
+  const extracted = await extractAndVerify(path.resolve(options.inputPath), { limits: false });
   try {
     const driver = driverOf(options.databaseDriver);
     if (extracted.manifest.databaseDriver !== driver) throw new BackupError(`Backup driver ${extracted.manifest.databaseDriver} does not match restore driver ${driver}`);

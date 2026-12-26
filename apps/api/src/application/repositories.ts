@@ -1,6 +1,6 @@
 import type { AgentPerformanceData } from "./agent-performance.js";
-import type { AccountLink, AlertChannelId, AlertDelivery, InboxItemType, UserRole, AgentArtifactType, AgentBudgetLimits, AgentBudgetScope, AgentUsageReport, AgentUsageTotals, AgentCapabilityProfile } from "@taskforge/contracts";
-import type { AccountLinkEntity, UserCredentials, ActivityEntity, AlertChannelEntity, AlertSubscriptionEntity, InboxEntryEntity, AgentArtifactEntity, AgentArtifactSummary, AgentBudgetEntity, AgentContextPackEntity, AgentCycleGrantEntity, AgentCycleStateEntity, AgentHandoffEntity, AgentLastActiveEntity, AgentLogEntity, AgentPlanEntity, AgentRunCredentialEntity, AgentRunEntity, AgentRunInterventionEntity, AgentUsageEventEntity, AgentWebhookConfiguration, ApiTokenEntity, AttachmentEntity, AutomationEntity, DeliveryMonitorHealthEntity, NotificationEntity, Page, PageRequest, PhaseEntity, ProjectEntity, ProjectPhaseMetricEntity, ProjectTrackedTimeEntity, ReportingTaskEntity, TaskDispatchEntity, TaskHoldEntity, TaskDependencyEntity, TaskEntity, TaskFindingEntity, TaskGateEntity, TaskStatusCountEntity, TaskTagEntity, TaskUpdateEntity, UserEntity, WebhookDeliveryEntity } from "./models.js";
+import type { AccountLink, AlertChannelId, AlertDelivery, AlertItemType, UserRole, AgentArtifactType, AgentBudgetLimits, AgentBudgetScope, AgentUsageReport, AgentUsageTotals, AgentCapabilityProfile } from "@taskforge/contracts";
+import type { AccountLinkEntity, UserCredentials, ActivityEntity, AlertChannelEntity, AlertSubscriptionEntity, BackupScheduleEntity, InboxEntryEntity, AgentArtifactEntity, AgentArtifactSummary, AgentBudgetEntity, AgentContextPackEntity, AgentCycleGrantEntity, AgentCycleStateEntity, AgentHandoffEntity, AgentLastActiveEntity, AgentLogEntity, AgentPlanEntity, AgentRunCredentialEntity, AgentRunEntity, AgentRunInterventionEntity, AgentUsageEventEntity, AgentWebhookConfiguration, ApiTokenEntity, AttachmentEntity, AutomationEntity, DeliveryMonitorHealthEntity, NotificationEntity, Page, PageRequest, PhaseEntity, ProjectEntity, ProjectPhaseMetricEntity, ProjectTrackedTimeEntity, ReportingTaskEntity, TaskDispatchEntity, TaskHoldEntity, TaskDependencyEntity, TaskEntity, TaskFindingEntity, TaskGateEntity, TaskStatusCountEntity, TaskTagEntity, TaskUpdateEntity, UserEntity, WebhookDeliveryEntity } from "./models.js";
 import type { TaskFilters } from "./services.js";
 
 export interface UserRepository {
@@ -278,7 +278,7 @@ export interface AlertRepository {
   /** Items that already have an alert, or were already waiting when alerts were turned on. */
   listOpenItems(userId: string, channel: AlertChannelId): Promise<string[]>;
   /** Record an item once; another server recording the same item is ignored. `alert: false` only marks it as known. */
-  openItem(input: { id: string; userId: string; channel: AlertChannelId; itemId: string; itemType: InboxItemType; taskId: string; alert: boolean; now: string }): Promise<void>;
+  openItem(input: { id: string; userId: string; channel: AlertChannelId; itemId: string; itemType: AlertItemType; taskId: string | null; alert: boolean; now: string }): Promise<void>;
   /** Forget waiting items and cancel their unsent alerts. All of the person's items unless `itemIds` is given. */
   closeItems(userId: string, channel: AlertChannelId, now: string, itemIds?: string[]): Promise<void>;
   listDue(userId: string, channel: AlertChannelId, now: string): Promise<Array<{ id: string; itemId: string }>>;
@@ -288,6 +288,19 @@ export interface AlertRepository {
   markFailedAttempt(id: string, input: { error: string; nextAttemptAt: string | null; now: string }): Promise<void>;
   findLastError(userId: string, channel: AlertChannelId): Promise<string | null>;
   listDeliveries(limit: number): Promise<AlertDelivery[]>;
+}
+
+export interface BackupScheduleRepository {
+  find(): Promise<BackupScheduleEntity | null>;
+  /** Take the due backup so no other server makes it. False if it is not due or was taken. */
+  claim(owner: string, now: string, lockedUntil: string): Promise<boolean>;
+  /** These three return false when the owner no longer holds the claim. */
+  renew(owner: string, lockedUntil: string): Promise<boolean>;
+  succeed(owner: string, input: { startedAt: string; folder: string; fileName: string; fileSize: number; nextRunAt: string }): Promise<boolean>;
+  fail(owner: string, input: { error: string; now: string; nextRunAt: string }): Promise<boolean>;
+  /** Files the schedule created in this folder, newest first. */
+  listFiles(folder: string): Promise<string[]>;
+  forgetFile(fileName: string): Promise<void>;
 }
 
 export interface ReportingRepository {
@@ -316,6 +329,7 @@ export interface RepositorySet {
   notifications: NotificationRepository;
   inbox: InboxRepository;
   alerts: AlertRepository;
+  backupSchedule: BackupScheduleRepository;
   accountLinks: AccountLinkRepository;
   activity: ActivityRepository;
   webhookDeliveries: WebhookDeliveryRepository;
