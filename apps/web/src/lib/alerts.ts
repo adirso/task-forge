@@ -12,10 +12,13 @@ export const ALERT_ITEM_LABELS: Record<AlertItemType, string> = {
   BACKUP_FAILED: "Failed backup",
 };
 
-/** What the alert was about. Alerts about the server have no task. */
-export function alertSubject({ projectKey, taskNumber, phaseNumber, itemType }: Pick<AlertDelivery, "projectKey" | "taskNumber" | "phaseNumber" | "itemType">): string {
-  if (phaseNumber !== null) return `${projectKey} Phase ${phaseNumber} · ${ALERT_ITEM_LABELS[itemType]}`;
-  return projectKey === null ? ALERT_ITEM_LABELS[itemType] : `${projectKey}-${taskNumber} · ${ALERT_ITEM_LABELS[itemType]}`;
+export function alertSubject({ projectKey, taskNumber, phaseNumber }: Pick<AlertDelivery, "projectKey" | "taskNumber" | "phaseNumber">): string {
+  return phaseNumber === null ? `${projectKey}-${taskNumber}` : `${projectKey} Phase ${phaseNumber}`;
+}
+
+export function alertTitle(delivery: Pick<AlertDelivery, "projectKey" | "taskNumber" | "phaseNumber" | "itemType">): string {
+  const label = ALERT_ITEM_LABELS[delivery.itemType];
+  return delivery.projectKey === null ? label : `${alertSubject(delivery)} · ${label}`;
 }
 
 export function describeAlertDelivery({ status, attemptCount, lastError }: AlertDelivery): string {

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import type { AlertChannelInfo, AlertDelivery, AlertPreferences } from "@taskforge/contracts";
 import { ExternalLink, RefreshCw, Send, Unplug } from "lucide-react";
-import { alertSubject, describeAlertDelivery, opensOnlyHere } from "../../../../lib/alerts";
+import { alertTitle, describeAlertDelivery, opensOnlyHere } from "../../../../lib/alerts";
 import { api } from "../../../../lib/api";
 import type { AlertsSectionProps } from "./types";
 import styles from "./AlertsSection.module.css";
@@ -131,7 +131,7 @@ export function AlertsSection({ isAdmin, onSuccess, onError }: AlertsSectionProp
             <ul className={styles.deliveries}>
               {deliveries.map((delivery) => (
                 <li key={delivery.id}>
-                  <strong>{alertSubject(delivery)}</strong>
+                  <strong>{alertTitle(delivery)}</strong>
                   <small>{delivery.userName} · {new Date(delivery.createdAt).toLocaleString()}</small>
                   <span className={delivery.status === "FAILED" ? styles.failed : undefined}>{describeAlertDelivery(delivery)}</span>
                 </li>
