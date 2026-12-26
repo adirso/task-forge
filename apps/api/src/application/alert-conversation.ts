@@ -62,6 +62,7 @@ export class AlertConversation {
     if (!found) return { text: `That message is not waiting for an answer. ${HOW_TO_ANSWER}` };
     const { alert, user } = found;
     if (!user) return { text: `The person this alert was for is no longer connected to this chat. Nothing was changed. ${HOW_TO_CONNECT}`, settled: true };
+    if (alert.itemType === "BACKUP_FAILED") return { text: "Open Settings in TaskForge to check the backup schedule." };
     if (DECIDED_IN_APP.includes(alert.itemType)) return { text: "Plans and merges are decided in TaskForge. Open the link in the alert." };
 
     const context: RequestContext = { actor: { userId: user.id, name: user.name, kind: user.kind, role: user.role, tokenScopes: null } };

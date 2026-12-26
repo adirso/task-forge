@@ -61,6 +61,64 @@
   line-height: 1.45;
 }
 
+.schedule {
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+}
+
+.card h3 .on,
+.card h3 .off {
+  margin-left: 8px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #e3fcef;
+  color: #006644;
+  font-size: 11px;
+}
+
+.card h3 .off {
+  background: #ebecf0;
+  color: #42526e;
+}
+
+.card code {
+  overflow-wrap: anywhere;
+}
+
+.facts {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 8px 16px;
+  margin: 14px 0 0;
+  color: #172b4d;
+  font-size: 12px;
+}
+
+.facts dt {
+  color: #6b778c;
+}
+
+.facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.facts small {
+  display: block;
+  margin-top: 2px;
+  color: #6b778c;
+  font-size: 11px;
+}
+
+.card p.failure {
+  margin-top: 14px;
+  padding: 10px 12px;
+  border-radius: 6px;
+  background: #ffebe6;
+  color: #bf2600;
+  font-size: 12px;
+}
+
 .card > label.button {
   display: inline-flex;
   align-items: center;

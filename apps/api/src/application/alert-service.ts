@@ -1,8 +1,8 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import type { AlertChannelId, AlertChannelInfo, AlertDelivery, AlertPreferences } from "@taskforge/contracts";
+import { listAlertItems } from "./alert-items.js";
 import type { RequestContext } from "./context.js";
 import { ForbiddenError, ValidationError } from "./errors.js";
-import { InboxApplicationService } from "./inbox-service.js";
 import type { AlertChannelEntity, AlertSubscriptionEntity } from "./models.js";
 import type { RepositorySet, UnitOfWork } from "./repositories.js";
 
@@ -57,14 +57,12 @@ const hashCode = (code: string) => createHash("sha256").update(code).digest("hex
 export const alertMessageKey = (accountId: string, destination: string, messageId: string) => hashCode(`${accountId}:${destination}:${messageId}`);
 
 export class AlertApplicationService {
-  private readonly inbox: InboxApplicationService;
-
   constructor(
     private readonly unitOfWork: UnitOfWork,
     private readonly channel: AlertChannel,
     private readonly secrets: { encrypt: (value: string) => string; decrypt: (value: string) => string },
     private readonly now: () => Date = () => new Date(),
-  ) { this.inbox = new InboxApplicationService(unitOfWork); }
+  ) {}
 
   async preferences(context: RequestContext): Promise<AlertPreferences> {
     const userId = this.person(context);
@@ -171,7 +169,7 @@ export class AlertApplicationService {
 
   /** Save, and start from a clean slate: whatever is already waiting is known, not new. */
   private async save(context: RequestContext, subscription: AlertSubscriptionEntity, codeHash?: string) {
-    const waiting = subscription.enabled ? await this.inbox.list(context) : [];
+    const waiting = subscription.enabled ? await listAlertItems(this.unitOfWork, context) : [];
     return this.unitOfWork.run(async ({ alerts }: RepositorySet) => {
       const now = this.now().toISOString();
       const updated = { ...subscription, updatedAt: now };

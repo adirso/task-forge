@@ -279,6 +279,21 @@ export interface AlertSubscriptionEntity {
   updatedAt: string;
 }
 
+export interface BackupScheduleEntity {
+  pendingFileName: string | null;
+  nextRunAt: string;
+  /** The run that holds the claim. Still set after its server stopped mid-backup. */
+  lockedBy: string | null;
+  lockedUntil: string | null;
+  lastSuccessAt: string | null;
+  lastFileName: string | null;
+  lastFileSize: number | null;
+  lastError: string | null;
+  lastFailedAt: string | null;
+  /** When the current run of failures began. Null once a backup succeeds. */
+  failingSince: string | null;
+}
+
 export interface TaskStatusCountEntity {
   projectId: string;
   status: TaskStatus;

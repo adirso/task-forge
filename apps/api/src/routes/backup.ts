@@ -4,8 +4,12 @@ import os from "node:os";
 import path from "node:path";
 import type { FastifyInstance } from "fastify";
 import { BackupError, createBackup, restoreBackup, validateBackup } from "../backup.js";
+import { BackupScheduleApplicationService } from "../application/backup-scheduler.js";
+import type { TokenScope } from "../application/context.js";
 import { ForbiddenError, ValidationError } from "../application/errors.js";
+import { config } from "../config.js";
 import { db } from "../db/database.js";
+import { createUnitOfWork } from "../infrastructure/database.js";
 import { recordSecurityAudit } from "../lib/security-audit.js";
 
 const MAX_BACKUP_BYTES = 50 * 1024 * 1024;
@@ -19,7 +23,11 @@ function safeFailure(error: unknown) {
 }
 
 export async function backupRoutes(app: FastifyInstance) {
+  const schedule = new BackupScheduleApplicationService(createUnitOfWork(db), { directory: config.backupDirectory, keep: config.backupKeep, includeSecrets: config.backupIncludeSecrets });
   app.addHook("preHandler", app.authenticate);
+
+  app.get("/schedule", { schema: { tags: ["Backups"], summary: "Read the daily backup schedule and its last result (administrators)" } }, async ({ authUser }) =>
+    ({ schedule: await schedule.status({ actor: { userId: authUser.id, kind: authUser.kind, role: authUser.role, name: authUser.name, tokenScopes: (authUser.tokenScopes ?? null) as TokenScope[] | null } }) }));
 
   app.get("/export", async (request, reply) => {
     requireAdmin(request);

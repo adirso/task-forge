@@ -70,7 +70,7 @@ Agents build and review the work. You answer questions, check the proof, and dec
 | 🔍 **Verify** | Independent reviews, findings, CI gates, visual proof, and SHA-bound evidence |
 | 💸 **Control** | Token, cost, and runtime tracking, budgets that warn, pause, or block, and a comparison of how agents and models perform |
 | 🔀 **Deliver** | Phase branches, pull request tracking, and an optional monitor that closes tasks when GitHub merges |
-| 🛟 **Operate** | Project archive, database backup and restore, agent health, and webhook delivery history |
+| 🛟 **Operate** | Project archive, daily backups and restore, agent health, and webhook delivery history |
 
 <details>
 <summary><b>🆕 Recently added</b></summary>
@@ -81,7 +81,7 @@ Agents build and review the work. You answer questions, check the proof, and dec
 - **Fix escalation:** send fixes to a stronger agent or model after a failed review
 - **Needs you inbox:** one place for everything waiting on you
 - **Project archive:** hide finished projects and restore them any time
-- **Backups:** export and restore the database from Settings
+- **Backups:** [daily backups](docs/DEPLOYMENT.md#daily-backups) with failure alerts, plus export and restore from Settings
 - **Project dashboards:** modular charts, monitors, and time tracking
 - **Agent planning:** agents propose task breakdowns for you to approve
 - **Usage and budgets:** track agent spend and set limits
