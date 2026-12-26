@@ -24,13 +24,14 @@ export async function syncTask(task: MergeTask, github: Pick<GithubClient, "pull
     gate = (await api(path, "PUT", evidence)).gate;
     if (!gate || gate.mergedHeadSha !== pr.head.sha || gate.delivery?.status === "FAILED" || gate.delivery?.status === "MERGED") return;
     if (evidence.checks.some((check) => check.status !== "PASS")) return;
-    await api(`${path}/execute`, "POST", binding);
-    // Re-read PR identity immediately before the write. GitHub also atomically enforces sha.
+    // Collecting evidence takes several requests, so re-read the PR identity. GitHub also atomically enforces sha.
     const current = await github.pullRequest(task.pullRequestUrl);
     if (current.head.sha !== binding.headSha || current.base.ref !== binding.baseRef || current.state !== "open" || current.draft) {
       await api(path, "PUT", await github.evidence(task.pullRequestUrl, current));
       return;
     }
+    // Keep this the last step before the write: a cancellation or revoked approval during any GitHub read must stop the merge.
+    await api(`${path}/execute`, "POST", binding);
     await github.merge(task.pullRequestUrl, binding.headSha);
     await api(`${path}/result`, "POST", { ...binding, status: "MERGED" });
   } catch {

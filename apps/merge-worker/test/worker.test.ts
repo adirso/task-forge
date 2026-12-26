@@ -45,7 +45,7 @@ test("stale head clears authorization", async () => {
   assert.equal(f.merged(), 0); assert.equal(f.results.length, 0);
 });
 
-test("head or target changing after execution validation is not merged", async () => {
+test("head or target changing after evidence is recorded is not merged", async () => {
   for (const field of ["head", "base"]) {
     const f = fixture();
     const original = f.github.pullRequest;
@@ -81,6 +81,33 @@ test("policy errors stop GitHub writes", async () => {
     return f.api(path, method, body);
   }));
   assert.equal(f.merged(), 0);
+});
+
+test("cancelling during the final pull request read sends no merge request", async () => {
+  const f = fixture(); const lookup = f.github.pullRequest;
+  let cancelled = false;
+  f.github.pullRequest = async () => { const pr = await lookup(); if (f.reads() === 2) cancelled = true; return pr; };
+  // Like TaskForge: cancelling revokes the authorization, so execution and failure reports are refused.
+  await assert.rejects(syncTask({ id: "task", pullRequestUrl: url }, f.github, async (path, method, body) => {
+    if (cancelled && /\/(execute|result)$/.test(path)) { f.calls.push(`refused ${path}`); throw new Error("TaskForge request failed (400)"); }
+    return f.api(path, method, body);
+  }), /synchronization failed/);
+  assert.equal(f.reads(), 2);
+  assert.ok(f.calls.includes("refused /api/tasks/task/gate/execute"));
+  assert.equal(f.merged(), 0); assert.equal(f.results.length, 0);
+});
+
+test("execution is validated after every GitHub read and immediately before the merge", async () => {
+  const f = fixture(); const order: string[] = [];
+  const { pullRequest, evidence, merge } = f.github;
+  f.github.pullRequest = async () => { order.push("read"); return pullRequest(); };
+  f.github.evidence = async (...args) => { order.push("evidence"); return evidence(...args); };
+  f.github.merge = async (...args) => { order.push("merge"); return merge(...args); };
+  await syncTask({ id: "task", pullRequestUrl: url }, f.github, async (path, method, body) => {
+    if (path.endsWith("/execute")) order.push("execute");
+    return f.api(path, method, body);
+  });
+  assert.deepEqual(order, ["read", "evidence", "read", "execute", "merge"]);
 });
 
 test("a failed first pull request lookup is recorded once against the authorized commit and can be retried", async () => {

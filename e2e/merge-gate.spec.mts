@@ -24,6 +24,8 @@ for (const suite of ["workspace browser smoke", "mobile workspace smoke"]) test(
   let failLookup = false;
   let failMerge = true;
   let mergeRequests = 0;
+  let reads = 0;
+  let onFinalRead: (() => Promise<unknown>) | null = null;
   const github = new GithubClient("test-only", async (input, init) => {
     const path = String(input);
     if (path.includes("/protection/")) return Response.json({ contexts: ["Quality"] });
@@ -35,6 +37,7 @@ for (const suite of ["workspace browser smoke", "mobile workspace smoke"]) test(
       return failMerge ? Response.json({ message: "Upstream error" }, { status: 503 }) : Response.json({ merged: true });
     }
     if (failLookup) return Response.json({ message: "Bad credentials" }, { status: 401 });
+    if (++reads === 2) await onFinalRead?.();
     return Response.json({ head: { sha: binding.headSha }, base: { ref: "main" }, state: "open", merged: false, draft: false });
   });
   const synchronize = () => syncTask(task, github, (path, method = "GET", body) => call(method, path.replace(/^\/api/, ""), body, workerToken));
@@ -73,11 +76,22 @@ for (const suite of ["workspace browser smoke", "mobile workspace smoke"]) test(
   await page.reload();
   await expect(panel.getByRole("status")).toContainText("Task cancelled");
   await expect(panel.getByRole("button")).toHaveCount(0);
-  await call("PATCH", `/tasks/${task.id}`, { status: "IN_REVIEW" });
-  await page.reload();
-  await expect(panel.getByRole("status")).toContainText("Awaiting human merge authorization");
-  await panel.getByRole("button", { name: "Authorize merge" }).click();
-  await expect(panel.getByRole("status")).toContainText("Merge authorized");
+  const reopenAndAuthorize = async () => {
+    await call("PATCH", `/tasks/${task.id}`, { status: "IN_REVIEW" });
+    await page.reload();
+    await expect(panel.getByRole("status")).toContainText("Awaiting human merge authorization");
+    await panel.getByRole("button", { name: "Authorize merge" }).click();
+    await expect(panel.getByRole("status")).toContainText("Merge authorized");
+  };
+  await reopenAndAuthorize();
+  // Cancelling while the worker makes its final pull request read still stops the merge.
+  reads = 0;
+  onFinalRead = () => call("PATCH", `/tasks/${task.id}`, { status: "CANCELLED" });
+  await expect(synchronize()).rejects.toThrow("Merge synchronization failed");
+  expect(reads).toBe(2);
+  expect(mergeRequests).toBe(1);
+  onFinalRead = null;
+  await reopenAndAuthorize();
   await synchronize();
   expect(mergeRequests).toBe(2);
   await expect(panel.getByRole("status")).toContainText("confirmed by GitHub", { timeout: 10_000 });
