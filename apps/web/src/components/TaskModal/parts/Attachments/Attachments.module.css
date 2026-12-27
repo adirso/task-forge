@@ -121,6 +121,7 @@ button.icon {
   position: relative;
   min-height: 0;
   display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
   place-items: center;
   padding: 12px 52px;
 }
@@ -180,25 +181,54 @@ button.icon {
 .next {
   right: 8px;
 }
-@media (max-width: 640px) {
-  .backdrop {
-    padding: calc(8px + var(--safe-top)) 8px calc(8px + var(--safe-bottom));
+@media (max-width: 650px) {
+  .item {
+    grid-template-columns: 40px minmax(0, 1fr) 40px 40px 40px;
+    gap: 4px;
   }
-  .dialog {
-    height: calc(100dvh - 16px - var(--safe-y));
+  .meta { padding-left: 4px; }
+  .meta strong {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    font-size: calc(12px * var(--text-scale));
   }
-  .dialogHeader {
-    padding: 4px 4px 4px 12px;
+  .meta small { font-size: calc(12px * var(--text-scale)); }
+  .item > button:not(.icon) {
+    width: 40px;
+    height: 40px;
   }
-  .dialogHeader button,
-  .nav {
+  .dialogHeader button {
+    flex: 0 0 auto;
     width: 44px;
     height: 44px;
   }
+  .item > button:not(.icon) svg,
   .dialogHeader button svg {
     width: 18px;
   }
-  .stage {
-    padding: 8px 56px;
+  .backdrop {
+    padding: var(--safe-top) 0 var(--safe-bottom);
+    background: #fafbfc;
   }
+  .dialog {
+    height: 100%;
+    border-radius: 0;
+    box-shadow: none;
+  }
+  .dialogHeader { padding: 4px 6px 4px 14px; }
+  .stage { padding: 0; }
+  /* Previous and next sit below the preview, so they take no width from it and cover none of it. */
+  .stage:has(> .nav) { padding-bottom: 60px; }
+  .nav {
+    top: auto;
+    bottom: 8px;
+    width: 44px;
+    height: 44px;
+    transform: none;
+  }
+  .previous { left: 12px; }
+  .next { right: 12px; }
 }

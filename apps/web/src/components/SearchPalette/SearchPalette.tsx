@@ -24,7 +24,7 @@ export function SearchPalette({ onClose, onOpen }: SearchPaletteProps) {
   return (
     <div className={`search-backdrop ${styles.root}`} onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
       <section className="search-palette" role="dialog" aria-label="Search all tasks">
-        <header><Search /><input autoFocus value={query} onChange={(event) => setQuery(event.target.value)} onKeyDown={(event) => { if (event.key === "Escape") onClose(); }} placeholder="Search tasks across every project…" /><kbd>ESC</kbd><button onClick={onClose} aria-label="Close search"><X /></button></header>
+        <header><Search /><input autoFocus value={query} onChange={(event) => setQuery(event.target.value)} onKeyDown={(event) => { if (event.key === "Escape") { event.preventDefault(); onClose(); } }} placeholder="Search tasks across every project…" /><kbd>ESC</kbd><button onClick={onClose} aria-label="Close search"><X /></button></header>
         <div className="search-results">
           {!query.trim() && <div className="search-prompt"><Search /><strong>Find anything</strong><span>Search by task title, description, definition of done, or task key.</span></div>}
           {query.trim() && loading && <div className="search-loading">Searching…</div>}
