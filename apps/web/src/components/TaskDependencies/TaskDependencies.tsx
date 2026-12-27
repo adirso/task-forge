@@ -54,8 +54,8 @@ export function TaskDependencyEditor({
               className={`${styles.pill} ${resolutionStatuses.includes(dependency.status as DependencyResolutionStatus) ? styles.resolved : styles.blocking}`}
               key={dependency.id}
             >
-              {resolutionStatuses.includes(dependency.status as DependencyResolutionStatus) ? <CheckCircle2 /> : <CircleAlert />}{" "}
-              {projectKey}-{dependency.number} · {dependency.title} · {statusMeta[dependency.status].label}
+              {resolutionStatuses.includes(dependency.status as DependencyResolutionStatus) ? <CheckCircle2 /> : <CircleAlert />}
+              <span className={styles.label}>{projectKey}-{dependency.number} · {dependency.title} · {statusMeta[dependency.status].label}</span>
               <button type="button" aria-label={`Remove dependency ${dependency.title}`} onClick={() => onChange(value.filter((id) => id !== dependency.id))}>
                 <X />
               </button>
@@ -63,7 +63,7 @@ export function TaskDependencyEditor({
           ))}
         </div>
       )}
-      <div className={styles.picker}>
+      <div className={styles.picker} onKeyDown={(event) => { if (open && event.key === "Escape") { event.preventDefault(); setOpen(false); } }}>
         <button type="button" className={styles.trigger} aria-expanded={open} onClick={() => setOpen((isOpen) => !isOpen)}>
           {open ? "Search and select a dependency…" : "Select a task dependency…"}
           <span aria-hidden="true">⌄</span>

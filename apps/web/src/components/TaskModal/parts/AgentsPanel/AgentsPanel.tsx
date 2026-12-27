@@ -148,20 +148,22 @@ export function AgentsPanel({
                           {run.status === "FAILED" && run.attemptCount < run.maxAttempts && (
                             <button type="button" className="button button-secondary" disabled={busy} onClick={() => void onControlRun(run, "RETRY")}>Retry</button>
                           )}
-                          <label>
-                            Reassign
-                            <select
-                              aria-label={`Reassign ${run.kind} run`}
-                              value={runAgents[run.id] ?? run.assignedAgentId ?? ""}
-                              onChange={(event) => setRunAgents((items) => ({ ...items, [run.id]: event.target.value }))}
-                            >
-                              <option value="">Choose agent</option>
-                              {members.filter((member) => member.kind === "AGENT").map((member) => (
-                                <option key={member.id} value={member.id}>{member.name}</option>
-                              ))}
-                            </select>
-                          </label>
-                          <button type="button" className="button button-secondary" disabled={busy || !(runAgents[run.id] || run.assignedAgentId)} onClick={() => void onControlRun(run, "REASSIGN")}>Apply</button>
+                          <div className={styles.reassign}>
+                            <label>
+                              Reassign
+                              <select
+                                aria-label={`Reassign ${run.kind} run`}
+                                value={runAgents[run.id] ?? run.assignedAgentId ?? ""}
+                                onChange={(event) => setRunAgents((items) => ({ ...items, [run.id]: event.target.value }))}
+                              >
+                                <option value="">Choose agent</option>
+                                {members.filter((member) => member.kind === "AGENT").map((member) => (
+                                  <option key={member.id} value={member.id}>{member.name}</option>
+                                ))}
+                              </select>
+                            </label>
+                            <button type="button" className="button button-secondary" disabled={busy || !(runAgents[run.id] || run.assignedAgentId)} onClick={() => void onControlRun(run, "REASSIGN")}>Apply</button>
+                          </div>
                           <button type="button" className="button button-danger-quiet" disabled={busy} onClick={() => void onControlRun(run, "CANCEL")}>Cancel run</button>
                           <button type="button" className="button button-danger-quiet" disabled={busy} onClick={() => void onControlRun(run, "TAKEOVER")}>Take over</button>
                         </div>
