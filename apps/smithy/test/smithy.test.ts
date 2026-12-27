@@ -75,6 +75,13 @@ test("planning rejects missing plans and blocks a repository write even if norma
   } finally { await rm(cwd, { recursive: true, force: true }); }
 });
 
+test("planning understands structured provider responses", () => {
+  const text = JSON.stringify({ summary: "Start with the route" });
+  assert.equal(parsePlanningOutput(JSON.stringify({ result: text })).summary, "Start with the route");
+  const stream = JSON.stringify({ type: "item.completed", item: { type: "agent_message", text } }) + "\n{}";
+  assert.equal(parsePlanningOutput(stream).summary, "Start with the route");
+});
+
 test("planning mounts the repository read-only and excludes Git write grants and networking", async () => {
   for (const platform of ["linux", "darwin"] as const) {
     const invocation = await buildSandboxInvocation("provider", [], "/work/task", planningPolicy(DISABLED_SANDBOX_POLICY), {

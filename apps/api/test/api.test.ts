@@ -2934,6 +2934,19 @@ async function managedFixture(label: string, options: { maxActiveTasks?: number;
   return { ...f, project, managerId, managerToken, implementer, snapshot, find, act, dispatch, refuses, deliveries, finishRun, patchTask };
 }
 
+test("One Above All ignores planning in run counts and step selection", async () => {
+  const f = await managedFixture("MGTPLAN");
+  const task = await f.createTask("Plan before delivery", { status: "BACKLOG" });
+  const before = await f.find(task.id);
+  await f.call(f.ownerToken, "POST", `/tasks/${task.id}/runs`, { kind: "PLAN", agentId: f.implementer.id });
+  const after = await f.find(task.id);
+  assert.equal(after.runCount, 0);
+  assert.equal(after.latestRun, null);
+  assert.deepEqual(after.next, before.next);
+  assert.equal(after.active, before.active);
+  assert.equal((await f.deliveries(task.id))[0]?.payload.runKind, "PLAN");
+});
+
 test("One Above All starts a Backlog task once, in one step", async () => {
   const f = await managedFixture("MGTGO");
   const low = await f.createTask("Low", { status: "BACKLOG", priority: "LOW" });

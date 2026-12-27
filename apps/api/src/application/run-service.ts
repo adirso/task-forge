@@ -249,6 +249,11 @@ export class AgentRunApplicationService {
       Object.assign(update, { status: "CANCELLED", controlState: "HUMAN_TAKEOVER", takeoverById: context.actor.userId, completedAt: now, lastError: "Human takeover" });
     }
 
+    if (dispatchAgentId && run.kind === "PLAN") {
+      await r.plans.lockTask(run.taskId);
+      const others = await r.runs.listForTask(run.taskId);
+      if (others.some(other => other.id !== run.id && other.kind === "PLAN" && ["PENDING", "RUNNING"].includes(other.status))) throw new ConflictError("Planning is already active for this task");
+    }
     // Provider limits are counted again once a person has looked at the run.
     if (dispatchAgentId && context.actor.kind === "HUMAN") Object.assign(update, { retryCount: 0, retryReason: null });
     if (!(await r.runs.applyIntervention(runId, input.controlVersion, update, now))) throw new ConflictError("Agent run changed; refresh it before applying this intervention");
@@ -259,8 +264,8 @@ export class AgentRunApplicationService {
     if (!task) throw new NotFoundError("Task");
     if (run.kind !== "PLAN" && input.action === "REASSIGN" && dispatchAgentId) await r.tasks.update(task.id, { assigneeId: dispatchAgentId, updatedAt: now });
     // A person who sends the run on has seen the limit, so try right away.
-    if (dispatchAgentId && context.actor.kind === "HUMAN") await r.users.setCooldown(dispatchAgentId, null);
-    if (input.action === "TAKEOVER") await r.tasks.update(task.id, { assigneeId: context.actor.userId, updatedAt: now });
+    if (run.kind !== "PLAN" && dispatchAgentId && context.actor.kind === "HUMAN") await r.users.setCooldown(dispatchAgentId, null);
+    if (run.kind !== "PLAN" && input.action === "TAKEOVER") await r.tasks.update(task.id, { assigneeId: context.actor.userId, updatedAt: now });
     await r.activity.record({ projectId: run.projectId, taskId: run.taskId, actorId: context.actor.userId, action: "agent_run.intervention", metadata: { runId, intervention: input.action, controlVersion: resultVersion, targetAgentId: dispatchAgentId, ...(grantedAttempts ? { grantedAttempts } : {}) } });
     if (isRequest) await r.notifications.notify({ userId: project.ownerId, projectId: run.projectId, taskId: run.taskId, type: "AGENT_INPUT_REQUESTED", title: "An agent needs your answer", message: `${context.actor.name ?? "An agent"} asked about “${task.title}”: ${update.inputRequest}` });
     if (dispatchAgentId) await enqueueRun(r, task, project.key, run, dispatchAgentId, input.action, input.action === "ANSWER" ? redact(input.input!) : null, now, this.newId());

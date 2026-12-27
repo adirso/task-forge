@@ -1054,17 +1054,18 @@ export const migrations: readonly Migration[] = [
     async up(db, dialect) {
       const check = "CHECK (kind IN ('IMPLEMENTATION', 'REVIEW', 'RE_REVIEW', 'FIX', 'PLAN'))";
       if (dialect === "mysql") {
-        const checks = await db.all<{ name: string; clause: string }>(
-          "SELECT t.CONSTRAINT_NAME AS name, c.CHECK_CLAUSE AS clause FROM information_schema.TABLE_CONSTRAINTS t JOIN information_schema.CHECK_CONSTRAINTS c USING (CONSTRAINT_SCHEMA, CONSTRAINT_NAME) WHERE t.CONSTRAINT_SCHEMA = DATABASE() AND t.TABLE_NAME = 'agent_runs' AND t.CONSTRAINT_TYPE = 'CHECK'", []);
-        const old = checks.find(row => /\bkind\b/i.test(row.clause));
-        if (old?.clause.includes("PLAN")) return;
+        const checks = await db.all<{ name: string; check_clause: string }>(
+          "SELECT t.CONSTRAINT_NAME AS name, c.CHECK_CLAUSE AS check_clause FROM information_schema.TABLE_CONSTRAINTS t JOIN information_schema.CHECK_CONSTRAINTS c USING (CONSTRAINT_SCHEMA, CONSTRAINT_NAME) WHERE t.CONSTRAINT_SCHEMA = DATABASE() AND t.TABLE_NAME = 'agent_runs' AND t.CONSTRAINT_TYPE = 'CHECK'", []);
+        const old = checks.find(row => /\bkind\b/i.test(row.check_clause));
+        if (old?.check_clause.includes("PLAN")) return;
         if (!old || !/^[\w$]+$/.test(old.name)) throw new Error("Missing or invalid agent run kind constraint");
         await db.run("ALTER TABLE agent_runs DROP CHECK `" + old.name + "`, ADD CONSTRAINT chk_agent_run_kind " + check, []);
         return;
       }
       const table = await db.get<{ sql: string }>("SELECT sql FROM sqlite_master WHERE name = 'agent_runs' AND type = 'table'", []);
-      const old = "CHECK (kind IN ('IMPLEMENTATION', 'REVIEW', 'RE_REVIEW', 'FIX'))";
-      if (!table?.sql.includes(old)) throw new Error("Unexpected agent_runs definition");
+      const old = table?.sql.match(/CHECK\s*\(\s*kind\s+IN\s*\([^)]*\)\s*\)/i)?.[0];
+      if (!table || !old) throw new Error("Unexpected agent_runs definition");
+      if (old.includes("'PLAN'")) return;
       const objects = await db.all<{ sql: string }>("SELECT sql FROM sqlite_master WHERE tbl_name = 'agent_runs' AND type IN ('index','trigger') AND sql IS NOT NULL", []);
       await db.run(table.sql.replace(old, check).replace("agent_runs", "agent_runs_new"), []);
       await db.run("INSERT INTO agent_runs_new SELECT * FROM agent_runs", []);
