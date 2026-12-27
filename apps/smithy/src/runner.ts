@@ -65,6 +65,7 @@ export async function preparePlanningLogin(cmd: string, allowed: string[], home:
       stage(".codex/auth.json", { auth_mode: auth.auth_mode, last_refresh: auth.last_refresh,
         tokens: { access_token, id_token, account_id, refresh_token: "" } });
     }
+    return cmd + " --disable apps --disable plugins";
   }
   if (provider === "claude") {
     delete env.CLAUDE_CONFIG_DIR;

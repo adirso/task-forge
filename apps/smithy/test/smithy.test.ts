@@ -108,7 +108,10 @@ test("planning stages only the selected provider login in its private home", asy
     const auth = { last_refresh: new Date().toISOString(), tokens: { access_token: "fixture", refresh_token: "excluded" } };
     const file = path.join(source, ".codex/auth.json");
     await writeFile(file, JSON.stringify(auth));
-    await preparePlanningLogin("codex exec {prompt}", allowed, home, {}, source);
+    const command = "codex exec --approve-for-me --json {prompt}";
+    const isolated = command + " --disable apps --disable plugins";
+    assert.equal(await preparePlanningLogin(command, [], home, { OPENAI_API_KEY: "fixture" }, source), isolated);
+    assert.equal(await preparePlanningLogin(command, allowed, home, {}, source), isolated);
     const staged = JSON.parse(await readFile(path.join(home, ".codex/auth.json"), "utf8"));
     assert.deepEqual(staged.tokens, { access_token: "fixture", refresh_token: "" });
     assert.deepEqual(JSON.parse(await readFile(file, "utf8")), auth);
