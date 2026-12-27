@@ -91,15 +91,31 @@ test("planning stages only the selected provider login in its private home", asy
     const profile = invocation.args.join(" ");
     assert.ok(profile.includes(home));
     assert.doesNotMatch(profile, /SecurityServer|\.config\/gh|\.gitconfig|\.ssh|\.netrc|\.git-credentials/);
-    await preparePlanningLogin("claude -p {prompt}", allowed, home, {}, source);
-    assert.equal(await readFile(path.join(home, ".claude.json"), "utf8"), "fixture");
-    for (const relative of [".claude/settings.json", ".codex/auth.json", ".config/gh/hosts.yml", ".gitconfig"]) {
+    const config = { oauthAccount: { accountUuid: "fixture" }, hasCompletedOnboarding: true };
+    const mcpServers = { github: { headers: { Authorization: "excluded" } } };
+    await writeFile(path.join(source, ".claude.json"), JSON.stringify({ ...config, mcpServers, projects: { repo: { mcpServers } } }));
+    const credentials = path.join(source, ".claude/.credentials.json");
+    await writeFile(credentials, JSON.stringify({ claudeAiOauth: { accessToken: "fixture", refreshToken: "excluded" } }));
+    const env: NodeJS.ProcessEnv = {};
+    assert.match(await preparePlanningLogin("claude -p {prompt}", allowed, home, env, source) ?? "", /--strict-mcp-config/);
+    assert.deepEqual(JSON.parse(await readFile(path.join(home, ".claude.json"), "utf8")), config);
+    assert.deepEqual(env, { CLAUDE_CODE_OAUTH_TOKEN: "fixture" });
+    for (const relative of [".claude/.credentials.json", ".claude/settings.json", ".codex/auth.json", ".config/gh/hosts.yml", ".gitconfig"]) {
       assert.equal(existsSync(path.join(home, relative)), false);
     }
+    await writeFile(credentials, JSON.stringify({ claudeAiOauth: { accessToken: "fixture", expiresAt: 1 } }));
+    await assert.rejects(preparePlanningLogin("claude", allowed, home, {}, source), /Renew this login/);
+    const auth = { last_refresh: new Date().toISOString(), tokens: { access_token: "fixture", refresh_token: "excluded" } };
+    const file = path.join(source, ".codex/auth.json");
+    await writeFile(file, JSON.stringify(auth));
     await preparePlanningLogin("codex exec {prompt}", allowed, home, {}, source);
-    assert.equal(await readFile(path.join(home, ".codex/auth.json"), "utf8"), "fixture");
-    await writeFile(path.join(home, ".codex/auth.json"), "changed");
-    assert.equal(await readFile(path.join(source, ".codex/auth.json"), "utf8"), "fixture");
+    const staged = JSON.parse(await readFile(path.join(home, ".codex/auth.json"), "utf8"));
+    assert.deepEqual(staged.tokens, { access_token: "fixture", refresh_token: "" });
+    assert.deepEqual(JSON.parse(await readFile(file, "utf8")), auth);
+    await writeFile(file, JSON.stringify({ ...auth, last_refresh: new Date(0).toISOString() }));
+    await assert.rejects(preparePlanningLogin("codex", allowed, home, {}, source), /Renew this login/);
+    await assert.rejects(preparePlanningLogin("cursor-agent", allowed, home, {}, source), /CURSOR_API_KEY.*environmentAllow/);
+    await preparePlanningLogin("cursor-agent", allowed, home, { CURSOR_API_KEY: "fixture" }, source);
   } finally { await rm(source, { recursive: true, force: true }); }
 });
 
@@ -139,7 +155,7 @@ test("planning understands structured provider responses", () => {
   assert.equal(parsePlanningOutput(JSON.stringify({ result: text })).summary, "Start with the route");
   const message = (text: string) => JSON.stringify({ type: "item.completed", item: { type: "agent_message", text } });
   const fenced = "```json\n" + text + "\n```";
-  for (const result of [fenced, "My approach: " + text]) {
+  for (const result of [fenced, "My approach: " + text, 'The parser scans for "{" first. ' + text, '{ unmatched " ' + text]) {
     assert.equal(parsePlanningOutput(JSON.stringify({ result })).summary, "Start with the route");
     assert.equal(parsePlanningOutput(message(result)).summary, "Start with the route");
   }

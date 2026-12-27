@@ -1,4 +1,4 @@
-import { copyFileSync, lstatSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { readFileSync, writeFileSync, lstatSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { approveReviewedGate } from "./gate.js";
@@ -31,59 +31,86 @@ export function planningPolicy(policy: SandboxPolicy): SandboxPolicy {
 
 export async function preparePlanningLogin(cmd: string, allowed: string[], home: string, env: NodeJS.ProcessEnv, source = homedir()) {
   const provider = path.basename(renderCommand(cmd, "").executable);
-  const copyLogin = (relative: string) => {
+  const readLogin = (relative: string) => {
     const file = path.join(source, relative);
     if (!allowed.includes(file) && (path.dirname(file) === source || !allowed.includes(path.dirname(file)))) return;
     if (!lstatSync(file, { throwIfNoEntry: false })?.isFile() || realpathSync(file) !== path.join(realpathSync(source), relative)) return;
+    try { return JSON.parse(readFileSync(file, "utf8")); }
+    catch { throw new Error("Unable to read the permitted planning login. Renew this login outside planning."); }
+  };
+  const stage = (relative: string, data: unknown) => {
     const destination = path.join(home, relative);
     mkdirSync(path.dirname(destination), { recursive: true });
-    try { copyFileSync(file, destination); }
-    catch { throw new Error("Unable to stage the permitted provider login for planning"); }
+    writeFileSync(destination, JSON.stringify(data), { mode: 0o600 });
   };
+  const renew = new Error("Planning login expired or due for refresh. Renew this login outside planning and retry.");
+  if (provider === "cursor-agent" && !env.CURSOR_API_KEY?.trim()) {
+    throw new Error("Cursor planning requires CURSOR_API_KEY in the runner environment and environmentAllow. Saved Cursor logins are unsupported.");
+  }
   if (provider === "codex") {
     env.CODEX_HOME = path.join(home, ".codex");
-    copyLogin(".codex/auth.json");
+    const auth = readLogin(".codex/auth.json");
+    if (auth?.OPENAI_API_KEY) stage(".codex/auth.json", { OPENAI_API_KEY: auth.OPENAI_API_KEY });
+    else if (auth?.tokens) {
+      const { access_token, id_token, account_id } = auth.tokens;
+      const refreshed = Date.parse(auth.last_refresh);
+      if (!access_token || !Number.isFinite(refreshed) || Date.now() - refreshed >= 8 * 86400000) throw renew;
+      const payload = access_token.split(".")[1];
+      if (payload) {
+        let expiry;
+        try { expiry = JSON.parse(Buffer.from(payload, "base64url").toString()).exp; }
+        catch { /* Opaque access tokens may contain dots. */ }
+        if (expiry && expiry * 1000 <= Date.now()) throw renew;
+      }
+      stage(".codex/auth.json", { auth_mode: auth.auth_mode, last_refresh: auth.last_refresh,
+        tokens: { access_token, id_token, account_id, refresh_token: "" } });
+    }
   }
   if (provider === "claude") {
     delete env.CLAUDE_CONFIG_DIR;
-    copyLogin(".claude.json");
-    copyLogin(".claude/.credentials.json");
+    const config = readLogin(".claude.json");
+    if (config) stage(".claude.json", { oauthAccount: config.oauthAccount, hasCompletedOnboarding: config.hasCompletedOnboarding });
+    if (env.CLAUDE_CODE_OAUTH_TOKEN || env.ANTHROPIC_API_KEY) return cmd + " --strict-mcp-config";
+    let login;
     // Ask for this service only. A shared Keychain can also contain GitHub credentials.
     if (process.platform === "darwin" && allowed.includes(path.join(source, "Library/Keychains")) &&
         !env.CLAUDE_CODE_OAUTH_TOKEN && !env.ANTHROPIC_API_KEY) {
       try {
         const { stdout } = await promisify(execFile)("/usr/bin/security",
           ["find-generic-password", "-s", "Claude Code-credentials", "-w"], { timeout: 5000, env: {} });
-        const token = JSON.parse(stdout)?.claudeAiOauth?.accessToken;
-        if (typeof token === "string" && token) env.CLAUDE_CODE_OAUTH_TOKEN = token;
-      } catch { /* The provider can still use file or environment authentication. */ }
+        login = JSON.parse(stdout)?.claudeAiOauth;
+      } catch { /* Fall back to the permitted credentials file. */ }
     }
+    login ??= readLogin(".claude/.credentials.json")?.claudeAiOauth;
+    if (login?.accessToken) {
+      if (login.expiresAt && login.expiresAt <= Date.now()) throw renew;
+      env.CLAUDE_CODE_OAUTH_TOKEN = login.accessToken;
+    }
+    return cmd + " --strict-mcp-config";
   }
 }
 
-// Track nested candidates so an unmatched opening brace in prose does not
-// swallow the plan. Prefer a valid outer envelope over any nested objects.
+// Each candidate gets independent quote state, even after malformed prose.
 function* objects(text: string) {
-  const stack: number[] = [];
-  const spans: { start: number; end?: number }[] = [];
-  let quoted = false;
-  for (let i = 0; i < text.length; i++) {
-    const char = text[i];
-    if (quoted) {
-      if (char === "\\") i++;
-      else if (char === '"') quoted = false;
-    } else if (char === "{") stack.push(spans.push({ start: i }) - 1);
-    else if (stack.length && char === '"') quoted = true;
-    else if (stack.length && char === "}") spans[stack.pop()!]!.end = i + 1;
-  }
-  let consumed = 0;
-  for (const { start, end } of spans) {
-    if (!end || start < consumed) continue;
-    try {
-      const value = JSON.parse(text.slice(start, end));
-      consumed = end;
-      yield value;
-    } catch { /* Try the next candidate. */ }
+  for (let start = text.indexOf("{"); start !== -1; start = text.indexOf("{", start + 1)) {
+    let quoted = false;
+    let depth = 1;
+    for (let i = start + 1; i < text.length; i++) {
+      const char = text[i];
+      if (quoted) {
+        if (char === "\\") i++;
+        else if (char === '"') quoted = false;
+      } else if (char === '"') quoted = true;
+      else if (char === "{") depth++;
+      else if (char === "}" && --depth === 0) {
+        try {
+          const value = JSON.parse(text.slice(start, i + 1));
+          start = i;
+          yield value;
+        } catch { /* Try the next opening brace. */ }
+        break;
+      }
+    }
   }
 }
 
@@ -468,7 +495,7 @@ export class SmithyRunner {
       const env = providerEnvironment(process.env, planning ? undefined : {
         token: runCredential.token, apiUrl: this.apiUrl, runId, taskId: task.id, projectId: context.project.id ?? projectKey,
       }, policy.environmentAllow);
-      const execute = () => this.execute(cmd, prompt, cwd, undefined, (stream, chunk) => {
+      const execute = (command = cmd) => this.execute(command, prompt, cwd, undefined, (stream, chunk) => {
         if (stream === "stdout") stdoutLog.write(chunk); else logOutput(stream, chunk);
       }, controller.signal, env, policy);
       let result;
@@ -481,8 +508,8 @@ export class SmithyRunner {
         try {
           policy.privateHome = home;
           Object.assign(env, { HOME: home, TMPDIR: home, TMP: home, TEMP: home, XDG_CONFIG_HOME: home, XDG_CACHE_HOME: home });
-          await preparePlanningLogin(cmd, this.sandboxPolicy.readPaths, home, env);
-          result = await execute();
+          const command = await preparePlanningLogin(cmd, this.sandboxPolicy.readPaths, home, env);
+          result = await execute(command);
         } finally { rmSync(home, { recursive: true, force: true }); }
       } else result = await execute();
       stdoutLog.end();
