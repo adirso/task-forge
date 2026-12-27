@@ -14,6 +14,8 @@ export type TaskModalProps = {
   tasks: Task[];
   /** Why One Above All stopped working on this task, if it did. */
   managementHold?: ManagementHold | null;
+  /** Another surface, such as search, is open on top and handles Escape itself. */
+  covered?: boolean;
   onManagementChanged?: () => void;
   onClose: () => void;
   onSave: (input: TaskCreate) => Promise<void>;

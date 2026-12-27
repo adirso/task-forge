@@ -1,4 +1,4 @@
-import type { DragEvent } from "react";
+import type { DragEvent, ReactNode } from "react";
 import type { Attachment, Phase, Project, Tag, Task, TaskCreate, TaskPriority, TaskStatus, TaskType, User } from "@taskforge/contracts";
 
 export type DetailsPanelProps = {
@@ -24,4 +24,6 @@ export type DetailsPanelProps = {
   onDownloadAttachment: (attachment: Attachment) => void;
   onRemoveAttachment: (attachment: Attachment) => void;
   onAutoRoute: () => void;
+  /** Shown above the fields; on phones it follows the task name and main properties. */
+  children?: ReactNode;
 };
