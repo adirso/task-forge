@@ -82,7 +82,7 @@ test.describe("mobile workspace smoke", () => {
     const title = sheet.getByRole("heading", { name: TITLE });
     expect(await title.evaluate((element) => element.scrollHeight <= element.clientHeight + 1 && element.scrollWidth <= element.clientWidth)).toBe(true);
     const titleBox = (await title.boundingBox())!;
-    for (const name of ["Send to AI", "Copy link"]) expect((await sheet.getByRole("button", { name }).boundingBox())!.y).toBeGreaterThanOrEqual(titleBox.y + titleBox.height);
+    for (const name of ["Plan with agent", "Send to AI", "Copy link"]) expect((await sheet.getByRole("button", { name }).boundingBox())!.y).toBeGreaterThanOrEqual(titleBox.y + titleBox.height);
     for (const label of ["Task status", "Assignee", "Task priority"]) await expect(sheet.getByLabel(label, { exact: label !== "Assignee" }).first()).toBeInViewport({ ratio: 1 });
     await expectTouchTargets(sheet.locator("header button, footer button"));
     await capture(page, testInfo, "read-task");
@@ -92,7 +92,8 @@ test.describe("mobile workspace smoke", () => {
     await sheet.getByRole("textbox").fill("Checked from a phone");
     await sheet.getByRole("button", { name: /Post update/i }).click();
     await expect(sheet.getByText("Checked from a phone", { exact: true })).toBeVisible();
-    for (const name of [/^Plans/, /^Agents/, /^Details/]) {
+    await expect(sheet.getByRole("tab", { name: /^Plans/ })).toHaveCount(0);
+    for (const name of [/^Agents/, /^Details/]) {
       const tab = sheet.getByRole("tab", { name });
       await tab.click();
       await expect(tab).toHaveAttribute("aria-selected", "true");
@@ -138,6 +139,42 @@ test.describe("mobile workspace smoke", () => {
     await page.keyboard.press("Escape");
     await expect(preview).toHaveCount(0);
     await expect(sheet).toBeVisible();
+  });
+
+  test("a chosen planner opens the Plans tab and reports a failure", async ({ page }) => {
+    await signIn(page);
+    const project = await createProject(page);
+    const { task } = await call(page, "POST", `/projects/${project.id}/tasks`, { title: TITLE });
+    const agentId = "00000000-0000-4000-8000-000000000111";
+    await page.route(`**/api/projects/${project.id}`, async route => {
+      const response = await route.fetch();
+      const json = await response.json();
+      json.project.members.push(
+        { id: agentId, name: "Planner", kind: "AGENT", webhookUrl: "https://runner.example/plan", webhookSecretConfigured: true },
+        { id: "unconfigured", name: "No runner", kind: "AGENT" },
+      );
+      await route.fulfill({ response, json });
+    });
+    let started = false;
+    const run = { id: "planning", kind: "PLAN", assignedAgentId: agentId, status: "PENDING", controlState: "ACTIVE", createdAt: new Date().toISOString() };
+    await page.route(`**/api/tasks/${task.id}/runs`, async route => {
+      if (route.request().method() === "POST") {
+        expect(route.request().postDataJSON()).toEqual({ kind: "PLAN", agentId });
+        started = true;
+        return route.fulfill({ status: 201, json: { run } });
+      }
+      return route.fulfill({ json: { runs: started ? [{ ...run, status: "FAILED", lastError: "Runner unavailable" }] : [], cycle: { count: 0, limit: 6 } } });
+    });
+    await page.goto(`/?project=${project.key}&task=${project.key}-${task.number}`);
+    const sheet = sheetOf(page);
+    await sheet.getByRole("button", { name: "Plan with agent" }).click();
+    const picker = sheet.getByLabel("Planning agent");
+    await expect(picker.locator("option")).toHaveText(["Choose an agent", "Planner"]);
+    await picker.selectOption(agentId);
+    await sheet.getByRole("button", { name: "Start planning" }).click();
+    await expect(sheet.getByRole("tab", { name: /^Plans/ })).toHaveAttribute("aria-selected", "true");
+    await expect(sheet.getByText("Planning with Planner…")).toBeVisible();
+    await expect(sheet.getByText(/Planning failed.*Runner unavailable/)).toBeVisible({ timeout: 10000 });
   });
 
   test("plans and agent runs stack on a phone", async ({ page }, testInfo) => {
