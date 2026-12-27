@@ -49,6 +49,7 @@ export async function preparePlanningLogin(cmd: string, allowed: string[], home:
   }
   if (provider === "codex") {
     env.CODEX_HOME = path.join(home, ".codex");
+    mkdirSync(env.CODEX_HOME, { recursive: true, mode: 0o700 });
     const auth = readLogin(".codex/auth.json");
     if (auth?.OPENAI_API_KEY) stage(".codex/auth.json", { OPENAI_API_KEY: auth.OPENAI_API_KEY });
     else if (auth?.tokens) {
