@@ -40,12 +40,13 @@ jobs:
 
   planning-sandbox:
     name: Planning sandbox
-    runs-on: macos-latest
+    runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-node@v6
         with:
           node-version: ${{ env.NODE_VERSION }}
+      - run: sudo apt-get update && sudo apt-get install -y bubblewrap
       - run: npm ci
       - run: node --import tsx --test --test-name-pattern="planning reads tracked" apps/smithy/test/smithy.test.ts
         env:
