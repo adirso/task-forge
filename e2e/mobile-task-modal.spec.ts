@@ -207,6 +207,14 @@ test.describe("mobile workspace smoke", () => {
 
     await page.keyboard.press("Escape");
     await expect(sheet).toHaveCount(0);
+
+    // Escape on a new task also steps back over its history entry, as Close does.
+    await page.getByRole("button", { name: "Create task" }).first().click();
+    await expect(sheet).toBeVisible();
+    await expect.poll(() => page.evaluate(() => Boolean(window.history.state?.newTask))).toBe(true);
+    await page.keyboard.press("Escape");
+    await expect(sheet).toHaveCount(0);
+    await expect.poll(() => page.evaluate(() => Boolean(window.history.state?.newTask))).toBe(false);
   });
 
   test("the sheet footer stays above the keyboard and fits larger text", async ({ page }) => {
