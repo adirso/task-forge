@@ -1,4 +1,4 @@
-import { useEffect, useState, type DragEvent, type FormEvent } from "react";
+import { useEffect, useRef, useState, type DragEvent, type FormEvent } from "react";
 import type { ActivityEvent, AgentArtifact, AgentPlan, AgentRunInterventionAction, Attachment, Task, TaskCreate, TaskNote } from "@taskforge/contracts";
 import { Activity, Check, FileText, Link2, ListTree, Sparkles, Terminal, Trash2, X } from "lucide-react";
 import { api, type AgentCycleState, type AgentLog, type AgentRun } from "../../lib/api";
@@ -14,11 +14,12 @@ import { UpdatesPanel } from "./parts/UpdatesPanel";
 import { PlansPanel } from "./parts/PlansPanel";
 import { AgentsPanel } from "./parts/AgentsPanel";
 import { isManagedTask } from "../../lib/management";
+import { useKeyboardInset } from "../../lib/useKeyboardInset";
 import { ManagementNotice } from "./parts/ManagementNotice";
 import { RecoveryNotice } from "./parts/RecoveryNotice";
 import styles from "./TaskModal.module.css";
 
-export function TaskModal({ task, initialStatus, defaultPhaseId, project, currentUser, members, phases, availableTags, tasks, managementHold = null, onManagementChanged, onClose, onSave, onDelete, onRouted, onPlanApplied }: TaskModalProps) {
+export function TaskModal({ task, initialStatus, defaultPhaseId, project, currentUser, members, phases, availableTags, tasks, managementHold = null, covered = false, onManagementChanged, onClose, onSave, onDelete, onRouted, onPlanApplied }: TaskModalProps) {
   const [form, setForm] = useState<TaskCreate>({ title: "", description: "", definitionOfDone: "", status: initialStatus, priority: "MEDIUM", type: "FEATURE", assigneeId: null, parentId: null, branch: null, dueDate: null, estimatePoints: null, phaseId: defaultPhaseId, pullRequestUrl: null, pullRequestTitle: null, pullRequestState: null, tags: [], dependencyIds: [] });
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
@@ -45,6 +46,30 @@ export function TaskModal({ task, initialStatus, defaultPhaseId, project, curren
   const [observedAt, setObservedAt] = useState(() => Date.now());
   const [routingSkills, setRoutingSkills] = useState("");
   const [routing, setRouting] = useState(false);
+  const backdrop = useRef<HTMLDivElement>(null);
+  const dialog = useRef<HTMLFormElement>(null);
+  const tabList = useRef<HTMLElement>(null);
+  useKeyboardInset(backdrop);
+
+  // An existing task opens without a focused field on phones, so move focus into the dialog itself.
+  useEffect(() => {
+    if (!dialog.current?.contains(document.activeElement)) dialog.current?.focus({ preventScroll: true });
+  }, []);
+
+  useEffect(() => {
+    if (aiMode || covered) return;
+    function closeOnEscape(event: KeyboardEvent) {
+      if (event.key === "Escape" && !event.defaultPrevented && !event.isComposing) onClose();
+    }
+    window.addEventListener("keydown", closeOnEscape);
+    return () => window.removeEventListener("keydown", closeOnEscape);
+  }, [aiMode, covered, onClose]);
+
+  useEffect(() => {
+    const list = tabList.current;
+    const active = list?.querySelector<HTMLElement>('[aria-selected="true"]');
+    if (list && active) list.scrollTo({ left: active.offsetLeft - (list.clientWidth - active.offsetWidth) / 2 });
+  }, [tab]);
 
   useEffect(() => {
     const previousOverflow = document.body.style.overflow;
@@ -173,8 +198,8 @@ export function TaskModal({ task, initialStatus, defaultPhaseId, project, curren
   const tasksById = new Map(tasks.map((candidate) => [candidate.id, candidate]));
 
   return (
-    <div className="modal-backdrop" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <form className={styles.root} role="dialog" aria-modal="true" aria-labelledby="task-modal-title" onSubmit={submit}>
+    <div ref={backdrop} className={`modal-backdrop ${styles.backdrop}`} onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+      <form ref={dialog} tabIndex={-1} className={styles.root} role="dialog" aria-modal="true" aria-labelledby="task-modal-title" onSubmit={submit}>
         <header>
           <div className={styles.headerCopy}>
             <span className="modal-kicker">{task ? `${project.key}-${task.number}` : `New task in ${project.name}`}</span>
@@ -185,19 +210,18 @@ export function TaskModal({ task, initialStatus, defaultPhaseId, project, curren
               <button type="button" className={styles.sendToAI} onClick={() => setAIMode(selectAIPromptMode(project, task))}><Sparkles /> Send to AI</button>
               <button type="button" className={styles.copyLink} onClick={() => copyTaskLink().catch(() => setError("Could not copy task link"))}>{linkCopied ? <Check /> : <Link2 />}{linkCopied ? "Copied" : "Copy link"}</button>
             </>}
-            <button type="button" className="icon-button" onClick={onClose} aria-label="Close"><X /></button>
+            <button type="button" className={`icon-button ${styles.close}`} onClick={onClose} aria-label="Close"><X /></button>
           </div>
         </header>
-        <nav className={styles.tabs} role="tablist" aria-label="Task sections">
-          <button type="button" role="tab" aria-selected={tab === "details"} className={tab === "details" ? "active" : ""} onClick={() => setTab("details")}><FileText /> Details & information</button>
-          <button type="button" role="tab" aria-selected={tab === "updates"} className={tab === "updates" ? "active" : ""} onClick={() => setTab("updates")} disabled={!task}><Activity /> Updates & activity{task ? <b>{updates.length + activity.length}</b> : null}</button>
-          <button type="button" role="tab" aria-selected={tab === "plans"} className={tab === "plans" ? "active" : ""} onClick={() => setTab("plans")} disabled={!task}><ListTree /> Plans{task ? <b>{plans.length}</b> : null}</button>
-          <button type="button" role="tab" aria-selected={tab === "agents"} className={tab === "agents" ? "active" : ""} onClick={() => setTab("agents")} disabled={!task}><Terminal /> Agents{task ? <b>{runs.length || agentLogs.length ? `${runs.length}${runningAgents ? ` · ${runningAgents} live` : ""}` : "0"}</b> : null}</button>
+        <nav ref={tabList} className={styles.tabs} role="tablist" aria-label="Task sections">
+          <button type="button" role="tab" aria-selected={tab === "details"} className={tab === "details" ? styles.active : ""} onClick={() => setTab("details")}><FileText /> <span>Details<span className={styles.tabDetail}> & information</span></span></button>
+          <button type="button" role="tab" aria-selected={tab === "updates"} className={tab === "updates" ? styles.active : ""} onClick={() => setTab("updates")} disabled={!task}><Activity /> <span>Updates<span className={styles.tabDetail}> & activity</span></span>{task ? <b>{updates.length + activity.length}</b> : null}</button>
+          <button type="button" role="tab" aria-selected={tab === "plans"} className={tab === "plans" ? styles.active : ""} onClick={() => setTab("plans")} disabled={!task}><ListTree /> Plans{task ? <b>{plans.length}</b> : null}</button>
+          <button type="button" role="tab" aria-selected={tab === "agents"} className={tab === "agents" ? styles.active : ""} onClick={() => setTab("agents")} disabled={!task}><Terminal /> Agents{task ? <b>{runs.length || agentLogs.length ? `${runs.length}${runningAgents ? ` · ${runningAgents} live` : ""}` : "0"}</b> : null}</button>
         </nav>
         <div className={styles.body}>
           {task && isManagedTask(project, phases, task) && <ManagementNotice key={managementHold?.id} taskId={task.id} taskKey={`${project.key}-${task.number}`} hold={managementHold} canDecide={currentUser.role === "ADMIN" || project.ownerId === currentUser.id} onChanged={onManagementChanged} />}
           {task && <RecoveryNotice run={runs[0]} members={members} observedAt={observedAt} busy={controllingRun === runs[0]?.id} canControl={canControlRuns} onRetryNow={(run) => void controlRun(run, "RESUME")} />}
-          {tab === "details" && task?.pullRequestUrl && <MergePanel key={task.id} task={task} project={project} currentUser={currentUser} />}
           {tab === "details" && (
             <DetailsPanel
               task={task}
@@ -222,7 +246,9 @@ export function TaskModal({ task, initialStatus, defaultPhaseId, project, curren
               onDownloadAttachment={downloadAttachment}
               onRemoveAttachment={removeAttachment}
               onAutoRoute={autoRoute}
-            />
+            >
+              {task?.pullRequestUrl && <MergePanel key={task.id} task={task} project={project} currentUser={currentUser} />}
+            </DetailsPanel>
           )}
           {tab === "updates" && task && (
             <UpdatesPanel
