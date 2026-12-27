@@ -123,7 +123,7 @@ test.describe("workspace browser smoke", () => {
     await page.getByLabel("Task priority").selectOption("HIGH");
     const createButton = page.getByRole("dialog").getByRole("button", { name: "Create task", exact: true });
     await expect(createButton).toBeEnabled();
-    await createButton.click({ force: true });
+    await createButton.click();
     await expect(page.getByRole("button", { name: /E\d+-\d+: Browser regression task/ })).toBeVisible();
 
     await page.getByRole("button", { name: /E\d+-\d+: Browser regression task/ }).click();
@@ -319,7 +319,7 @@ test.describe("workspace browser smoke", () => {
     await page.getByRole("button", { name: "Create task" }).first().click();
     await page.getByLabel("Task name").fill("Dependency blocker");
     await page.getByLabel("Task status").selectOption("TODO");
-    await page.getByRole("dialog").getByRole("button", { name: "Create task", exact: true }).click({ force: true });
+    await page.getByRole("dialog").getByRole("button", { name: "Create task", exact: true }).click();
     await expect(page.getByRole("button", { name: new RegExp(`${projectKey}-\\d+: Dependency blocker`) })).toBeVisible();
 
     await page.getByRole("button", { name: "Create task" }).first().click();
@@ -327,7 +327,7 @@ test.describe("workspace browser smoke", () => {
     await page.getByLabel("Task status").selectOption("TODO");
     await page.getByRole("button", { name: "Select a task dependency…" }).click();
     await page.getByRole("listbox", { name: "Available dependencies" }).getByRole("option", { name: /Dependency blocker/ }).click();
-    await page.getByRole("dialog").getByRole("button", { name: "Create task", exact: true }).click({ force: true });
+    await page.getByRole("dialog").getByRole("button", { name: "Create task", exact: true }).click();
     await expect(page.getByText(new RegExp(`Waiting for dependencies: ${projectKey}-\\d+ \\(TODO\\)`))).toBeVisible();
 
     await openProjectSettings(page);
@@ -348,7 +348,7 @@ test.describe("workspace browser smoke", () => {
     await page.getByLabel("Description").fill("Run observability fixture");
     await page.getByLabel("Definition of done").fill("Run health is visible");
     await page.getByLabel("Task status").selectOption("TODO");
-    await page.getByRole("dialog").getByRole("button", { name: "Create task", exact: true }).click({ force: true });
+    await page.getByRole("dialog").getByRole("button", { name: "Create task", exact: true }).click();
     await expect(page.getByRole("button", { name: /Browser observability task/ })).toBeVisible();
 
     const now = Date.now();
@@ -404,7 +404,7 @@ test.describe("workspace browser smoke", () => {
     await page.getByRole("button", { name: "Create task" }).first().click();
     await page.getByLabel("Task name").fill("Cycle limited task");
     await page.getByLabel("Task status").selectOption("FAILED");
-    await page.getByRole("dialog").getByRole("button", { name: "Create task", exact: true }).click({ force: true });
+    await page.getByRole("dialog").getByRole("button", { name: "Create task", exact: true }).click();
     await expect(page.getByRole("button", { name: /Cycle limited task/ })).toBeVisible();
 
     let forceAttempts = 0;
@@ -451,7 +451,7 @@ test.describe("workspace browser smoke", () => {
     await createProject(page, `Planning Workspace ${Date.now() % 10000}`, key);
     await page.getByRole("button", { name: "Create task" }).first().click();
     await page.getByLabel("Task name").fill("Decompose delivery work");
-    await page.getByRole("dialog").getByRole("button", { name: "Create task", exact: true }).click({ force: true });
+    await page.getByRole("dialog").getByRole("button", { name: "Create task", exact: true }).click();
     const plans = [
       { id: "plan-reject", taskId: "task", sourceRunId: "00000000-0000-4000-8000-000000000201", version: 1, status: "PROPOSED", summary: "First proposal", risks: ["Unbounded scope"], acceptanceEvidence: ["Review complete"], requiresApproval: true, items: [{ key: "large", title: "One large task", description: "Implement the entire workflow at once.", definitionOfDone: "All planning behavior ships in one task.", type: "FEATURE", priority: "MEDIUM", estimatePoints: 8, dependencyKeys: [] }], createdTaskIds: {}, proposedById: "agent", reviewedById: null, reviewComment: null, createdAt: new Date().toISOString(), reviewedAt: null },
       { id: "plan-approve", taskId: "task", sourceRunId: "00000000-0000-4000-8000-000000000202", version: 2, status: "PROPOSED", summary: "Split into executable work", risks: [], acceptanceEvidence: ["Browser coverage"], requiresApproval: true, items: [{ key: "schema", title: "Create schema", description: "Persist immutable plan versions.", definitionOfDone: "SQLite and MySQL migrations pass.", type: "INFRA", priority: "HIGH", estimatePoints: 2, dependencyKeys: [] }, { key: "ui", title: "Build plan UI", description: "Render the complete proposal for reviewers.", definitionOfDone: "Reviewers can inspect descriptions and acceptance criteria.", type: "FEATURE", priority: "MEDIUM", estimatePoints: 3, dependencyKeys: ["schema"] }], createdTaskIds: {}, proposedById: "agent", reviewedById: null, reviewComment: null, createdAt: new Date().toISOString(), reviewedAt: null },
@@ -515,7 +515,7 @@ test.describe("mobile workspace smoke", () => {
     await createDialog.getByLabel("Task priority").selectOption("MEDIUM");
     const mobileCreateButton = createDialog.getByRole("button", { name: "Create task", exact: true });
     await expect(mobileCreateButton).toBeEnabled();
-    await mobileCreateButton.click({ force: true });
+    await mobileCreateButton.click();
     await page.getByRole("button", { name: /TF-\d+: Mobile browser task/ }).last().click();
     const editDialog = page.getByRole("dialog");
     await editDialog.getByLabel("Task name").fill("Edited mobile browser task");

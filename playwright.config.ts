@@ -23,5 +23,13 @@ export default defineConfig({
   projects: [
     { name: "desktop", grep: /workspace browser smoke/, use: { ...devices["Desktop Chrome"] } },
     { name: "mobile", grep: /mobile workspace smoke/, use: { ...devices["Pixel 7"] } },
+    {
+      // iPhone-sized: headers, filters, and secondary pages overflow here before they do at Pixel 7 width.
+      name: "mobile-narrow",
+      grep: /mobile workspace smoke/,
+      // These specs set 375x812 themselves, so the "mobile" project already runs them at this width.
+      testIgnore: /(mobile-[\w-]+|large-text)\.spec\.ts$/,
+      use: { ...devices["Pixel 7"], viewport: { width: 375, height: 812 }, screen: { width: 375, height: 812 } },
+    },
   ],
 });
