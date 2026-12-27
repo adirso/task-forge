@@ -4,7 +4,7 @@ import type { TaskGate } from "@taskforge/contracts";
 import { needsSync, syncTask } from "../src/worker.js";
 
 const head = "a".repeat(40), url = "https://github.com/example/repo/pull/1";
-function fixture() {
+function fixture(targetBase = "main") {
   let gate = { headSha: head, approvedHeadSha: head, mergedHeadSha: head, delivery: { pullRequestUrl: url, baseRef: "main", status: "WAITING" } } as TaskGate;
   let pr = { head: { sha: head }, base: { ref: "main" }, state: "open", merged: false, draft: false };
   let status = "PASS";
@@ -19,7 +19,7 @@ function fixture() {
     calls.push(`${method} ${path}`);
     if (path.endsWith("/result")) results.push(body);
     if (method === "PUT" && (body.headSha !== gate.headSha || body.baseRef !== gate.delivery!.baseRef)) gate = { ...gate, headSha: body.headSha, approvedHeadSha: null, mergedHeadSha: null };
-    return { gate };
+    return { gate: { ...gate, targetBase } };
   };
   return { github, api, results, calls, pr, gate, setStatus: (value: string) => { status = value; }, merged: () => merged, reads: () => reads };
 }
@@ -159,3 +159,14 @@ test("a merge conflict is reported and not merged", async () => {
   assert.ok(f.calls.includes("PUT /api/tasks/task/gate"));
   assert.equal(f.merged(), 0); assert.equal(f.results.length, 0);
 });
+
+for (const expected of ["main", "phase/tas-23"]) {
+  for (const actual of ["main", "phase/tas-23"]) test(`target ${expected} with PR based on ${actual}`, async () => {
+    const f = fixture(expected);
+    f.pr.base.ref = actual;
+    f.gate.delivery!.baseRef = actual;
+    await syncTask({ id: "task", pullRequestUrl: url }, f.github, f.api);
+    assert.equal(f.merged(), Number(expected === actual));
+    assert.equal(f.calls.some((call) => call.endsWith("/execute")), expected === actual);
+  });
+}

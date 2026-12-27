@@ -9,14 +9,15 @@ function setup(reviewPolicy = project.reviewPolicy) {
   const taskRecord: any = { ...task, pullRequestUrl: "https://github.com/example/repo/pull/1" };
   let gate: any = null; const findings: any[] = []; const artifacts: any[] = [];
   const implementationRun = { id: "run-1", executedById: "implementer-1" };
-  const set = { projects: { findById: async () => ({ ...project, reviewPolicy }) }, memberships: { isMember: async () => true }, users: { findById: async (id: string) => ({ id, kind: id === "owner-1" ? "HUMAN" : "AGENT", role: id === "owner-1" ? "ADMIN" : "MEMBER" }) }, tasks: { findById: async () => taskRecord, update: async (_id: string, input: unknown) => Object.assign(taskRecord, input) }, handoffs: { findPublishedByTaskHead: async () => ({ runId: "run-1" }) }, runs: { listForTask: async () => [], findById: async () => implementationRun }, findings: { listForTask: async () => findings }, plans: { lockTask: async () => undefined }, artifacts: { listForTask: async (_taskId: string, headSha?: string) => artifacts.filter((artifact) => !headSha || artifact.headSha === headSha) }, activity: { record: async () => undefined }, gates: {
+  const updates: any[] = [];
+  const set = { updates: { create: async (update: unknown) => updates.push(update), listForTask: async () => ({ items: updates }) }, projects: { findById: async () => ({ ...project, reviewPolicy }) }, memberships: { isMember: async () => true }, users: { findById: async (id: string) => ({ id, kind: id === "owner-1" ? "HUMAN" : "AGENT", role: id === "owner-1" ? "ADMIN" : "MEMBER" }) }, tasks: { findById: async () => taskRecord, update: async (_id: string, input: unknown) => Object.assign(taskRecord, input) }, handoffs: { findPublishedByTaskHead: async () => ({ runId: "run-1" }) }, runs: { listForTask: async () => [], findById: async () => implementationRun }, findings: { listForTask: async () => findings }, plans: { lockTask: async () => undefined }, artifacts: { listForTask: async (_taskId: string, headSha?: string) => artifacts.filter((artifact) => !headSha || artifact.headSha === headSha) }, activity: { record: async () => undefined }, gates: {
     findByTask: async () => gate,
     invalidateApprovals: async () => { if (gate) gate.approvals = []; },
     save: async (input: any) => { gate = input; return input; },
     approve: async (_id: string, headSha: string, actorId: string, approvalPolicy: { requiredReviewerCount: number; excludedReviewerId: string | null; allowedReviewerIds: string[] }, now: string) => { if (!gate || gate.headSha !== headSha) return null; const approvals = gate.approvals.some((item: any) => item.reviewerId === actorId) ? gate.approvals : [...gate.approvals, { reviewerId: actorId, approvedAt: now }]; const eligible = approvals.filter((item: any) => (!approvalPolicy.excludedReviewerId || item.reviewerId !== approvalPolicy.excludedReviewerId) && (!approvalPolicy.allowedReviewerIds.length || approvalPolicy.allowedReviewerIds.includes(item.reviewerId))); gate = { ...gate, approvals, approvedHeadSha: eligible.length >= approvalPolicy.requiredReviewerCount ? headSha : null, approvedById: eligible.length >= approvalPolicy.requiredReviewerCount ? actorId : null, approvedAt: eligible.length >= approvalPolicy.requiredReviewerCount ? now : null }; return gate; },
     merge: async (_id: string, headSha: string, actorId: string, now: string) => { if (!gate || gate.headSha !== headSha || gate.approvedHeadSha !== headSha) return null; gate = { ...gate, mergedHeadSha: headSha, mergedById: actorId, mergedAt: now }; return gate; },
   } } as unknown as RepositorySet;
-  return { set, findings, artifacts, taskRecord, service: new TaskGateApplicationService({ run: async (work) => work(set) }, () => "2026-08-24T12:00:00.000Z") };
+  return { updates, set, findings, artifacts, taskRecord, service: new TaskGateApplicationService({ run: async (work) => work(set) }, () => "2026-08-24T12:00:00.000Z") };
 }
 
 const human = { actor: { userId: "owner-1", kind: "HUMAN" as const, role: "ADMIN" as const, name: "Owner", tokenScopes: null } };
@@ -198,4 +199,11 @@ test("new commits and targets on a cancelled task do not reopen it", async () =>
   assert.equal(taskRecord.status, "CANCELLED");
   await service.record(human, task.id, { ...evidence, headSha: next, baseRef: "release", checks: [{ ...evidence.checks[0], headSha: next }] });
   assert.equal(taskRecord.status, "CANCELLED");
+});
+
+test("wrong PR base reports the expected target once across sweeps", async () => {
+  const { service, updates } = setup();
+  for (let i = 0; i < 2; i++) await service.record(human, task.id, { ...evidence, baseRef: "release" });
+  assert.equal(updates.length, 1);
+  assert.match(updates[0].body, /Retarget the pull request to main/);
 });

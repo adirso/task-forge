@@ -1,3 +1,5 @@
+import { randomUUID } from "node:crypto";
+import { mergeBase } from "./merge-target.js";
 import { ForbiddenError, NotFoundError, ValidationError } from "./errors.js";
 import type { RequestContext } from "./context.js";
 import type { TaskGateEntity } from "./models.js";
@@ -23,6 +25,15 @@ export class TaskGateApplicationService implements TaskGateService {
       if (input.pullRequestUrl && input.pullRequestUrl !== task.pullRequestUrl) throw new ValidationError("Gate PR does not match the task");
       if (Boolean(input.pullRequestUrl) !== Boolean(input.baseRef)) throw new ValidationError("PR URL and base ref must be supplied together");
       const existing = await r.gates.findByTask(taskId);
+      const targetBase = await mergeBase(r, project, task);
+      if (input.baseRef && input.baseRef !== targetBase) {
+        const body = targetBase ? `Merge blocked. Retarget the pull request to ${targetBase}.` : "Merge blocked. No active phase branch is available for this task.";
+        const recent = await r.updates.listForTask(taskId, { limit: 10 });
+        if (!recent.items.some((update) => update.body === body && update.authorId === context.actor.userId)) {
+          const now = this.now();
+          await r.updates.create({ id: randomUUID(), taskId, authorId: context.actor.userId, body, createdAt: now, updatedAt: now });
+        }
+      }
       const bindingChanged = input.pullRequestUrl && (existing?.delivery?.pullRequestUrl !== input.pullRequestUrl || existing?.delivery?.baseRef !== input.baseRef);
       const changedHead = existing && (existing.headSha !== input.headSha || bindingChanged);
       const handoff = await r.handoffs.findPublishedByTaskHead(taskId, input.headSha);
@@ -43,10 +54,11 @@ export class TaskGateApplicationService implements TaskGateService {
         if (reviewStatus && !settled && task.status !== reviewStatus && task.status !== "CANCELLED") {
           const changed = await r.tasks.update(taskId, { status: reviewStatus });
           await enqueueTaskStatusWebhook(r, changed, task.status, context, null, undefined, this.now);
-          return saved;
+          return { ...saved, targetBase };
         }
       }
-      return input.pullRequestUrl ? repairPullRequest(r, context, project, task, saved, this.now()) : saved;
+      const result = input.pullRequestUrl && input.baseRef === targetBase ? await repairPullRequest(r, context, project, task, saved, this.now()) : saved;
+      return { ...result, targetBase };
     });
   }
 
@@ -94,6 +106,7 @@ export class TaskGateApplicationService implements TaskGateService {
       this.assertNotCancelled(task);
       const gate = await this.requireReady(r, taskId, input.headSha);
       this.assertBinding(gate, task.pullRequestUrl, input);
+      if (input.baseRef !== await mergeBase(r, project, task)) throw new ValidationError("PR base does not match the project merge target");
       if (gate.delivery?.status === "FAILED") throw new ValidationError("A human must retry the failed merge before execution");
       if (gate.mergedHeadSha !== input.headSha || !gate.mergedById || gate.approvedHeadSha !== input.headSha) throw new ValidationError("Human authorization and agent approval are required for this head");
       const authorizer = await r.users.findById(gate.mergedById);
