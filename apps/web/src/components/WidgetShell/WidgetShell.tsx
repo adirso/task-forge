@@ -28,7 +28,7 @@ export function WidgetEmpty({ children }: WidgetEmptyProps) {
   return <div className={styles.empty}>{children}</div>;
 }
 
-export function WidgetShell({ type, title, icon, children, onClose }: WidgetShellProps) {
+export function WidgetShell({ type, title, icon, children, mobile = false, onClose }: WidgetShellProps) {
   const label = title ?? (type ? WIDGET_LABELS[type] : "Widget");
   const reloadRef = useRef<(() => void) | null>(null);
   const [canRefresh, setCanRefresh] = useState(false);
@@ -40,7 +40,7 @@ export function WidgetShell({ type, title, icon, children, onClose }: WidgetShel
 
   return (
     <WidgetRefreshContext.Provider value={register}>
-      <div className={`${styles.card} widget-card`}>
+      <div className={`${styles.card}${mobile ? ` ${styles.mobile}` : ""} widget-card`}>
         <header className={`${styles.dragHandle} widget-drag-handle`}>
           <span className={styles.headerIcon}>{icon}</span>
           <span className={`${styles.headerTitle} widget-header-title`}>{label}</span>

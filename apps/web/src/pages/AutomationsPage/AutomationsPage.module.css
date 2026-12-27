@@ -3,7 +3,7 @@
 :global(.automation-manager) { display: grid; gap: 18px; }
 :global(.automation-builder) { display: grid; gap: 12px; padding: 18px; border: 1px solid #dfe1e6; border-radius: 10px; background: #fff; }
 :global(.automation-inline), :global(.automation-row), :global(.automation-actions) { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-:global(.automation-row select), :global(.automation-row input) { min-width: 130px; flex: 1; }
+:global(.automation-row select), :global(.automation-row input) { min-width: 0; flex: 1 1 130px; }
 :global(.automation-builder h3) { margin: 8px 0 0; font-size: calc(14px * var(--text-scale)); }
 :global(.automation-list) { display: grid; gap: 8px; }
 :global(.automation-list article) { display: flex; align-items: center; gap: 10px; padding: 12px; border: 1px solid #dfe1e6; border-radius: 8px; background: #fff; }
@@ -111,27 +111,6 @@
 :global(.automation-empty strong) { color: #42526e; font-size: calc(13px * var(--text-scale)); }
 
 :global(.automation-empty span) { max-width: 220px; line-height: 1.5; }
-  :global(.automation-page) { padding: 24px 16px 45px; }
-
-:global(.automation-page-header) { align-items: flex-start; }
-
-:global(.automation-header-meta) { display: none; }
-
-:global(.automation-layout) { grid-template-columns: 1fr; }
-
-:global(.automation-builder) { padding: 18px; }
-
-:global(.automation-rule-row), :global(.automation-rule-row.is-transition) { grid-template-columns: 1fr 1fr 32px; }
-
-:global(.automation-rule-row > :nth-child(3)), :global(.automation-transition-values) { grid-column: 1 / 3; }
-
-:global(.automation-rule-row > .automation-remove) { grid-column: 3; grid-row: 1; }
-
-:global(.automation-rule-row input) { grid-column: 1 / 3; }
-
-:global(.automation-transition-values) { grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); }
-
-:global(.automation-two-col) { grid-template-columns: 1fr; }
 :global(.automation-copy) { display: grid; gap: 12px; padding: 16px 0; border-bottom: 1px solid #ebecf0; }
 :global(.automation-copy h4), :global(.automation-copy p) { margin: 0; }
 :global(.automation-copy p), :global(.automation-copy li) { font-size: calc(12px * var(--text-scale)); line-height: 1.5; overflow-wrap: anywhere; }
@@ -139,3 +118,35 @@
 :global(.automation-copy select) { width: 100%; min-width: 0; padding: 8px; }
 :global(.automation-list-item > input[type="checkbox"]) { width: 16px; height: 16px; flex-shrink: 0; }
 
+@media (max-width: 900px) {
+  :global(.automation-page) { padding: 24px 16px calc(45px + var(--safe-bottom)); }
+  :global(.automation-page-header) { align-items: flex-start; }
+  :global(.automation-header-meta) { display: none; }
+  :global(.automation-layout) { grid-template-columns: minmax(0, 1fr); }
+  :global(.automation-builder) { padding: 18px; }
+}
+
+/* The rule builder is narrow on phones and beside the rule list on small desktops, so each rule wraps. */
+@media (max-width: 720px), (min-width: 901px) and (max-width: 1180px) {
+  :global(.automation-rule-row), :global(.automation-rule-row.is-transition) { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 32px; align-items: center; }
+  :global(.automation-rule-row > :nth-child(3):not(.automation-remove)) { grid-column: 1 / 3; }
+  :global(.automation-rule-row > span:empty) { display: none; }
+  :global(.automation-rule-row > .automation-remove) { grid-column: 3; grid-row: 1; }
+}
+
+@media (max-width: 720px) {
+  :global(.automation-two-col) { grid-template-columns: minmax(0, 1fr); }
+  :global(.automation-rule-row), :global(.automation-rule-row.is-transition) { grid-template-columns: minmax(0, 1fr) 44px; padding: 12px; border: 1px solid #ebecf0; border-radius: 8px; }
+  :global(.automation-rule-row > :nth-child(2)), :global(.automation-rule-row > :nth-child(3):not(.automation-remove)) { grid-column: 1 / -1; }
+  :global(.automation-rule-row > .automation-remove) { grid-column: 2; }
+  :global(.automation-transition-values) { grid-template-columns: minmax(0, 1fr); }
+  :global(.automation-transition-arrow) { display: none; }
+  :global(.automation-builder input:not([type="checkbox"])), :global(.automation-builder select) { min-width: 0; height: 44px; }
+  :global(.automation-remove) { width: 44px; height: 44px; }
+  :global(.automation-add) { min-height: 44px; }
+  :global(.automation-builder-footer) { flex-wrap: wrap; }
+  :global(.automation-builder-footer > span) { display: none; }
+  :global(.automation-enabled) { flex: 1 1 100%; min-height: 44px; }
+  :global(.automation-builder-footer > .button) { flex: 1 1 0; }
+  :global(.automation-edit) { min-width: 44px; min-height: 44px; }
+}

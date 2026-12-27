@@ -1,3 +1,8 @@
+.strip,
+.hiddenEmpty {
+  display: none;
+}
+
 .board {
   display: grid;
   grid-template-columns: repeat(var(--status-count, 5), minmax(calc((100% - 48px) / 5), 1fr));
@@ -92,5 +97,83 @@
     min-width: 0;
     grid-template-columns: 1fr;
     gap: 10px;
+  }
+}
+
+/* Touch screens cannot drag cards, whatever their width, so they also get finger-sized buttons. */
+@media (max-width: 650px), (pointer: coarse) {
+  .column > header {
+    height: 48px;
+    padding-right: 2px;
+  }
+
+  .column > header button {
+    width: 44px;
+    height: 44px;
+  }
+
+  .addQuiet {
+    height: 44px;
+    font-size: calc(13px * var(--text-scale));
+  }
+}
+
+@media (max-width: 650px) {
+  /* The workspace scrolls on phones; a content area that is its own scroller would keep the strip from sticking. */
+  :global(.content-area):has(.strip) {
+    overflow: visible;
+  }
+
+  .strip {
+    position: sticky;
+    top: calc(56px + var(--safe-top));
+    z-index: 2;
+    display: flex;
+    gap: 6px;
+    margin: 0 -12px 4px;
+    padding: 6px 12px;
+    overflow-x: auto;
+    scrollbar-width: none;
+    background: #f7f8fa;
+  }
+
+  .strip button {
+    flex: 0 0 auto;
+    height: 44px;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 0 13px;
+    border: 1px solid #dfe1e6;
+    border-radius: 22px;
+    background: white;
+    color: #42526e;
+    font-size: calc(13px * var(--text-scale));
+    font-weight: 600;
+    white-space: nowrap;
+  }
+
+  .strip button[aria-pressed="true"] {
+    border-color: #6554c0;
+    background: #efecff;
+    color: #403294;
+  }
+
+  .strip b {
+    font-size: calc(12px * var(--text-scale));
+    opacity: 0.75;
+  }
+
+  /* Clears the top bar and the 56px strip. */
+  .board {
+    scroll-margin-top: calc(56px + 60px + var(--safe-top));
+  }
+
+  .filtered .column:not(.focused) {
+    display: none;
+  }
+
+  .hiddenEmpty {
+    display: block;
   }
 }

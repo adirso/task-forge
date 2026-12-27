@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import ReactGridLayout, { useContainerWidth, type Layout } from "react-grid-layout";
 import { getCompactor } from "react-grid-layout/core";
 import { GridBackground } from "react-grid-layout/extras";
@@ -18,6 +18,31 @@ export function ModularDashboard<T extends string>({ catalog, load, save, defaul
   const [layout, setLayout] = useState(() => load());
   const [showPicker, setShowPicker] = useState(false);
   const isMobile = width > 0 && width < 700;
+  const addButtonRef = useRef<HTMLButtonElement>(null);
+  const sheetRef = useRef<HTMLDialogElement>(null);
+  const sheetOpen = isMobile && showPicker;
+
+  // A native modal dialog makes the rest of the page inert and closes on Escape.
+  useLayoutEffect(() => {
+    if (!sheetOpen) return;
+    const trigger = addButtonRef.current;
+    sheetRef.current?.showModal();
+    return () => trigger?.focus({ preventScroll: true });
+  }, [sheetOpen]);
+
+  function handleSheetKey(event: KeyboardEvent<HTMLDialogElement>) {
+    // App shortcuts such as search would open behind the sheet.
+    event.stopPropagation();
+    if (event.key !== "Tab") return;
+    // Wrap at both ends, where the browser would move focus out of the page.
+    const buttons = event.currentTarget.querySelectorAll("button");
+    const first = buttons[0];
+    const last = buttons[buttons.length - 1];
+    const active = document.activeElement;
+    if (active !== event.currentTarget && active !== (event.shiftKey ? first : last)) return;
+    event.preventDefault();
+    (event.shiftKey ? last : first)?.focus();
+  }
 
   const gridLayout = useMemo<Layout>(
     () => layout.widgets.map((widget) => {
@@ -89,8 +114,58 @@ export function ModularDashboard<T extends string>({ catalog, load, save, defaul
     });
   }
 
+  const picker = (
+    <div className={`${styles.picker} widget-picker`}>
+      <div className={styles.pickerHeader}>
+        <span>Add widget</span>
+        <button type="button" onClick={() => setShowPicker(false)} className={styles.pickerClose} aria-label="Close widget picker"><X /></button>
+      </div>
+      <div className={styles.pickerList}>
+        {(Object.keys(catalog) as T[]).map((type) => (
+          <button
+            key={type}
+            type="button"
+            className={`${styles.pickerItem} widget-picker-item`}
+            onClick={() => addWidget(type)}
+          >
+            <span className={styles.pickerIcon}>{catalog[type].icon}</span>
+            <span className={styles.pickerText}>
+              <strong>{catalog[type].label}</strong>
+              <small>{catalog[type].description}</small>
+            </span>
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+
+  // Floating on desktop; on phones a bar above the widgets, so it never covers them.
+  const actions = (
+    <div className={`${isMobile ? styles.actionBar : styles.fabArea} dashboard-fab-area`}>
+      {showPicker && !isMobile && picker}
+      <button
+        type="button"
+        className={styles.fabReset}
+        onClick={handleResetLayout}
+        aria-label="Reset layout"
+      >
+        <RotateCcw /> Reset layout
+      </button>
+      <button
+        ref={addButtonRef}
+        type="button"
+        className={styles.fab}
+        onClick={() => setShowPicker((open) => !open)}
+        aria-label="Add widget"
+      >
+        <Plus /> Add widget
+      </button>
+    </div>
+  );
+
   return (
-    <div className={`${styles.page} dashboard-page`}>
+    <div className={`${styles.page}${isMobile ? ` ${styles.mobile}` : ""} dashboard-page`}>
+      {isMobile && actions}
       <div className={`${styles.canvas} dashboard-canvas`} ref={containerRef}>
         {layout.widgets.length === 0 && (
           <div className={styles.empty}>
@@ -144,6 +219,7 @@ export function ModularDashboard<T extends string>({ catalog, load, save, defaul
                 <WidgetShell
                   title={catalog[widget.type].label}
                   icon={catalog[widget.type].icon}
+                  mobile
                   onClose={() => removeWidget(widget.id)}
                 >
                   {render(widget.type)}
@@ -154,48 +230,19 @@ export function ModularDashboard<T extends string>({ catalog, load, save, defaul
         )}
       </div>
 
-      <div className={`${styles.fabArea} dashboard-fab-area`}>
-        {showPicker && (
-          <div className={`${styles.picker} widget-picker`}>
-            <div className={styles.pickerHeader}>
-              <span>Add widget</span>
-              <button type="button" onClick={() => setShowPicker(false)} className={styles.pickerClose} aria-label="Close widget picker"><X /></button>
-            </div>
-            <div className={styles.pickerList}>
-              {(Object.keys(catalog) as T[]).map((type) => (
-                <button
-                  key={type}
-                  type="button"
-                  className={`${styles.pickerItem} widget-picker-item`}
-                  onClick={() => addWidget(type)}
-                >
-                  <span className={styles.pickerIcon}>{catalog[type].icon}</span>
-                  <span className={styles.pickerText}>
-                    <strong>{catalog[type].label}</strong>
-                    <small>{catalog[type].description}</small>
-                  </span>
-                </button>
-              ))}
-            </div>
-          </div>
-        )}
-        <button
-          type="button"
-          className={styles.fabReset}
-          onClick={handleResetLayout}
-          aria-label="Reset layout"
-        >
-          <RotateCcw /> Reset layout
-        </button>
-        <button
-          type="button"
-          className={styles.fab}
-          onClick={() => setShowPicker((open) => !open)}
+      {!isMobile && actions}
+      {sheetOpen && (
+        <dialog
+          ref={sheetRef}
+          className={styles.sheet}
           aria-label="Add widget"
+          onClose={() => setShowPicker(false)}
+          onKeyDown={handleSheetKey}
+          onClick={(event) => { if (event.target === event.currentTarget) setShowPicker(false); }}
         >
-          <Plus /> Add widget
-        </button>
-      </div>
+          {picker}
+        </dialog>
+      )}
     </div>
   );
 }
