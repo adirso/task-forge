@@ -95,7 +95,7 @@ export interface TaskRepository {
   delete(id: string): Promise<void>;
 }
 
-export interface ManagedTaskEntity { task: TaskEntity; runs: AgentRunEntity[]; runLimit: number; dispatch: TaskDispatchEntity | null; hold: TaskHoldEntity | null }
+export interface ManagedTaskEntity { task: TaskEntity; runs: (AgentRunEntity & { kind: Exclude<AgentRunEntity["kind"], "PLAN"> })[]; runLimit: number; dispatch: TaskDispatchEntity | null; hold: TaskHoldEntity | null }
 
 export interface ManagementRepository {
   /** Lock the task and its project until the transaction ends. Must be the first statement, so later reads are current. */

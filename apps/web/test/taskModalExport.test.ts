@@ -3,6 +3,20 @@ import test from "node:test";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { PlansPanel } from "../src/components/TaskModal/parts/PlansPanel/PlansPanel";
+
+test("written plans offer approval without promising new tasks", () => {
+  const html = renderToStaticMarkup(createElement(PlansPanel, {
+    project: {} as never, tasksById: new Map(), canControlRuns: true, reviewingPlan: null, onReviewPlan() {},
+    plans: [{ id: "p", version: 1, sourceRunId: "run", summary: "Inspect tests", risks: [], acceptanceEvidence: [], items: [], status: "PROPOSED" } as never],
+  }));
+  assert.match(html, /Inspect tests/);
+  assert.match(html, />Approve<\/button>/);
+  assert.doesNotMatch(html, /create tasks/);
+});
+
 test("App imports TaskModal from components/TaskModal", () => {
   const app = readFileSync(resolve("src/App.tsx"), "utf8");
   assert.match(app, /from ["']\.\/components\/TaskModal["']/);

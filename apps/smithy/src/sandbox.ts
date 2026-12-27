@@ -8,6 +8,7 @@ export type SandboxBackend = "auto" | "sandbox-exec" | "bwrap";
 
 export interface SandboxPolicy {
   mode: SandboxMode;
+  readOnly?: boolean;
   backend: SandboxBackend;
   readPaths: string[];
   writePaths: string[];
@@ -184,8 +185,8 @@ export const MAC_BROWSER_RULES: readonly string[] = [
 ];
 
 function macProfile(cwd: string, executable: string, policy: SandboxPolicy, extraReadPaths: string[], extraWritePaths: string[], denyWritePaths: string[]) {
-  const writePaths = withRealPaths([cwd, process.env.TMPDIR ?? "/private/tmp", ...policy.writePaths, ...extraWritePaths]);
-  const readPaths = withRealPaths(["/System", "/usr", "/bin", "/sbin", "/Library", "/private/etc", "/private/var/db/timezone", path.dirname(executable), ...writePaths, ...policy.readPaths, ...extraReadPaths]);
+  const writePaths = policy.readOnly ? [] : withRealPaths([cwd, process.env.TMPDIR ?? "/private/tmp", ...policy.writePaths, ...extraWritePaths]);
+  const readPaths = withRealPaths([cwd, "/System", "/usr", "/bin", "/sbin", "/Library", "/private/etc", "/private/var/db/timezone", path.dirname(executable), ...writePaths, ...policy.readPaths, ...extraReadPaths]);
   const deniedWrites = withRealPaths(denyWritePaths);
   const network = policy.networkAllow.length === 0
     ? []
@@ -208,7 +209,7 @@ function macProfile(cwd: string, executable: string, policy: SandboxPolicy, extr
     `(allow file-read* ${["/dev/null", "/dev/zero", "/dev/random", "/dev/urandom", "/dev/tty", "/dev/autofs_nowait", "/dev/dtracehelper"].map((device) => `(literal ${quote(device)})`).join(" ")})`,
     `(allow file-write* ${["/dev/null", "/dev/zero", "/dev/tty", "/dev/dtracehelper"].map((device) => `(literal ${quote(device)})`).join(" ")})`,
     `(allow file-read* ${readPaths.map((entry) => `(subpath ${quote(entry)})`).join(" ")})`,
-    `(allow file-write* ${writePaths.map((entry) => `(subpath ${quote(entry)})`).join(" ")})`,
+    ...(writePaths.length ? [`(allow file-write* ${writePaths.map((entry) => `(subpath ${quote(entry)})`).join(" ")})`] : []),
     ...deniedWrites.map((entry) => `(deny file-write* (literal ${quote(entry)}) (subpath ${quote(entry)}))`),
     ...network,
     ...(policy.browser ? MAC_BROWSER_RULES : []),
@@ -249,8 +250,8 @@ export async function buildSandboxInvocation(executable: string, args: string[],
   const prlimit = await resolve("prlimit");
   if (!prlimit) throw new SandboxPolicyError("backend", "prlimit is required by the Linux Smithy sandbox policy but is not installed");
   const systemPaths = (await Promise.all(["/usr", "/bin", "/sbin", "/lib", "/lib64", "/etc"].map(async (candidate) => await pathExists(candidate) ? candidate : null))).filter((candidate): candidate is string => Boolean(candidate));
-  const readPaths = uniquePaths([...systemPaths, path.dirname(providerExecutable), ...policy.readPaths, ...extraReadPaths]);
-  const writePaths = uniquePaths([cwd, ...policy.writePaths, ...extraWritePaths]);
+  const readPaths = uniquePaths([...(policy.readOnly ? [cwd] : []), ...systemPaths, path.dirname(providerExecutable), ...policy.readPaths, ...extraReadPaths]);
+  const writePaths = policy.readOnly ? [] : uniquePaths([cwd, ...policy.writePaths, ...extraWritePaths]);
   const bwrapArgs = ["--die-with-parent", "--new-session", "--unshare-all", ...(policy.networkAllow[0] === "*" ? ["--share-net"] : []), "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp"];
   const destinationDirectories = uniquePaths([...readPaths, ...writePaths].flatMap((entry) => {
     const values: string[] = [];

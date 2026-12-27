@@ -12,7 +12,27 @@ import type { JobStore } from "./store.js";
 import { MemoryJobStore } from "./store.js";
 import { DEFAULT_SANDBOX_POLICY, type SandboxPolicy } from "./sandbox.js";
 
-export interface AgentEvent { id: string; event: string; previousStatus?: string; task?: { id: string; number?: number; title?: string; description?: string; definitionOfDone?: string; projectKey?: string; branch?: string | null; status?: string; pullRequestUrl?: string | null; pullRequestTitle?: string | null; pullRequestState?: "DRAFT" | "OPEN" | "MERGED" | "CLOSED" | null }; runId?: string | null; runKind?: "IMPLEMENTATION" | "REVIEW" | "RE_REVIEW" | "FIX"; interventionAction?: string; operatorInput?: string | null; }
+export function planningPolicy(policy: SandboxPolicy): SandboxPolicy {
+  return { ...policy, mode: "required", readOnly: true, networkAllow: [], writePaths: [], environmentAllow: [] };
+}
+
+export function parsePlanningOutput(stdout: string) {
+  try {
+    let plan;
+    try { plan = JSON.parse(stdout.trim()); }
+    catch {
+      for (const line of stdout.trim().split("\n")) {
+        const event = JSON.parse(line);
+        if (event.type === "item.completed" && event.item?.type === "agent_message") plan = JSON.parse(event.item.text);
+      }
+    }
+    if (typeof plan?.result === "string") plan = JSON.parse(plan.result);
+    if (typeof plan?.summary === "string" && plan.summary.trim()) return plan;
+  } catch { /* Never echo untrusted output in the error. */ }
+  throw new Error("Planning ended without submitting a valid JSON plan");
+}
+
+export interface AgentEvent { id: string; event: string; previousStatus?: string; task?: { id: string; number?: number; title?: string; description?: string; definitionOfDone?: string; projectKey?: string; branch?: string | null; status?: string; pullRequestUrl?: string | null; pullRequestTitle?: string | null; pullRequestState?: "DRAFT" | "OPEN" | "MERGED" | "CLOSED" | null }; runId?: string | null; runKind?: "IMPLEMENTATION" | "REVIEW" | "RE_REVIEW" | "FIX" | "PLAN"; interventionAction?: string; operatorInput?: string | null; }
 export type RunnerResult = { status: number; body: string };
 type AgentWorkflow = { implementationQueue: string; implementationStart: string; reviewHandoff: string; reviewStart: string; approved: string; fixNeeded: string; fixStart: string; reReview: string };
 type TaskFinding = { severity?: string; title?: string; body?: string; disposition?: string; filePath?: string | null; lineNumber?: number | null };
@@ -20,6 +40,7 @@ type VerifiedHandoff = { branch?: string | null; headSha?: string | null; branch
 type RunContextPack = {
   version: number; fingerprint: string;
   content: {
+    approvedPlan?: string;
     history?: { decisions?: Array<{ body?: string }>; recentUpdates?: Array<{ body?: string }>; findings?: TaskFinding[]; summary?: { omittedSummary?: string | null } };
     dependencies?: Array<{ projectKey?: string; number?: number; title?: string; status?: string; isBlocking?: boolean }>;
     attachments?: Array<{ fileName?: string; mimeType?: string; size?: number; downloadUrl?: string }>;
@@ -93,7 +114,7 @@ export class SmithyRunner {
   async resume() {
     for (const job of this.store.pending()) {
       const event = JSON.parse(job.body) as AgentEvent;
-      if (this.activeByTask.has(job.taskId)) continue;
+      if (this.activeByTask.has(event.runKind === "PLAN" ? "plan:" + job.taskId : job.taskId)) continue;
       // A process that died after claiming a job leaves RUNNING in SQLite.
       // Requeue only after the local lease window, retaining the event/run id
       // so the API's conditional run claim performs the cross-process guard.
@@ -137,7 +158,7 @@ export class SmithyRunner {
       }
       return { status: 202, body: JSON.stringify({ accepted: true, duplicate: true }) };
     }
-    const owner = this.activeByTask.get(event.task.id);
+    const owner = this.activeByTask.get(event.runKind === "PLAN" ? "plan:" + event.task.id : event.task.id);
     if (owner && owner !== event.id) {
       if (event.runId && event.runKind) {
         this.cancelled.add(owner);
@@ -171,7 +192,7 @@ export class SmithyRunner {
     return { status: 202, body: JSON.stringify({ accepted: true, duplicate: result.status === "duplicate", eventId: forcedJob.eventId }) };
   }
 
-  private kind(event: AgentEvent, workflow: AgentWorkflow | null | undefined): "IMPLEMENTATION" | "REVIEW" | "RE_REVIEW" | "FIX" | null {
+  private kind(event: AgentEvent, workflow: AgentWorkflow | null | undefined): "IMPLEMENTATION" | "REVIEW" | "RE_REVIEW" | "FIX" | "PLAN" | null {
     if (event.event === "task.assigned" && event.runId && event.runKind) return event.runKind;
     const status = event.task?.status;
     if (!status && event.event === "task.assigned") return "IMPLEMENTATION";
@@ -229,7 +250,7 @@ export class SmithyRunner {
 
   private async process(config: ProviderConfig | undefined, event: AgentEvent, job = this.store.accept(event.id, "unknown", event.task!.id, JSON.stringify(event)).job) {
     if (!config) return;
-    const taskId = event.task?.id ?? job.taskId;
+    const taskId = (event.runKind === "PLAN" ? "plan:" : "") + (event.task?.id ?? job.taskId);
     const owner = this.activeByTask.get(taskId);
     if (owner && owner !== event.id) {
       if (event.runId && event.runKind) {
@@ -284,7 +305,7 @@ export class SmithyRunner {
         this.store.markComplete(event.id, "SUCCEEDED");
         return;
       }
-      const workflow = this.resolveWorkflow(context.project.agentWorkflow, context.project.availableStatuses);
+      const workflow = kind === "PLAN" ? LEGACY_AGENT_WORKFLOW : this.resolveWorkflow(context.project.agentWorkflow, context.project.availableStatuses);
       if (kind === "FIX" && !task.branch?.trim()) throw new Error("Fix run requires an existing task branch; configure the branch before retrying");
       if (!runId) {
         const created = await api.request(`/api/tasks/${task.id}/runs`, { method: "POST", body: JSON.stringify({ kind }) });
@@ -328,7 +349,7 @@ export class SmithyRunner {
       }
       heartbeat = setInterval(() => { void api.request(`/api/runs/${runId}/heartbeat`, { method: "POST", body: JSON.stringify({ leaseMs: 120_000, controlVersion }) }).catch((error) => { if (!(error instanceof Error)) return; if (/control decision superseded/i.test(error.message)) { controlSuperseded = true; controller.abort(); } else if (/lease|already leased|no longer runnable/i.test(error.message)) { leaseLost = true; controller.abort(); } }); }, this.heartbeatIntervalMs);
       heartbeat.unref?.();
-      await api.request(`/api/tasks/${task.id}/updates`, { method: "POST", body: JSON.stringify({ body: `Smithy started ${kind.toLowerCase()} run ${runId}.` }) });
+      if (kind !== "PLAN") await api.request(`/api/tasks/${task.id}/updates`, { method: "POST", body: JSON.stringify({ body: `Smithy started ${kind.toLowerCase()} run ${runId}.` }) });
       const appendLog = (stream: "stdout" | "stderr" | "system" | "callback", category: "output" | "progress" | "tool" | "callback" | "lifecycle", content: string) => {
         const sequence = logSequence++;
         const eventId = `${event.id}:${job.attemptCount + 1}:${sequence}`;
@@ -354,10 +375,15 @@ export class SmithyRunner {
         ...(contextPack.content.repository?.guidanceFiles?.length ? [`Repository guidance: ${contextPack.content.repository.guidanceFiles.map(redact).join(", ")}`] : []),
         ...(contextPack.content.repository?.relevantFiles?.length ? [`Relevant files: ${contextPack.content.repository.relevantFiles.map(redact).join(", ")}`] : []),
       ] : ["Durable context pack metadata was not returned; continue with the canonical task context and report the compatibility gap."];
-      const prompt = [`TaskForge task ${projectKey}-${taskNumber}: ${redact(task.title ?? "")}`, `Branch: ${task.branch?.trim() || "(no branch configured)"}`, `Canonical publication (${publicationState}): branch ${redact(publication.branch ?? task.branch ?? "(not recorded)")}; head SHA ${redact(publication.headSha ?? "(not recorded)")}; pull request ${redact(publication.pullRequestUrl ?? prTask.pullRequestUrl ?? "(not recorded)")} (${redact(publication.pullRequestState ?? prTask.pullRequestState ?? "unknown")})`, ...contextPackLines, redact(task.description ?? ""), `Definition of done: ${redact(task.definitionOfDone ?? "")}`, ...memoryUpdates, ...(event.operatorInput ? [`Operator input: ${redact(event.operatorInput)}`] : []), ...(claimResponse.run?.repairReason ? [`Repair needed: ${redact(claimResponse.run.repairReason)} Fix this on the existing branch. For failed checks, read the check logs first, for example with gh run view --log-failed. For merge conflicts, bring the latest target branch into this branch and resolve them. Then push a new commit.`] : []), ...(claimResponse.run?.retryCount || claimResponse.run?.movedFromAgentId ? ["A provider limit interrupted an earlier attempt of this run. Check the working tree, the branch, and the task for finished work before continuing."] : []), ...(findingLines.length ? ["Review findings:", ...findingLines] : []), this.statusPrompt(task, statuses, workflow, kind, contextEndpoint, runId), `If a decision is required, POST /api/runs/${runId}/interventions with an Idempotency-Key and {"action":"REQUEST_INPUT","controlVersion":${controlVersion},"input":"your concise question"}; stop work after TaskForge accepts it.`, "TaskForge access is available through TASKFORGE_API_URL and the short-lived TASKFORGE_TOKEN. The credential is bound to this task and run; never print, persist, or copy it.", "Report provider output through agent logs and keep human updates focused on decisions and handoffs. Do not merge changes yourself."].join("\n\n");
+      const planning = kind === "PLAN";
+      const prompt = planning ? [
+        "Explore the repository read-only. Submit a plan through Smithy and stop. Do not implement anything.",
+        "Return only JSON with summary (written steps and likely files), risks and acceptanceEvidence (arrays of strings describing risks and tests), requiresApproval: true, and items: [] unless subtasks are needed. Each subtask needs key, title, description, definitionOfDone and dependencyKeys.",
+        redact(task.title ?? ""), redact(task.description ?? ""), redact(task.definitionOfDone ?? ""), ...memoryUpdates,
+      ].join("\n\n") : [`TaskForge task ${projectKey}-${taskNumber}: ${redact(task.title ?? "")}`, `Branch: ${task.branch?.trim() || "(no branch configured)"}`, `Canonical publication (${publicationState}): branch ${redact(publication.branch ?? task.branch ?? "(not recorded)")}; head SHA ${redact(publication.headSha ?? "(not recorded)")}; pull request ${redact(publication.pullRequestUrl ?? prTask.pullRequestUrl ?? "(not recorded)")} (${redact(publication.pullRequestState ?? prTask.pullRequestState ?? "unknown")})`, ...contextPackLines, ...(contextPack?.content.approvedPlan ? ["Approved plan: " + contextPack.content.approvedPlan] : []), redact(task.description ?? ""), `Definition of done: ${redact(task.definitionOfDone ?? "")}`, ...memoryUpdates, ...(event.operatorInput ? [`Operator input: ${redact(event.operatorInput)}`] : []), ...(claimResponse.run?.repairReason ? [`Repair needed: ${redact(claimResponse.run.repairReason)} Fix this on the existing branch. For failed checks, read the check logs first, for example with gh run view --log-failed. For merge conflicts, bring the latest target branch into this branch and resolve them. Then push a new commit.`] : []), ...(claimResponse.run?.retryCount || claimResponse.run?.movedFromAgentId ? ["A provider limit interrupted an earlier attempt of this run. Check the working tree, the branch, and the task for finished work before continuing."] : []), ...(findingLines.length ? ["Review findings:", ...findingLines] : []), this.statusPrompt(task, statuses, workflow, kind, contextEndpoint, runId), `If a decision is required, POST /api/runs/${runId}/interventions with an Idempotency-Key and {"action":"REQUEST_INPUT","controlVersion":${controlVersion},"input":"your concise question"}; stop work after TaskForge accepts it.`, "TaskForge access is available through TASKFORGE_API_URL and the short-lived TASKFORGE_TOKEN. The credential is bound to this task and run; never print, persist, or copy it.", "Report provider output through agent logs and keep human updates focused on decisions and handoffs. Do not merge changes yourself."].join("\n\n");
       const repo = context.project.localRepoPath || config.repo;
       if (!repo) throw new Error("Project localRepoPath is not configured and no Smithy provider fallback repo is set");
-      const cwd = await this.worktree(repo, task.branch ?? event.task?.branch ?? null, task.id);
+      const cwd = planning ? repo : await this.worktree(repo, task.branch ?? event.task?.branch ?? null, task.id);
       if (this.cancelled.has(event.id)) {
         await api.request(`/api/tasks/${task.id}/updates`, { method: "POST", body: JSON.stringify({ body: "Smithy run cancelled by operator." }) }).catch(() => undefined);
         this.store.markComplete(event.id, "CANCELLED");
@@ -371,7 +397,7 @@ export class SmithyRunner {
       const stdoutLog = createLogFormatter((text) => logOutput("stdout", text));
       const result = await this.execute(cmd, prompt, cwd, undefined, (stream, chunk) => {
         if (stream === "stdout") stdoutLog.write(chunk); else logOutput(stream, chunk);
-      }, controller.signal, providerEnvironment(process.env, { token: runCredential.token, apiUrl: this.apiUrl, runId, taskId: task.id, projectId: context.project.id ?? projectKey }, this.sandboxPolicy.environmentAllow), this.sandboxPolicy);
+      }, controller.signal, planning ? providerEnvironment(process.env) : providerEnvironment(process.env, { token: runCredential.token, apiUrl: this.apiUrl, runId, taskId: task.id, projectId: context.project.id ?? projectKey }, this.sandboxPolicy.environmentAllow), planning ? planningPolicy(this.sandboxPolicy) : this.sandboxPolicy);
       stdoutLog.end();
       const metrics = parseProviderUsage(result.stdout, result.stderr);
       const usageResponse = await api.request(`/api/runs/${runId}/usage`, { method: "POST", body: JSON.stringify({ eventId: `${event.id}:${job.attemptCount + 1}`, provider: job.provider, model: model ?? "unspecified", ...metrics, runtimeMs: Math.max(0, this.now() - startedAt) }) }) as { budgetDecisions?: Array<{ action?: string }> };
@@ -388,6 +414,7 @@ export class SmithyRunner {
         return;
       }
       const limit = result.timedOut ? null : detectProviderLimit(result, this.now());
+      if (limit && planning) throw new Error(redact(limit.reason));
       if (limit) {
         const reason = redact(limit.reason).slice(0, 500);
         appendLog("system", "lifecycle", `Provider limit: ${reason}`);
@@ -409,6 +436,17 @@ export class SmithyRunner {
         const reason = /(git|github|gh\b|credential|authentication|permission denied|could not read username|push|pull request)/i.test(rawReason) ? `Provider publication or authentication failed: ${rawReason}` : rawReason;
         appendLog("system", "lifecycle", reason);
         throw new Error(redact(reason));
+      }
+      if (planning) {
+        const proposal = parsePlanningOutput(result.stdout);
+        await api.request(`/api/tasks/${task.id}/plans`, {
+          method: "POST", headers: { "Idempotency-Key": "plan-" + runId, Authorization: "Bearer " + runCredential.token },
+          body: JSON.stringify({ ...proposal, sourceRunId: runId, requiresApproval: true }),
+        });
+        await api.request(`/api/runs/${runId}/complete`, { method: "POST", body: JSON.stringify({ status: "SUCCEEDED", controlVersion }) });
+        await logQueue;
+        this.store.markComplete(event.id, "SUCCEEDED");
+        return;
       }
       // Persist a durable checkpoint even when the provider forgot to call the API.
       // PR fields are sourced from the canonical task context and never guessed.
@@ -471,9 +509,9 @@ export class SmithyRunner {
       logQueue = logQueue.then(async () => { await api.request(`/api/tasks/${event.task!.id}/agent-logs`, { method: "POST", body: JSON.stringify({ runId, provider: job.provider, stream: "system", category: "lifecycle", sequence: logSequence++, eventId: `${event.id}:${job.attemptCount + 1}:failure`, content: redact(error instanceof Error ? error.message : "Runner failure") }) }); }).catch(() => undefined);
       await logQueue;
       const message = wasCancelled ? "Smithy run cancelled by operator." : `Smithy run failed: ${redact(error instanceof Error ? error.message : "Runner failure")}`;
-      await api.request(`/api/tasks/${event.task!.id}/updates`, { method: "POST", body: JSON.stringify({ body: message }) }).catch(() => undefined);
-      if (runId) await api.request(`/api/runs/${runId}/handoff`, { method: "PUT", body: JSON.stringify({ branch: event.task?.branch ?? null, headSha: null, branchPublished: false, pullRequestUrl: event.task?.pullRequestUrl ?? null, pullRequestTitle: event.task?.pullRequestTitle ?? null, pullRequestState: event.task?.pullRequestState ?? null, status: "FAILED", lastError: redact(error instanceof Error ? error.message : "Runner failure"), controlVersion }) }).catch(() => undefined);
-      if (runId && !wasCancelled && controlVersion !== null) await api.request(`/api/runs/${runId}/complete`, { method: "POST", body: JSON.stringify({ status: "FAILED", controlVersion, error: redact(error instanceof Error ? error.message : "Runner failure") }) }).catch(() => undefined);
+      if (event.runKind !== "PLAN") await api.request(`/api/tasks/${event.task!.id}/updates`, { method: "POST", body: JSON.stringify({ body: message }) }).catch(() => undefined);
+      if (runId && event.runKind !== "PLAN") await api.request(`/api/runs/${runId}/handoff`, { method: "PUT", body: JSON.stringify({ branch: event.task?.branch ?? null, headSha: null, branchPublished: false, pullRequestUrl: event.task?.pullRequestUrl ?? null, pullRequestTitle: event.task?.pullRequestTitle ?? null, pullRequestState: event.task?.pullRequestState ?? null, status: "FAILED", lastError: redact(error instanceof Error ? error.message : "Runner failure"), controlVersion }) }).catch(() => undefined);
+      if (runId && !wasCancelled && controlVersion !== null) await api.request(`/api/runs/${runId}/complete`, { method: "POST", body: JSON.stringify({ status: "FAILED", controlVersion, error: redact(error instanceof Error ? error.message : "Runner failure").slice(0, 1000) }) }).catch(() => undefined);
     } finally {
       this.controllers.delete(event.id);
       this.cancelled.delete(event.id);

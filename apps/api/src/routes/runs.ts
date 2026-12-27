@@ -22,7 +22,8 @@ const credentialService = new AgentRunCredentialApplicationService(createUnitOfW
 export const expireAgentRuns = () => service.expire();
 export const resumeWaitingAgentRuns = () => service.resumeWaiting();
 const context = (request: { authUser: { id: string; kind: import("@taskforge/contracts").UserKind; role: "ADMIN" | "MEMBER"; name: string; tokenScopes: string[] | null } }) => ({ actor: { userId: request.authUser.id, kind: request.authUser.kind, role: request.authUser.role, name: request.authUser.name, tokenScopes: request.authUser.tokenScopes as import("../application/context.js").TokenScope[] | null } });
-const createSchema = z.object({ kind: z.enum(["IMPLEMENTATION", "REVIEW", "RE_REVIEW", "FIX"]), maxAttempts: z.number().int().min(1).max(10).optional(), timeoutAt: z.string().datetime().nullable().optional() });
+import { agentRunKindSchema } from "@taskforge/contracts";
+const createSchema = z.object({ kind: agentRunKindSchema, agentId: z.string().uuid().optional(), maxAttempts: z.number().int().min(1).max(10).optional(), timeoutAt: z.string().datetime().nullable().optional() });
 const leaseSchema = z.object({ leaseMs: z.number().int().min(5_000).max(900_000).optional(), controlVersion: z.number().int().nonnegative().optional() });
 const completeSchema = z.object({ status: z.enum(["SUCCEEDED", "FAILED"]), controlVersion: z.number().int().nonnegative(), error: z.string().trim().max(1000).nullable().optional() });
 const idempotencyKeySchema = z.string().trim().min(1).max(180);

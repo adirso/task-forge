@@ -30,7 +30,7 @@ const WRITES_CODE = ["IMPLEMENTATION", "FIX"];
 export async function findSubstitute(r: RepositorySet, project: ProjectEntity, task: TaskEntity, kind: string, agentId: string, now: string): Promise<UserEntity | null> {
   const repository = projectRepository(project);
   if (!repository) return null;
-  const runs = await r.runs.listForTask(task.id);
+  const runs = (await r.runs.listForTask(task.id)).filter(run => run.kind !== "PLAN");
   const writes = WRITES_CODE.includes(kind);
   const allowedReviewers = project.reviewPolicy.allowedReviewerAgentIds;
   const conflicted = new Set(runs.filter((run) => WRITES_CODE.includes(run.kind) !== writes).flatMap((run) => [run.executedById, run.movedFromAgentId]));

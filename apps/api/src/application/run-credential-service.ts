@@ -55,7 +55,7 @@ export class AgentRunCredentialApplicationService {
         prefix,
         hash: this.tokenAdapter.hash(token),
         ciphertext: this.tokenAdapter.encrypt(token),
-        permissions: [...RUN_CREDENTIAL_SCOPES],
+        permissions: run.kind === "PLAN" ? ["task:read", "task:plan"] : [...RUN_CREDENTIAL_SCOPES],
         expiresAt,
         lastUsedAt: null,
         revokedAt: null,

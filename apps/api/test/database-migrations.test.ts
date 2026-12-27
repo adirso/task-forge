@@ -351,6 +351,7 @@ for (const driver of ["sqlite", "mysql"] as const) {
       await adapter.run("INSERT INTO projects (id, `key`, name, description, owner_id, created_at, updated_at) VALUES ('project-usage', 'USG', 'Usage', '', 'owner-usage', ?, ?)", [now, now]);
       await adapter.run("INSERT INTO tasks (id, project_id, number, title, description, definition_of_done, status, creator_id, created_at, updated_at) VALUES ('task-usage', 'project-usage', 1, 'Task', '', '', 'TODO', 'owner-usage', ?, ?)", [now, now]);
       await adapter.run("INSERT INTO agent_runs (id, task_id, project_id, requested_by_id, kind, status, created_at, updated_at) VALUES ('run-usage', 'task-usage', 'project-usage', 'owner-usage', 'IMPLEMENTATION', 'SUCCEEDED', ?, ?)", [now, now]);
+      await adapter.run("INSERT INTO agent_plans (id, task_id, source_run_id, version, status, summary, risks, acceptance_evidence, requires_approval, items, created_task_ids, idempotency_key, proposed_by_id, created_at) VALUES ('old-plan','task-usage','run-usage',1,'PROPOSED','Original','[]','[]',1,'[]','{}','old','owner-usage',?)", [now]);
       const insert = "INSERT INTO agent_usage_events (id, run_id, task_id, project_id, event_id, provider, model, input_tokens, output_tokens, cost_micros, tool_calls, runtime_ms, created_at) VALUES (?, 'run-usage', 'task-usage', 'project-usage', ?, 'custom', 'm', ?, 0, ?, 0, 5, ?)";
       await adapter.run(insert, ["silent", "silent", 0, 0, now]);
       await adapter.run(insert, ["spoke", "spoke", 7, 9, now]);
@@ -358,6 +359,8 @@ for (const driver of ["sqlite", "mysql"] as const) {
       await adapter.run("ALTER TABLE agent_usage_events ADD COLUMN tokens_reported INTEGER NOT NULL DEFAULT 0", []);
 
       await runMigrations(adapter, driver);
+      assert.ok(await adapter.get("SELECT 1 FROM agent_plans p JOIN agent_runs r ON r.id = p.source_run_id WHERE p.id = 'old-plan' AND r.kind = 'IMPLEMENTATION'", []));
+      await adapter.run("INSERT INTO agent_runs (id, task_id, project_id, requested_by_id, kind, status, created_at, updated_at) VALUES ('new-plan','task-usage','project-usage','owner-usage','PLAN','PENDING',?,?)", [now, now]);
       const rows = await adapter.all<Record<string, unknown>>("SELECT id, input_tokens, tokens_reported, cost_reported, tool_calls_reported FROM agent_usage_events ORDER BY id", []);
       assert.deepEqual(rows.map((row) => [row.id, ...[row.input_tokens, row.tokens_reported, row.cost_reported, row.tool_calls_reported].map(Number)]), [["silent", 0, 0, 0, 0], ["spoke", 7, 1, 1, 0]]);
     });
