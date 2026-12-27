@@ -380,7 +380,7 @@ test.describe("workspace browser smoke", () => {
     await expect(page.getByText("Agent runs")).toBeVisible();
     await expect(page.getByText("Live", { exact: true })).toBeVisible();
     await expect(page.getByText("Lease expired", { exact: true })).toBeVisible();
-    await expect(page.getByText("Failed", { exact: true })).toBeVisible();
+    await expect(page.getByRole("dialog").getByText("Failed", { exact: true })).toBeVisible();
     await expect(page.getByText("Completed", { exact: true })).toBeVisible();
     await expect(page.getByText("Needs input", { exact: true })).toBeVisible();
     await expect(page.locator(".task-agent-artifacts").getByText("Evidence & provenance")).toBeVisible();

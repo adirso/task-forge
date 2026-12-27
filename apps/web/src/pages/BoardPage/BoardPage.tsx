@@ -46,7 +46,7 @@ export function BoardPage({
         onMergePhase={onMergePhase}
       />
       {hasTasksInSelectedPhase ? (
-        <BoardColumns tasks={tasks} project={project} onOpen={onOpen} onCreate={onCreate} onMove={onMove} />
+        <BoardColumns key={project.id} tasks={tasks} project={project} onOpen={onOpen} onCreate={onCreate} onMove={onMove} />
       ) : (
         <div className={styles.empty}>
           <Flag />
