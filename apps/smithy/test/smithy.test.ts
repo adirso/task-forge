@@ -62,34 +62,68 @@ test("sandbox configuration validates allowlists and resource limits", () => {
   assert.throws(() => parseSandboxPolicy('{"memoryMb":1}'), /memoryMb/);
 });
 
-test("planning rejects missing plans and blocks a repository write even if normal sandboxing is disabled", async () => {
+test("planning retains model access without publishing credentials or shared paths", () => {
   assert.throws(() => parsePlanningOutput("done"), /without submitting/);
+  const policy = planningPolicy({ ...DISABLED_SANDBOX_POLICY, networkAllow: ["*"],
+    environmentAllow: ["OPENAI_API_KEY", "GH_TOKEN", "GITHUB_TOKEN", "SSH_AUTH_SOCK"],
+    readPaths: ["/home/user"], writePaths: [process.cwd()] });
+  assert.deepEqual(policy.networkAllow, ["*"]);
+  assert.deepEqual(policy.environmentAllow, ["OPENAI_API_KEY"]);
+  assert.deepEqual(policy.readPaths, []);
+  assert.deepEqual(policy.writePaths, []);
+});
+
+test("planning reads tracked files but blocks repository and Git writes", async t => {
   const policy = planningPolicy({ ...DISABLED_SANDBOX_POLICY, networkAllow: ["*"], writePaths: [process.cwd()] });
-  assert.deepEqual(policy.networkAllow, []);
   const cwd = await mkdtemp(path.join(process.cwd(), ".planning-"));
+  const git = (...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
+  const run = (cmd: string) => executeCommand(cmd, "", cwd, 5000, undefined, undefined, undefined, policy);
   try {
+    git("init", "-q");
     await writeFile(path.join(cwd, "tracked"), "original");
-    const result = await executeCommand('/bin/sh -c "echo changed > tracked"', "", cwd, 5000, undefined, undefined, undefined, policy);
-    assert.notEqual(result.code, 0);
+    git("add", "tracked");
+    git("-c", "user.name=Test", "-c", "user.email=test@example.org", "commit", "-qm", "initial");
+    const read = await run("/bin/cat tracked");
+    const reason = read.error?.message ?? read.stderr;
+    if (read.code !== 0 && !process.env.REQUIRE_PLAN_SANDBOX && /not installed|No supported sandbox|sandbox_apply|namespace|Operation not permitted/i.test(reason)) {
+      return t.skip("Sandbox unavailable: " + reason);
+    }
+    assert.equal(read.code, 0, reason);
+    assert.equal(read.stdout, "original");
+    const version = await run("git --version");
+    assert.equal(version.code, 0, version.stderr);
+    for (const cmd of ['/bin/sh -c "echo changed > tracked"', "git update-ref refs/heads/blocked " + git("rev-parse", "HEAD")]) {
+      const result = await run(cmd);
+      assert.ok(result.code && result.code > 0, result.error?.message ?? result.stderr);
+      assert.match(result.stderr, /permission denied|operation not permitted|read-only|not a git repository/i);
+    }
     assert.equal(await readFile(path.join(cwd, "tracked"), "utf8"), "original");
+    assert.equal(git("branch", "--list", "blocked"), "");
   } finally { await rm(cwd, { recursive: true, force: true }); }
 });
 
 test("planning understands structured provider responses", () => {
   const text = JSON.stringify({ summary: "Start with the route" });
   assert.equal(parsePlanningOutput(JSON.stringify({ result: text })).summary, "Start with the route");
-  const stream = JSON.stringify({ type: "item.completed", item: { type: "agent_message", text } }) + "\n{}";
+  const message = (text: string) => JSON.stringify({ type: "item.completed", item: { type: "agent_message", text } });
+  const fenced = "```json\n" + text + "\n```";
+  for (const result of [fenced, "My approach: " + text]) {
+    assert.equal(parsePlanningOutput(JSON.stringify({ result })).summary, "Start with the route");
+    assert.equal(parsePlanningOutput(message(result)).summary, "Start with the route");
+  }
+  const stream = [message('{"summary":"draft"}'), message("Exploring"), message(text), message("Done")].join("\n");
   assert.equal(parsePlanningOutput(stream).summary, "Start with the route");
 });
 
-test("planning mounts the repository read-only and excludes Git write grants and networking", async () => {
+test("planning mounts the repository read-only and excludes Git write grants while preserving networking", async () => {
   for (const platform of ["linux", "darwin"] as const) {
-    const invocation = await buildSandboxInvocation("provider", [], "/work/task", planningPolicy(DISABLED_SANDBOX_POLICY), {
+    const invocation = await buildSandboxInvocation("provider", [], "/work/task", planningPolicy({ ...DISABLED_SANDBOX_POLICY, networkAllow: ["*"] }), {
       platform, resolveExecutable: async name => "/usr/bin/" + name, pathExists: async () => true,
       extraWritePaths: ["/repo/.git/refs"],
     });
     const args = invocation.args.join(" ");
-    assert.doesNotMatch(args, /--share-net|network-outbound|\/repo\/\.git\/refs/);
+    assert.match(args, /--share-net|network-outbound/);
+    assert.doesNotMatch(args, /\/repo\/\.git\/refs/);
     if (platform === "linux") {
       assert.match(args, /--ro-bind \/work\/task \/work\/task/);
       assert.ok(!invocation.args.includes("--bind"));
@@ -780,7 +814,21 @@ test("runner resumes a persisted pending job with the same event and run correla
   assert.ok(calls.includes("/api/runs/run-existing/complete"));
 });
 
-test("planning uses no worktree or provider credentials and submits only an approval request", async () => {
+test("replacing a planning event preserves the active delivery owner", async () => {
+  const api = { request: () => new Promise(() => {}) };
+  const runner = new SmithyRunner({ claude: provider }, () => api as never, undefined, () => 1_700_000_000_000);
+  const send = async (id: string, runKind?: string) => {
+    const body = JSON.stringify({ ...event, id, runKind, runId: runKind ? id : undefined });
+    const response = await runner.handle("claude", { "x-taskforge-signature": `t=1700000000,v1=${sign(secret, 1700000000, body)}` }, body);
+    return JSON.parse(response.body);
+  };
+  await send("delivery", "IMPLEMENTATION");
+  await send("plan-a", "PLAN");
+  await send("plan-b", "PLAN");
+  assert.equal((await send("duplicate")).activeEventId, "delivery");
+});
+
+test("planning uses no worktree or TaskForge credentials and submits only an approval request", async () => {
   const calls: Array<{ path: string; body: string }> = [];
   const api = { request: async (path: string, init?: RequestInit) => {
     calls.push({ path, body: String(init?.body ?? "") });
@@ -793,6 +841,9 @@ test("planning uses no worktree or provider credentials and submits only an appr
     assert.equal(cwd, provider.repo);
     assert.equal(env?.TASKFORGE_TOKEN, undefined);
     assert.equal(policy?.readOnly, true);
+    assert.ok(policy.privateHome && existsSync(policy.privateHome));
+    assert.equal(env?.HOME, policy.privateHome);
+    assert.equal(env?.TMPDIR, policy.privateHome);
     assert.doesNotMatch(prompt, /handoff|pull request|screenshot/i);
     return { code: 0, stdout: JSON.stringify({ summary: "Inspect tests", requiresApproval: false }), stderr: "" };
   }, () => 1_700_000_000_000, undefined, async () => { throw new Error("unexpected worktree"); });

@@ -2047,7 +2047,11 @@ test("planning preserves assignment and cycles and carries an approved written p
   const empty = await claim(first.json().run.id);
   const finish = async (run: typeof empty) => (await app.inject({ method: "POST", url: "/api/runs/" + run.id + "/complete", headers: agent, payload: { status: "SUCCEEDED", controlVersion: run.controlVersion } })).json().run;
   assert.equal((await finish(empty)).status, "FAILED");
-  const run = await claim((await start()).json().run.id);
+  await db.prepare("UPDATE agent_runs SET timeout_at = ? WHERE id = ?").run("2000-01-01T00:00:00.000Z", empty.id);
+  const retry = await app.inject({ method: "POST", url: "/api/runs/" + empty.id + "/interventions", headers: { ...human, "idempotency-key": randomUUID() }, payload: { action: "RETRY", controlVersion: empty.controlVersion } });
+  assert.ok(retry.statusCode < 300, retry.body);
+  const run = await claim(empty.id);
+  assert.ok(Date.parse(run.timeoutAt) > Date.now());
   const token = (await app.inject({ method: "POST", url: "/api/runs/" + run.id + "/credential", headers: agent })).json().credential.token;
   const proposal = await app.inject({ method: "POST", url: url + "/plans", headers: { authorization: "Bearer " + token, "idempotency-key": "written" }, payload: { sourceRunId: run.id, summary: "Inspect the queue and add tests" } });
   assert.equal(proposal.statusCode, 201, proposal.body);
@@ -2056,7 +2060,7 @@ test("planning preserves assignment and cycles and carries an approved written p
   assert.deepEqual(approved.json().plan.createdTaskIds, {});
   const history = (await app.inject({ method: "GET", url: url + "/runs", headers: human })).json();
   assert.equal(history.cycle.count, 0);
-  assert.equal(history.runs.length, 2);
+  assert.equal(history.runs.length, 1);
   const task = await db.prepare("SELECT status, assignee_id FROM tasks WHERE id = ?").get(source.id);
   assert.equal(task?.status, source.status);
   assert.equal(task?.assignee_id, null);
@@ -2531,6 +2535,10 @@ test("inbox lists a failed run only while it is the task's latest run", async ()
   assert.match(item!.reason, /failed/i);
   assert.equal(item?.detail, "Build broke");
   await db.prepare("UPDATE agent_runs SET created_at = ? WHERE id = ?").run("2026-01-01T00:00:00.000Z", run.id);
+  const plan = (await f.call(f.ownerToken, "POST", `/tasks/${task.id}/runs`, { kind: "PLAN", agentId: f.inboxAgentId })).run;
+  assert.equal((await f.inbox(f.ownerToken))[0]?.runId, run.id);
+  await db.prepare("UPDATE agent_runs SET status = 'SUCCEEDED' WHERE id = ?").run(plan.id);
+  assert.equal((await f.inbox(f.ownerToken))[0]?.runId, run.id);
   await f.startRun(task.id);
   assert.deepEqual(await f.inbox(f.ownerToken), []);
 

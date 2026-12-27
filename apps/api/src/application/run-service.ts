@@ -250,6 +250,7 @@ export class AgentRunApplicationService {
     }
 
     if (dispatchAgentId && run.kind === "PLAN") {
+      update.timeoutAt = new Date(Date.parse(now) + 60 * 60_000).toISOString();
       await r.plans.lockTask(run.taskId);
       const others = await r.runs.listForTask(run.taskId);
       if (others.some(other => other.id !== run.id && other.kind === "PLAN" && ["PENDING", "RUNNING"].includes(other.status))) throw new ConflictError("Planning is already active for this task");

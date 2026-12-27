@@ -156,6 +156,7 @@ test.describe("mobile workspace smoke", () => {
       await route.fulfill({ response, json });
     });
     let started = false;
+    const delivery = { id: "delivery", kind: "FIX", status: "PENDING", controlState: "ACTIVE", retryAt: new Date(Date.now() + 60000).toISOString() };
     const run = { id: "planning", kind: "PLAN", assignedAgentId: agentId, status: "PENDING", controlState: "ACTIVE", createdAt: new Date().toISOString() };
     await page.route(`**/api/tasks/${task.id}/runs`, async route => {
       if (route.request().method() === "POST") {
@@ -163,7 +164,7 @@ test.describe("mobile workspace smoke", () => {
         started = true;
         return route.fulfill({ status: 201, json: { run } });
       }
-      return route.fulfill({ json: { runs: started ? [{ ...run, status: "FAILED", lastError: "Runner unavailable" }] : [], cycle: { count: 0, limit: 6 } } });
+      return route.fulfill({ json: { runs: started ? [{ ...run, status: "FAILED", lastError: "Runner unavailable" }, delivery] : [delivery], cycle: { count: 0, limit: 6 } } });
     });
     await page.goto(`/?project=${project.key}&task=${project.key}-${task.number}`);
     const sheet = sheetOf(page);
@@ -174,6 +175,7 @@ test.describe("mobile workspace smoke", () => {
     await sheet.getByRole("button", { name: "Start planning" }).click();
     await expect(sheet.getByRole("tab", { name: /^Plans/ })).toHaveAttribute("aria-selected", "true");
     await expect(sheet.getByText("Planning with Planner…")).toBeVisible();
+    await expect(sheet.getByRole("button", { name: "Retry now" })).toBeVisible();
     await expect(sheet.getByText(/Planning failed.*Runner unavailable/)).toBeVisible({ timeout: 10000 });
   });
 

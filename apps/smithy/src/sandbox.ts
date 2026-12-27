@@ -9,6 +9,7 @@ export type SandboxBackend = "auto" | "sandbox-exec" | "bwrap";
 export interface SandboxPolicy {
   mode: SandboxMode;
   readOnly?: boolean;
+  privateHome?: string;
   backend: SandboxBackend;
   readPaths: string[];
   writePaths: string[];
@@ -185,7 +186,7 @@ export const MAC_BROWSER_RULES: readonly string[] = [
 ];
 
 function macProfile(cwd: string, executable: string, policy: SandboxPolicy, extraReadPaths: string[], extraWritePaths: string[], denyWritePaths: string[]) {
-  const writePaths = policy.readOnly ? [] : withRealPaths([cwd, process.env.TMPDIR ?? "/private/tmp", ...policy.writePaths, ...extraWritePaths]);
+  const writePaths = policy.readOnly ? (policy.privateHome ? [policy.privateHome] : []) : withRealPaths([cwd, process.env.TMPDIR ?? "/private/tmp", ...policy.writePaths, ...extraWritePaths]);
   const readPaths = withRealPaths([cwd, "/System", "/usr", "/bin", "/sbin", "/Library", "/private/etc", "/private/var/db/timezone", path.dirname(executable), ...writePaths, ...policy.readPaths, ...extraReadPaths]);
   const deniedWrites = withRealPaths(denyWritePaths);
   const network = policy.networkAllow.length === 0
@@ -211,6 +212,7 @@ function macProfile(cwd: string, executable: string, policy: SandboxPolicy, extr
     `(allow file-read* ${readPaths.map((entry) => `(subpath ${quote(entry)})`).join(" ")})`,
     ...(writePaths.length ? [`(allow file-write* ${writePaths.map((entry) => `(subpath ${quote(entry)})`).join(" ")})`] : []),
     ...deniedWrites.map((entry) => `(deny file-write* (literal ${quote(entry)}) (subpath ${quote(entry)}))`),
+    ...(policy.readOnly ? withRealPaths([path.join(cwd, ".git"), ...extraReadPaths]).map(entry => `(deny file-read* (subpath ${quote(entry)}))`) : []),
     ...network,
     ...(policy.browser ? MAC_BROWSER_RULES : []),
   ].join(" ");
@@ -250,8 +252,8 @@ export async function buildSandboxInvocation(executable: string, args: string[],
   const prlimit = await resolve("prlimit");
   if (!prlimit) throw new SandboxPolicyError("backend", "prlimit is required by the Linux Smithy sandbox policy but is not installed");
   const systemPaths = (await Promise.all(["/usr", "/bin", "/sbin", "/lib", "/lib64", "/etc"].map(async (candidate) => await pathExists(candidate) ? candidate : null))).filter((candidate): candidate is string => Boolean(candidate));
-  const readPaths = uniquePaths([...(policy.readOnly ? [cwd] : []), ...systemPaths, path.dirname(providerExecutable), ...policy.readPaths, ...extraReadPaths]);
-  const writePaths = policy.readOnly ? [] : uniquePaths([cwd, ...policy.writePaths, ...extraWritePaths]);
+  const readPaths = uniquePaths([...(policy.readOnly ? [cwd] : []), ...systemPaths, path.dirname(providerExecutable), ...policy.readPaths, ...(policy.readOnly ? [] : extraReadPaths)]);
+  const writePaths = policy.readOnly ? (policy.privateHome ? [policy.privateHome] : []) : uniquePaths([cwd, ...policy.writePaths, ...extraWritePaths]);
   const bwrapArgs = ["--die-with-parent", "--new-session", "--unshare-all", ...(policy.networkAllow[0] === "*" ? ["--share-net"] : []), "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp"];
   const destinationDirectories = uniquePaths([...readPaths, ...writePaths].flatMap((entry) => {
     const values: string[] = [];
@@ -261,7 +263,12 @@ export async function buildSandboxInvocation(executable: string, args: string[],
   for (const entry of destinationDirectories) bwrapArgs.push("--dir", entry);
   for (const entry of readPaths) bwrapArgs.push("--ro-bind", entry, entry);
   for (const entry of writePaths) bwrapArgs.push("--bind", entry, entry);
-  for (const entry of denyWritePaths) if (await pathExists(entry)) bwrapArgs.push("--ro-bind", entry, entry);
+  if (policy.readOnly) {
+    const git = path.join(cwd, ".git");
+    if (await pathExists(path.join(git, "config"))) bwrapArgs.push("--tmpfs", git, "--remount-ro", git);
+  } else {
+    for (const entry of denyWritePaths) if (await pathExists(entry)) bwrapArgs.push("--ro-bind", entry, entry);
+  }
   bwrapArgs.push("--chdir", cwd, providerExecutable, ...args);
   return {
     executable: prlimit,

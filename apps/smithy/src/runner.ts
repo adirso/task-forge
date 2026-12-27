@@ -1,3 +1,6 @@
+import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { approveReviewedGate } from "./gate.js";
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -13,22 +16,41 @@ import { MemoryJobStore } from "./store.js";
 import { DEFAULT_SANDBOX_POLICY, type SandboxPolicy } from "./sandbox.js";
 
 export function planningPolicy(policy: SandboxPolicy): SandboxPolicy {
-  return { ...policy, mode: "required", readOnly: true, networkAllow: [], writePaths: [], environmentAllow: [] };
+  const environmentAllow = policy.environmentAllow.filter(name => !/GIT|^GH_|SSH|ASKPASS|BITBUCKET|GLAB|GITEA/.test(name));
+  return { ...policy, mode: "required", readOnly: true, readPaths: [], writePaths: [], environmentAllow };
+}
+
+// Match complete objects, including multiline JSON surrounded by prose or fences.
+function* objects(text: string) {
+  let depth = 0, start = 0, quoted = false;
+  for (let i = 0; i < text.length; i++) {
+    const char = text[i];
+    if (quoted) {
+      if (char === "\\") i++;
+      else if (char === '"') quoted = false;
+    } else if (char === "{") {
+      if (depth === 0) start = i;
+      depth++;
+    } else if (depth && char === '"') quoted = true;
+    else if (char === "}" && depth) {
+      depth--;
+      if (depth) continue;
+      try { yield JSON.parse(text.slice(start, i + 1)); }
+      catch { /* Ignore non-JSON progress output. */ }
+    }
+  }
 }
 
 export function parsePlanningOutput(stdout: string) {
-  try {
-    let plan;
-    try { plan = JSON.parse(stdout.trim()); }
-    catch {
-      for (const line of stdout.trim().split("\n")) {
-        const event = JSON.parse(line);
-        if (event.type === "item.completed" && event.item?.type === "agent_message") plan = JSON.parse(event.item.text);
-      }
+  let plan;
+  for (const event of objects(stdout)) {
+    const message = event.type === "item.completed" && event.item?.type === "agent_message"
+      ? event.item.text : event.result;
+    for (const candidate of typeof message === "string" ? objects(message) : [event]) {
+      if (typeof candidate.summary === "string" && candidate.summary.trim()) plan = candidate;
     }
-    if (typeof plan?.result === "string") plan = JSON.parse(plan.result);
-    if (typeof plan?.summary === "string" && plan.summary.trim()) return plan;
-  } catch { /* Never echo untrusted output in the error. */ }
+  }
+  if (plan) return plan;
   throw new Error("Planning ended without submitting a valid JSON plan");
 }
 
@@ -158,13 +180,14 @@ export class SmithyRunner {
       }
       return { status: 202, body: JSON.stringify({ accepted: true, duplicate: true }) };
     }
-    const owner = this.activeByTask.get(event.runKind === "PLAN" ? "plan:" + event.task.id : event.task.id);
+    const activeKey = event.runKind === "PLAN" ? "plan:" + event.task.id : event.task.id;
+    const owner = this.activeByTask.get(activeKey);
     if (owner && owner !== event.id) {
       if (event.runId && event.runKind) {
         this.cancelled.add(owner);
         this.controllers.get(owner)?.abort();
         this.store.cancel(owner);
-        this.activeByTask.delete(event.task.id);
+        this.activeByTask.delete(activeKey);
       } else {
         this.store.markComplete(event.id, "CANCELLED");
         return { status: 202, body: JSON.stringify({ accepted: true, duplicate: true, activeEventId: owner }) };
@@ -395,9 +418,26 @@ export class SmithyRunner {
         if (text) appendLog(stream, "output", text);
       };
       const stdoutLog = createLogFormatter((text) => logOutput("stdout", text));
-      const result = await this.execute(cmd, prompt, cwd, undefined, (stream, chunk) => {
+      const policy = planning ? planningPolicy(this.sandboxPolicy) : this.sandboxPolicy;
+      const env = providerEnvironment(process.env, planning ? undefined : {
+        token: runCredential.token, apiUrl: this.apiUrl, runId, taskId: task.id, projectId: context.project.id ?? projectKey,
+      }, policy.environmentAllow);
+      const execute = () => this.execute(cmd, prompt, cwd, undefined, (stream, chunk) => {
         if (stream === "stdout") stdoutLog.write(chunk); else logOutput(stream, chunk);
-      }, controller.signal, planning ? providerEnvironment(process.env) : providerEnvironment(process.env, { token: runCredential.token, apiUrl: this.apiUrl, runId, taskId: task.id, projectId: context.project.id ?? projectKey }, this.sandboxPolicy.environmentAllow), planning ? planningPolicy(this.sandboxPolicy) : this.sandboxPolicy);
+      }, controller.signal, env, policy);
+      let result;
+      if (planning) {
+        const base = realpathSync(tmpdir());
+        if (base === path.resolve(cwd) || base.startsWith(path.resolve(cwd) + path.sep)) {
+          throw new Error("Planning requires a temporary directory outside the repository");
+        }
+        const home = mkdtempSync(path.join(base, "smithy-plan-"));
+        try {
+          policy.privateHome = home;
+          Object.assign(env, { HOME: home, TMPDIR: home, TMP: home, TEMP: home, XDG_CONFIG_HOME: home, XDG_CACHE_HOME: home });
+          result = await execute();
+        } finally { rmSync(home, { recursive: true, force: true }); }
+      } else result = await execute();
       stdoutLog.end();
       const metrics = parseProviderUsage(result.stdout, result.stderr);
       const usageResponse = await api.request(`/api/runs/${runId}/usage`, { method: "POST", body: JSON.stringify({ eventId: `${event.id}:${job.attemptCount + 1}`, provider: job.provider, model: model ?? "unspecified", ...metrics, runtimeMs: Math.max(0, this.now() - startedAt) }) }) as { budgetDecisions?: Array<{ action?: string }> };

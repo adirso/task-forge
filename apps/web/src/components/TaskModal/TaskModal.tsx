@@ -39,6 +39,7 @@ export function TaskModal({ task, initialStatus, defaultPhaseId, project, curren
   const [startingPlan, setStartingPlan] = useState(false);
   const [planner, setPlanner] = useState("");
   const planners = members.filter(member => member.kind === "AGENT" && member.webhookUrl && member.webhookSecretConfigured && !member.deactivatedAt);
+  const deliveryRun = runs.find(run => run.kind !== "PLAN");
   const planningRun = runs.find(run => run.kind === "PLAN");
   const busy = planningRun && ["PENDING", "RUNNING"].includes(planningRun.status);
 
@@ -252,7 +253,7 @@ export function TaskModal({ task, initialStatus, defaultPhaseId, project, curren
         </nav>
         <div className={styles.body}>
           {task && isManagedTask(project, phases, task) && <ManagementNotice key={managementHold?.id} taskId={task.id} taskKey={`${project.key}-${task.number}`} hold={managementHold} canDecide={currentUser.role === "ADMIN" || project.ownerId === currentUser.id} onChanged={onManagementChanged} />}
-          {task && <RecoveryNotice run={runs[0]} members={members} observedAt={observedAt} busy={controllingRun === runs[0]?.id} canControl={canControlRuns} onRetryNow={(run) => void controlRun(run, "RESUME")} />}
+          {task && <RecoveryNotice run={deliveryRun} members={members} observedAt={observedAt} busy={controllingRun === deliveryRun?.id} canControl={canControlRuns} onRetryNow={(run) => void controlRun(run, "RESUME")} />}
           {tab === "details" && (
             <DetailsPanel
               task={task}
