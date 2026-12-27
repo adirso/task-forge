@@ -13,7 +13,7 @@ async function openDashboard(page: Page, mobile = false) {
 }
 
 for (const mobile of [false, true]) {
-  test(`${mobile ? "mobile workspace smoke" : "workspace browser smoke"}: project modules customize and persist`, async ({ page }) => {
+  test(`${mobile ? "mobile workspace smoke" : "workspace browser smoke"}: project modules customize and persist`, async ({ page }, testInfo) => {
     await openDashboard(page, mobile);
     const dashboard = page.locator(".project-dashboard");
     await expect(dashboard.locator(".widget-card")).toHaveCount(7);
@@ -44,7 +44,7 @@ for (const mobile of [false, true]) {
       await expect.poll(async () => (await first.boundingBox())!.height).toBeGreaterThan(before!.height);
     }
     await page.getByRole("heading", { name: "TaskForge dashboard" }).scrollIntoViewIfNeeded();
-    await page.screenshot({ path: `/tmp/tas119-${mobile ? "mobile" : "desktop"}.png`, fullPage: true });
+    await page.screenshot({ path: testInfo.outputPath("project-dashboard.png"), fullPage: true });
   });
 }
 
