@@ -6,6 +6,8 @@ export interface WidgetShellProps {
   title?: string;
   icon: ReactNode;
   children: ReactNode;
+  /** Phone layout: no dragging, larger header buttons. */
+  mobile?: boolean;
   onClose: () => void;
 }
 
