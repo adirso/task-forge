@@ -1028,6 +1028,7 @@ test("implementation runs record the branch's changed files and ask for visual p
   await writeFile(path.join(repo, "App.tsx"), "old");
   await writeFile(path.join(repo, "Old.css"), "renamed content");
   git("add", "."); git("commit", "-qm", "base");
+  git("remote", "add", "origin", repo);
   git("switch", "-qc", "agent/ui");
   await writeFile(path.join(repo, "App.tsx"), "new");
   await writeFile(path.join(repo, "New view.tsx"), "new");
@@ -1038,6 +1039,7 @@ test("implementation runs record the branch's changed files and ask for visual p
     let prompt = ""; let done = false;
     const api = { request: async (url: string, init?: RequestInit) => {
       if (url.endsWith("/artifacts")) artifacts.push(JSON.parse(String(init?.body)));
+      if (url.endsWith("/claim") && "mergeTarget" in project && project.mergeTarget === "phase") return { run: { targetBase: "phase/tas-23" } };
       if (url.endsWith("/complete")) done = true;
       if (url.endsWith("/credential")) return runCredential;
       if (url.includes("/api/context")) return { project: { key: "TAS", availableStatuses: ["TODO", "IN_PROGRESS"], ...project }, task: event.task };
@@ -1058,7 +1060,13 @@ test("implementation runs record the branch's changed files and ask for visual p
   assert.doesNotMatch(prompt, /Screenshots are possible/);
   assert.match((await run({ mergeTarget: "main" }, true)).prompt, /Screenshots are possible.*\/api\/runs\/run-1\/artifacts.*"type":"SCREENSHOT"/);
   // A phase branch carries other tasks' changes, so a diff against main would blame this task for them.
-  assert.equal((await run({ mergeTarget: "phase" })).changed.length, 0);
+  const phase = await run({ mergeTarget: "phase" });
+  assert.equal(phase.changed.length, 0);
+  assert.match(phase.prompt, /--base phase\/tas-23/);
+  assert.deepEqual(git("rev-parse", "phase/tas-23"), git("rev-parse", "main"));
+  git("branch", "-f", "phase/tas-23", "HEAD");
+  await run({ mergeTarget: "phase" });
+  assert.deepEqual(git("rev-parse", "phase/tas-23"), git("rev-parse", "HEAD"));
 });
 
 test("the macOS sandbox lets a command start but not read outside its grants", { skip: process.platform !== "darwin" }, async () => {
