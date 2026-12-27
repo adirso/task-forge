@@ -203,7 +203,9 @@ function macProfile(cwd: string, executable: string, policy: SandboxPolicy, extr
     "(allow sysctl-read)",
     // Providers need preferences, trust, identity, logging, and DNS services;
     // avoid the unrestricted mach-lookup capability.
-    ...["com.apple.cfprefsd.agent", "com.apple.SecurityServer", "com.apple.trustd.agent", "com.apple.system.logger", "com.apple.system.opendirectoryd.libinfo", "com.apple.dnssd.service"].map((service) => `(allow mach-lookup (global-name ${quote(service)}))`),
+    ...["com.apple.cfprefsd.agent", "com.apple.SecurityServer", "com.apple.trustd.agent", "com.apple.system.logger", "com.apple.system.opendirectoryd.libinfo", "com.apple.dnssd.service"]
+      .filter(service => !policy.readOnly || service !== "com.apple.SecurityServer")
+      .map((service) => `(allow mach-lookup (global-name ${quote(service)}))`),
     "(allow file-read-metadata)",
     // macOS aborts every process that cannot read the root directory entry; this exposes only its listing.
     "(allow file-read* (literal \"/\"))",

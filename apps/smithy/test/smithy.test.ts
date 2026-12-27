@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { executeCommand, providerEnvironment, renderCommand } from "../src/command.js";
 import { parseProviderUsage } from "../src/provider-output.js";
-import { SmithyRunner, planningPolicy, parsePlanningOutput } from "../src/runner.js";
+import { SmithyRunner, planningPolicy, preparePlanningLogin, parsePlanningOutput } from "../src/runner.js";
 import { sign, verifySignature, redact } from "../src/security.js";
 import { MemoryJobStore } from "../src/store.js";
 import { loadConfig } from "../src/config.js";
@@ -73,6 +73,36 @@ test("planning retains model access without publishing credentials or shared pat
   assert.deepEqual(policy.writePaths, []);
 });
 
+test("planning stages only the selected provider login in its private home", async () => {
+  const source = await mkdtemp(path.join(tmpdir(), "login-"));
+  try {
+    const home = path.join(source, "private");
+    const allowed = [".claude.json", ".claude", ".codex", ".config/gh", ".gitconfig", ".ssh", ".netrc", ".git-credentials"]
+      .map(name => path.join(source, name));
+    for (const relative of [".claude.json", ".claude/settings.json", ".codex/auth.json", ".config/gh/hosts.yml", ".gitconfig"]) {
+      const file = path.join(source, relative);
+      await mkdir(path.dirname(file), { recursive: true });
+      await writeFile(file, "fixture");
+    }
+    const policy = planningPolicy({ ...DEFAULT_SANDBOX_POLICY, readPaths: allowed });
+    assert.deepEqual(policy.readPaths, []);
+    const invocation = await buildSandboxInvocation("claude", [], "/work/task", { ...policy, privateHome: home },
+      { platform: "darwin", resolveExecutable: async name => "/usr/bin/" + name });
+    const profile = invocation.args.join(" ");
+    assert.ok(profile.includes(home));
+    assert.doesNotMatch(profile, /SecurityServer|\.config\/gh|\.gitconfig|\.ssh|\.netrc|\.git-credentials/);
+    await preparePlanningLogin("claude -p {prompt}", allowed, home, {}, source);
+    assert.equal(await readFile(path.join(home, ".claude.json"), "utf8"), "fixture");
+    for (const relative of [".claude/settings.json", ".codex/auth.json", ".config/gh/hosts.yml", ".gitconfig"]) {
+      assert.equal(existsSync(path.join(home, relative)), false);
+    }
+    await preparePlanningLogin("codex exec {prompt}", allowed, home, {}, source);
+    assert.equal(await readFile(path.join(home, ".codex/auth.json"), "utf8"), "fixture");
+    await writeFile(path.join(home, ".codex/auth.json"), "changed");
+    assert.equal(await readFile(path.join(source, ".codex/auth.json"), "utf8"), "fixture");
+  } finally { await rm(source, { recursive: true, force: true }); }
+});
+
 test("planning reads tracked files but blocks repository and Git writes", async t => {
   // Linux applies RLIMIT_NPROC to the runner UID, including unrelated CI processes.
   const policy = planningPolicy({ ...DISABLED_SANDBOX_POLICY, maxProcesses: 512, networkAllow: ["*"], writePaths: [process.cwd()] });
@@ -105,6 +135,7 @@ test("planning reads tracked files but blocks repository and Git writes", async 
 
 test("planning understands structured provider responses", () => {
   const text = JSON.stringify({ summary: "Start with the route" });
+  assert.equal(parsePlanningOutput(JSON.stringify({ result: "The parser scans for `{` first. " + text })).summary, "Start with the route");
   assert.equal(parsePlanningOutput(JSON.stringify({ result: text })).summary, "Start with the route");
   const message = (text: string) => JSON.stringify({ type: "item.completed", item: { type: "agent_message", text } });
   const fenced = "```json\n" + text + "\n```";

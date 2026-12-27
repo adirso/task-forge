@@ -1,5 +1,5 @@
-import { mkdtempSync, realpathSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { copyFileSync, lstatSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { approveReviewedGate } from "./gate.js";
 import { execFile } from "node:child_process";
@@ -7,7 +7,7 @@ import { createHash } from "node:crypto";
 import { promisify } from "node:util";
 import type { ProviderConfig, ProviderLabel } from "./config.js";
 import { ApiClient } from "./api.js";
-import { executeCommand, providerEnvironment } from "./command.js";
+import { executeCommand, providerEnvironment, renderCommand } from "./command.js";
 import { createLogFormatter, parseProviderUsage } from "./provider-output.js";
 import { detectProviderLimit } from "./provider-limit.js";
 import { redact, verifySignature } from "./security.js";
@@ -17,27 +17,73 @@ import { DEFAULT_SANDBOX_POLICY, type SandboxPolicy } from "./sandbox.js";
 
 export function planningPolicy(policy: SandboxPolicy): SandboxPolicy {
   const environmentAllow = policy.environmentAllow.filter(name => !/GIT|^GH_|SSH|ASKPASS|BITBUCKET|GLAB|GITEA/.test(name));
-  return { ...policy, mode: "required", readOnly: true, readPaths: [], writePaths: [], environmentAllow };
+  // Never mount a shared home, credential store or provider settings tree.
+  const local = path.join(homedir(), ".local");
+  const runtimeRoots = ["/opt", "/Applications", path.join(local, "bin"), path.join(local, "share/claude")];
+  const runtime = (value: string) => runtimeRoots.some(root => value === root || value.startsWith(root + "/")) &&
+    !/(^|\/)(?:\.git[^/]*|\.ssh|gh|\.netrc)(?:\/|$)/i.test(value);
+  const readPaths = policy.readPaths.flatMap(entry => entry === local ? runtimeRoots.slice(2) : [entry]).filter(entry => {
+    try { return runtime(entry) && runtime(realpathSync(entry)); }
+    catch { return false; }
+  });
+  return { ...policy, mode: "required", readOnly: true, readPaths, writePaths: [], environmentAllow };
 }
 
-// Match complete objects, including multiline JSON surrounded by prose or fences.
+export async function preparePlanningLogin(cmd: string, allowed: string[], home: string, env: NodeJS.ProcessEnv, source = homedir()) {
+  const provider = path.basename(renderCommand(cmd, "").executable);
+  const copyLogin = (relative: string) => {
+    const file = path.join(source, relative);
+    if (!allowed.includes(file) && (path.dirname(file) === source || !allowed.includes(path.dirname(file)))) return;
+    if (!lstatSync(file, { throwIfNoEntry: false })?.isFile() || realpathSync(file) !== path.join(realpathSync(source), relative)) return;
+    const destination = path.join(home, relative);
+    mkdirSync(path.dirname(destination), { recursive: true });
+    try { copyFileSync(file, destination); }
+    catch { throw new Error("Unable to stage the permitted provider login for planning"); }
+  };
+  if (provider === "codex") {
+    env.CODEX_HOME = path.join(home, ".codex");
+    copyLogin(".codex/auth.json");
+  }
+  if (provider === "claude") {
+    delete env.CLAUDE_CONFIG_DIR;
+    copyLogin(".claude.json");
+    copyLogin(".claude/.credentials.json");
+    // Ask for this service only. A shared Keychain can also contain GitHub credentials.
+    if (process.platform === "darwin" && allowed.includes(path.join(source, "Library/Keychains")) &&
+        !env.CLAUDE_CODE_OAUTH_TOKEN && !env.ANTHROPIC_API_KEY) {
+      try {
+        const { stdout } = await promisify(execFile)("/usr/bin/security",
+          ["find-generic-password", "-s", "Claude Code-credentials", "-w"], { timeout: 5000, env: {} });
+        const token = JSON.parse(stdout)?.claudeAiOauth?.accessToken;
+        if (typeof token === "string" && token) env.CLAUDE_CODE_OAUTH_TOKEN = token;
+      } catch { /* The provider can still use file or environment authentication. */ }
+    }
+  }
+}
+
+// Track nested candidates so an unmatched opening brace in prose does not
+// swallow the plan. Prefer a valid outer envelope over any nested objects.
 function* objects(text: string) {
-  let depth = 0, start = 0, quoted = false;
+  const stack: number[] = [];
+  const spans: { start: number; end?: number }[] = [];
+  let quoted = false;
   for (let i = 0; i < text.length; i++) {
     const char = text[i];
     if (quoted) {
       if (char === "\\") i++;
       else if (char === '"') quoted = false;
-    } else if (char === "{") {
-      if (depth === 0) start = i;
-      depth++;
-    } else if (depth && char === '"') quoted = true;
-    else if (char === "}" && depth) {
-      depth--;
-      if (depth) continue;
-      try { yield JSON.parse(text.slice(start, i + 1)); }
-      catch { /* Ignore non-JSON progress output. */ }
-    }
+    } else if (char === "{") stack.push(spans.push({ start: i }) - 1);
+    else if (stack.length && char === '"') quoted = true;
+    else if (stack.length && char === "}") spans[stack.pop()!]!.end = i + 1;
+  }
+  let consumed = 0;
+  for (const { start, end } of spans) {
+    if (!end || start < consumed) continue;
+    try {
+      const value = JSON.parse(text.slice(start, end));
+      consumed = end;
+      yield value;
+    } catch { /* Try the next candidate. */ }
   }
 }
 
@@ -435,6 +481,7 @@ export class SmithyRunner {
         try {
           policy.privateHome = home;
           Object.assign(env, { HOME: home, TMPDIR: home, TMP: home, TEMP: home, XDG_CONFIG_HOME: home, XDG_CACHE_HOME: home });
+          await preparePlanningLogin(cmd, this.sandboxPolicy.readPaths, home, env);
           result = await execute();
         } finally { rmSync(home, { recursive: true, force: true }); }
       } else result = await execute();
