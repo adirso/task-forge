@@ -27,6 +27,19 @@ const unobstructed = (control: Locator) => control.evaluate((element) => {
   return points.every(([x, y]) => element.contains(document.elementFromPoint(x!, y!)));
 });
 
+/** Fails unless one of `layers` takes the tap at the centre of every dashboard action. */
+async function expectDashboardActionsBehind(page: Page, layers: string) {
+  const actions = page.locator(".dashboard-fab-area button");
+  await expect(actions).not.toHaveCount(0);
+  for (const action of await actions.all()) {
+    await expect.poll(() => action.evaluate((button, covering) => {
+      const box = button.getBoundingClientRect();
+      const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+      return Boolean(hit?.closest(covering));
+    }, layers), `${await action.innerText()} is behind ${layers}`).toBe(true);
+  }
+}
+
 async function expectTouchTargets(buttons: Locator) {
   for (const button of await buttons.all()) {
     const box = (await button.boundingBox())!;
@@ -44,6 +57,7 @@ test.describe("mobile workspace smoke", () => {
     const close = drawer.getByRole("button", { name: "Close navigation menu" });
     await expect(close).toBeFocused();
     expect(await unobstructed(drawer)).toBe(true);
+    await expectDashboardActionsBehind(page, ".mobile-sidebar, .mobile-nav-scrim");
     // A long project list scrolls inside the drawer.
     for (const button of await drawer.getByRole("button").all()) {
       await button.scrollIntoViewIfNeeded();
@@ -79,11 +93,7 @@ test.describe("mobile workspace smoke", () => {
     await expect.poll(() => unobstructed(page.locator(".notification-panel"))).toBe(true);
     await page.getByRole("complementary", { name: "Notifications" }).getByRole("button", { name: "Close notifications" }).click();
     await page.locator(".mobile-topbar").getByRole("button", { name: "Search" }).click();
-    // Every dashboard button is painted under the search backdrop.
-    await expect.poll(() => page.locator(".search-backdrop").evaluate((backdrop) => [...document.querySelectorAll(".dashboard-fab-area button")].every((button) => {
-      const box = button.getBoundingClientRect();
-      return backdrop.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2));
-    }))).toBe(true);
+    await expectDashboardActionsBehind(page, ".search-backdrop");
   });
 
   test("top bar badges, active inbox, and field sizes suit a phone", async ({ page }) => {
