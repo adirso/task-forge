@@ -147,3 +147,11 @@
     justify-self: start;
   }
 }
+
+@media (max-width: 650px) {
+  .heading { padding: 18px 16px 14px; }
+  .actions { padding: 16px; }
+  .card { padding: 14px; }
+  .card :global(.button) { grid-column: 1 / -1; justify-self: stretch; }
+  .feedback { margin: 0 16px 16px; }
+}

@@ -79,3 +79,9 @@
   border-color: #8777d9;
   box-shadow: 0 0 0 3px rgba(101, 84, 192, 0.1);
 }
+
+@media (max-width: 650px) {
+  .heading { padding: 18px 16px 14px; }
+  .form { padding: 16px; }
+  .form input { height: 44px; }
+}

@@ -293,3 +293,12 @@
     min-width: 0;
   }
 }
+
+@media (max-width: 650px) {
+  .modeTabs { gap: 0; }
+  .modeTabs button { flex: 1 1 auto; min-height: 44px; padding: 8px 6px; white-space: nowrap; }
+  .providerGrid > button strong, .handoffNote strong { font-size: calc(13px * var(--text-scale)); }
+  /* The primary label is long, so it takes its own width and Cancel fills the rest. */
+  .footer > div { grid-template-columns: minmax(0, 1fr) auto; }
+  .footer :global(.button) { padding: 0 12px; }
+}

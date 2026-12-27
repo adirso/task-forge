@@ -150,6 +150,16 @@
 
 @media (max-width: 860px) {
   .manager {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
+    /* A minimum height here would stretch the picker row above the tabs. */
+    min-height: 0;
   }
+}
+
+@media (max-width: 650px) {
+  .heading { flex-wrap: wrap; padding: 18px 16px 14px; }
+  .heading > div { flex: 1 1 220px; }
+  .notice { margin: 16px; }
+  .empty { padding: 32px 16px; }
+  .root input, .root select { height: 44px; }
 }

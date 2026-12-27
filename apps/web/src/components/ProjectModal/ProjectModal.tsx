@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { Archive, ArchiveRestore, X } from "lucide-react";
 import { DEFAULT_AGENT_WORKFLOW, DEFAULT_DEPENDENCY_RESOLUTION_STATUSES, DEFAULT_PROJECT_REVIEW_POLICY, TASK_STATUSES, type AgentWorkflow, type DependencyResolutionStatus, type Project, type ProjectEscalationPolicy, type ProjectManagementPolicy, type ProjectReviewPolicy, type TaskStatus } from "@taskforge/contracts";
+import { canAutoFocusField } from "../../lib/pointer";
 import { statusMeta } from "../../lib/ui";
 
 import type { ProjectFormInput, ProjectModalProps } from "./types";
@@ -64,7 +65,7 @@ export function ProjectModal({ project, projects = [], sourceProjects = projects
           <div className={`project-modal-grid${project ? " has-side" : ""}`}>
             <div className="project-modal-main">
               {!project && <label>Based on project<select value={sourceProjectId} onChange={(event) => setSourceProjectId(event.target.value)}><option value="">Start from scratch</option>{sourceProjects.map((source) => <option key={source.id} value={source.id}>{source.name} ({source.key})</option>)}</select><small>Copy members, roles, automations, and workflow settings. The source owner remains owner. Tasks and history are not copied. Requires source owner or administrator access.</small></label>}
-              <div className="project-form-row"><label>Project name<input autoFocus value={name} onChange={(e) => { const nextName = e.target.value; setName(nextName); if (!keyEdited && !project) setKey(suggestedKey(nextName)); }} placeholder="Website launch" required /></label><label>Key<input value={key} onChange={(e) => { setKeyEdited(true); setKey(e.target.value.replace(/[^A-Za-z0-9]/g, "").toUpperCase()); }} placeholder="WEB" minLength={2} maxLength={8} required disabled={Boolean(project)} /></label></div>
+              <div className="project-form-row"><label>Project name<input autoFocus={canAutoFocusField()} value={name} onChange={(e) => { const nextName = e.target.value; setName(nextName); if (!keyEdited && !project) setKey(suggestedKey(nextName)); }} placeholder="Website launch" required /></label><label>Key<input value={key} onChange={(e) => { setKeyEdited(true); setKey(e.target.value.replace(/[^A-Za-z0-9]/g, "").toUpperCase()); }} placeholder="WEB" minLength={2} maxLength={8} required disabled={Boolean(project)} /></label></div>
               <label>Description<textarea value={description} onChange={(e) => setDescription(e.target.value)} rows={3} placeholder="What is this project trying to achieve?" /></label>
               <label>Repository URL <span className="optional">Optional</span><input type="url" value={repoUrl} onChange={(e) => setRepoUrl(e.target.value)} placeholder="https://github.com/your-org/repo" /></label>
               <label>Local Smithy repository path <span className="optional">Optional</span><input value={localRepoPath} onChange={(e) => setLocalRepoPath(e.target.value)} placeholder="/Users/me/Development/task-forge" /><small>Used by the optional Smithy runner on the machine where it runs. This does not replace the repository URL.</small></label>

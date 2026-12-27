@@ -35,3 +35,10 @@
   .list li { flex-wrap: wrap; }
   .actions { width: 100%; }
 }
+
+@media (max-width: 650px) {
+  .heading, .form, .list li { padding-left: 16px; padding-right: 16px; }
+  .created { margin-left: 16px; margin-right: 16px; }
+  .created button { min-height: 44px; }
+  .form input, .form select { height: 44px; }
+}

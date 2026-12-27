@@ -63,7 +63,7 @@
 }
 
 .list {
-  max-height: min(60vh, 480px);
+  max-height: min(60dvh, 480px);
   overflow: auto;
   display: grid;
   gap: 0;
@@ -152,4 +152,11 @@
     grid-column: 2;
     justify-self: start;
   }
+}
+
+@media (max-width: 650px) {
+  .header strong, .item strong { font-size: calc(13px * var(--text-scale)); }
+  .refresh { width: 44px; height: 44px; }
+  .refresh svg { width: 16px; }
+  .item :global(.button) { height: 44px; min-height: 44px; padding: 0 14px; font-size: calc(13px * var(--text-scale)); }
 }

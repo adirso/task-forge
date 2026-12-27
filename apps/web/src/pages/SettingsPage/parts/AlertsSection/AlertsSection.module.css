@@ -36,3 +36,10 @@
   .deliveries li { grid-template-columns: minmax(0, 1fr); }
   .deliveries small, .deliveries span { grid-column: 1; grid-row: auto; }
 }
+
+@media (max-width: 650px) {
+  .heading, .body, .deliveries li { padding-left: 16px; padding-right: 16px; }
+  .headingRow { flex-wrap: wrap; }
+  .headingRow > div { flex: 1 1 220px; }
+  .field input { height: 44px; }
+}

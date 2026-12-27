@@ -147,7 +147,7 @@ export function ProjectMembersModal({
                     </span>
                     <em className={member.projectRole === "OWNER" ? "owner" : ""}>{member.projectRole === "OWNER" ? "Owner" : "Member"}</em>
                     {canManage && member.id !== roster.ownerId
-                      ? <button type="button" className="remove-member" onClick={() => removeMember(member)} title={`Remove ${member.name}`} disabled={busy}><Trash2 /></button>
+                      ? <button type="button" className="remove-member" onClick={() => removeMember(member)} title={`Remove ${member.name}`} aria-label={`Remove ${member.name}`} disabled={busy}><Trash2 /></button>
                       : <span className="member-action-placeholder" />}
                   </article>
                 )) : (

@@ -65,3 +65,8 @@
     min-width: 180px;
   }
 }
+
+@media (max-width: 650px) {
+  .item { min-height: 48px; }
+  .copy strong { font-size: calc(13px * var(--text-scale)); }
+}

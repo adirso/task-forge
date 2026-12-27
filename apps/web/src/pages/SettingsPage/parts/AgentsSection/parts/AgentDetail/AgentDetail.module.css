@@ -1,6 +1,7 @@
 .root {
   min-width: 0;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto minmax(0, 1fr);
   align-content: start;
 }
@@ -48,4 +49,8 @@
 .tab:focus-visible {
   outline: 2px solid #6554c0;
   outline-offset: -2px;
+}
+
+@media (max-width: 650px) {
+  .tab { height: 44px; font-size: calc(13px * var(--text-scale)); }
 }
