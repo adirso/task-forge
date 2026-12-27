@@ -74,7 +74,8 @@ test("planning retains model access without publishing credentials or shared pat
 });
 
 test("planning reads tracked files but blocks repository and Git writes", async t => {
-  const policy = planningPolicy({ ...DISABLED_SANDBOX_POLICY, networkAllow: ["*"], writePaths: [process.cwd()] });
+  // Linux applies RLIMIT_NPROC to the runner UID, including unrelated CI processes.
+  const policy = planningPolicy({ ...DISABLED_SANDBOX_POLICY, maxProcesses: 512, networkAllow: ["*"], writePaths: [process.cwd()] });
   const cwd = await mkdtemp(path.join(process.cwd(), ".planning-"));
   const git = (...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
   const run = (cmd: string) => executeCommand(cmd, "", cwd, 5000, undefined, undefined, undefined, policy);
