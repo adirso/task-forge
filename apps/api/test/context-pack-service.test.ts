@@ -37,6 +37,7 @@ function fixture() {
     memberships: { isMember: async (_projectId: string, userId: string) => userId !== "outsider" },
     tasks: { findById: async (id: string) => id === task.id ? task : null },
     updates: { listForTask: async () => { reverse = !reverse; return { items: reverse ? [...updates].reverse() : updates, page: { hasMore: false, nextCursor: null } }; } },
+    plans: { listForTask: async () => [] },
     findings: { listForTask: async () => [
       { id: "finding-safe", taskId: task.id, runId: null, authorId: "reviewer", severity: "P1", title: "Approved fix", body: "secret=finding-secret", filePath: "src/context.ts", lineNumber: 9, disposition: "ACCEPTED", dispositionById: "owner-1", dispositionReason: "token=decision-secret", decisionOwnerId: null, dueAt: null, createdAt: now, updatedAt: now },
       { id: "finding-unsafe", taskId: task.id, runId: null, authorId: "reviewer", severity: "P2", title: "Unsafe path", body: "Review", filePath: "../private.env", lineNumber: null, disposition: "OPEN", dispositionById: null, dispositionReason: null, decisionOwnerId: null, dueAt: null, createdAt: now, updatedAt: now },

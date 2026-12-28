@@ -448,12 +448,12 @@ function createManagementRepository(db: DatabasePort): ManagementRepository {
     async listUnfinished(phaseId) {
       const unfinished = "t.phase_id = ? AND t.status NOT IN ('DONE', 'CANCELLED')";
       const tasks = await hydrateTasks(db, (await db.prepare(`SELECT t.* FROM tasks t WHERE ${unfinished} ORDER BY ${startOrder}, t.number`).all(phaseId)).map(toTask));
-      const runs = (await db.prepare(`SELECT r.* FROM agent_runs r JOIN tasks t ON t.id = r.task_id WHERE ${unfinished} ORDER BY r.created_at DESC, r.id DESC`).all(phaseId)).map(toAgentRun);
+      const runs = (await db.prepare(`SELECT r.* FROM agent_runs r JOIN tasks t ON t.id = r.task_id WHERE ${unfinished} AND r.kind <> 'PLAN' ORDER BY r.created_at DESC, r.id DESC`).all(phaseId)).map(toAgentRun);
       const grants = await db.prepare(`SELECT g.task_id, SUM(g.additional_runs) AS count FROM agent_cycle_grants g JOIN tasks t ON t.id = g.task_id WHERE ${unfinished} GROUP BY g.task_id`).all(phaseId);
       const dispatches = (await db.prepare(`SELECT m.* FROM task_management m JOIN tasks t ON t.id = m.task_id WHERE ${unfinished} AND m.status = t.status AND m.agent_id = t.assignee_id`).all(phaseId)).map(toDispatch);
       const holds = (await db.prepare(`SELECT h.* FROM task_holds h JOIN tasks t ON t.id = h.task_id WHERE ${unfinished}`).all(phaseId)).map(toHold);
       const granted = new Map(grants.map((row) => [text(row.task_id), Number(row.count)]));
-      return tasks.map((task) => ({ task, runs: runs.filter((run) => run.taskId === task.id), runLimit: BASE_RUN_LIMIT + (granted.get(task.id) ?? 0), dispatch: dispatches.find((item) => item.taskId === task.id) ?? null, hold: holds.find((item) => item.taskId === task.id) ?? null }));
+      return tasks.map((task) => ({ task, runs: runs.filter((run): run is AgentRunEntity & { kind: Exclude<AgentRunEntity["kind"], "PLAN"> } => run.kind !== "PLAN" && run.taskId === task.id), runLimit: BASE_RUN_LIMIT + (granted.get(task.id) ?? 0), dispatch: dispatches.find((item) => item.taskId === task.id) ?? null, hold: holds.find((item) => item.taskId === task.id) ?? null }));
     },
     async saveDispatch(input) {
       for (const table of ["task_management", "task_holds"]) await db.prepare(`DELETE FROM ${table} WHERE task_id = ?`).run(input.taskId);
@@ -475,7 +475,7 @@ function createManagementRepository(db: DatabasePort): ManagementRepository {
       if (!agentIds.length) return counts;
       const placeholders = agentIds.map(() => "?").join(", ");
       // UNION drops duplicates, so a handed-over task whose run has started counts once.
-      const rows = await db.prepare(`SELECT busy.agent_id, COUNT(*) AS count FROM (SELECT executed_by_id AS agent_id, task_id FROM agent_runs WHERE status = 'RUNNING' AND executed_by_id IN (${placeholders}) UNION SELECT m.agent_id, m.task_id FROM task_management m JOIN tasks t ON t.id = m.task_id AND t.status = m.status AND t.assignee_id = m.agent_id WHERE m.agent_id IN (${placeholders})) busy GROUP BY busy.agent_id`).all(...agentIds, ...agentIds);
+      const rows = await db.prepare(`SELECT busy.agent_id, COUNT(*) AS count FROM (SELECT executed_by_id AS agent_id, task_id FROM agent_runs WHERE kind <> 'PLAN' AND status = 'RUNNING' AND executed_by_id IN (${placeholders}) UNION SELECT m.agent_id, m.task_id FROM task_management m JOIN tasks t ON t.id = m.task_id AND t.status = m.status AND t.assignee_id = m.agent_id WHERE m.agent_id IN (${placeholders})) busy GROUP BY busy.agent_id`).all(...agentIds, ...agentIds);
       for (const row of rows) counts.set(text(row.agent_id), Number(row.count));
       return counts;
     },
@@ -589,8 +589,8 @@ function createInboxRepository(db: DatabasePort): InboxRepository {
         list("MERGE_DECISION", `t.id AS source_id, ${noRun}, NULL AS detail, CASE WHEN t.status = 'APPROVED' THEN ${statusSince} ELSE g.approved_at END AS waiting_since`, "LEFT JOIN task_gate_evidence g ON g.task_id = t.id", "(t.status = 'APPROVED' OR (t.status IN ('READY_FOR_REVIEW', 'IN_REVIEW', 'RE_REVIEW') AND g.approved_head_sha = g.head_sha)) AND g.merged_head_sha IS NULL AND COALESCE(t.pull_request_state, '') NOT IN ('MERGED', 'CLOSED')"),
         list("PENDING_DECISION", `t.id AS source_id, ${noRun}, NULL AS detail, ${statusSince} AS waiting_since`, "", "t.status = 'PENDING_DECISION'"),
         ...([["TASK_STUCK", "<> 'RUN_LIMIT'"], ["RUN_LIMIT_REQUEST", "= 'RUN_LIMIT'"]] as const).map(([type, kind]) => list(type, `h.id AS source_id, ${noRun}, h.reason AS detail, h.request, h.kind AS hold_kind, h.held_at AS waiting_since`, "JOIN task_holds h ON h.task_id = t.id", `h.kind ${kind} AND h.stopped_at IS NULL AND h.released_at IS NULL AND ${managed} AND ${open}`)),
-        // A newer run on the same task supersedes an older failure. The manager retries failures itself and holds the task when it cannot.
-        list("FAILED_RUN", `${run}, r.last_error AS detail, COALESCE(r.completed_at, r.updated_at) AS waiting_since`, "JOIN agent_runs r ON r.task_id = t.id", `r.status = 'FAILED' AND r.control_state = 'ACTIVE' AND ${open} AND NOT (${managed} AND ${agentOwned} AND p.management_seen_at IS NOT NULL AND p.management_seen_at > '${managerSeenSince}') AND NOT EXISTS (SELECT 1 FROM agent_runs newer WHERE newer.task_id = r.task_id AND (newer.created_at > r.created_at OR (newer.created_at = r.created_at AND newer.id > r.id)))`),
+        // Planning cannot supersede a delivery failure. The manager retries failures itself and holds the task when it cannot.
+        list("FAILED_RUN", `${run}, r.last_error AS detail, COALESCE(r.completed_at, r.updated_at) AS waiting_since`, "JOIN agent_runs r ON r.task_id = t.id", `r.status = 'FAILED' AND r.control_state = 'ACTIVE' AND ${open} AND NOT (${managed} AND ${agentOwned} AND p.management_seen_at IS NOT NULL AND p.management_seen_at > '${managerSeenSince}') AND NOT EXISTS (SELECT 1 FROM agent_runs newer WHERE newer.task_id = r.task_id AND (r.kind = 'PLAN' OR newer.kind <> 'PLAN') AND (newer.created_at > r.created_at OR (newer.created_at = r.created_at AND newer.id > r.id)))`),
       ])).flat();
     },
     async listFinishedPhases(projectIds) {
@@ -599,7 +599,7 @@ function createInboxRepository(db: DatabasePort): InboxRepository {
       return Promise.all(phases.map(async (row): Promise<FinishedPhaseEntity> => {
         const [tasks, runs, reported, next] = await Promise.all([
           db.prepare("SELECT SUM(CASE WHEN t.status = 'DONE' THEN 1 ELSE 0 END) AS shipped, SUM(CASE WHEN t.status = 'CANCELLED' THEN 1 ELSE 0 END) AS cancelled, COUNT(DISTINCT NULLIF(t.pull_request_url, '')) AS pull_requests, COUNT(DISTINCT CASE WHEN t.pull_request_state = 'MERGED' THEN NULLIF(t.pull_request_url, '') END) AS merged, MAX(COALESCE((SELECT MAX(h.exited_at) FROM task_status_history h WHERE h.task_id = t.id), t.updated_at)) AS finished_at FROM tasks t WHERE t.phase_id = ?").get(row.id),
-          db.prepare("SELECT COUNT(*) AS started FROM agent_runs r JOIN tasks t ON t.id = r.task_id WHERE t.phase_id = ? AND r.attempt_count > 0").get(row.id),
+          db.prepare("SELECT COUNT(*) AS started FROM agent_runs r JOIN tasks t ON t.id = r.task_id WHERE t.phase_id = ? AND r.kind <> 'PLAN' AND r.attempt_count > 0").get(row.id),
           // A run counts as fully reported only when none of its attempts left the value out.
           db.prepare("SELECT SUM(tokens) AS tokens, SUM(some_tokens) AS some_tokens, SUM(all_tokens) AS all_tokens, SUM(cost) AS cost, SUM(some_cost) AS some_cost, SUM(all_cost) AS all_cost FROM (SELECT SUM(u.input_tokens + u.output_tokens) AS tokens, MAX(u.tokens_reported) AS some_tokens, MIN(u.tokens_reported) AS all_tokens, SUM(u.cost_micros) AS cost, MAX(u.cost_reported) AS some_cost, MIN(u.cost_reported) AS all_cost FROM agent_usage_events u JOIN tasks t ON t.id = u.task_id WHERE t.phase_id = ? GROUP BY u.run_id) run_usage").get(row.id),
           db.prepare(`SELECT ph.id, ph.number, ph.goal, (SELECT COUNT(*) FROM tasks t WHERE t.phase_id = ph.id AND t.status NOT IN ('DONE', 'CANCELLED')) AS open_tasks FROM phases ph WHERE ph.project_id = ? AND ph.number > ? AND NOT (${finished}) ORDER BY ph.number LIMIT 1`).get(row.project_id, row.number),
@@ -784,10 +784,10 @@ function createAgentRunRepository(db: DatabasePort): AgentRunRepository {
     async create(input) { await db.prepare("INSERT INTO agent_runs (id, task_id, project_id, requested_by_id, executed_by_id, kind, status, control_state, control_version, assigned_agent_id, input_request, input_response, input_requested_at, input_answered_at, takeover_by_id, attempt_count, max_attempts, lease_owner, lease_expires_at, heartbeat_at, timeout_at, last_error, created_at, updated_at, completed_at, context_pack_version, context_pack_fingerprint, requested_model, model, escalation_status, escalation_reason, repair_kind, repair_reason, retry_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)").run(input.id, input.taskId, input.projectId, input.requestedById, input.executedById, input.kind, input.status, input.controlState, input.controlVersion, input.assignedAgentId, input.inputRequest, input.inputResponse, input.inputRequestedAt, input.inputAnsweredAt, input.takeoverById, input.attemptCount, input.maxAttempts, input.leaseOwner, input.leaseExpiresAt, input.heartbeatAt, input.timeoutAt, input.lastError, input.createdAt, input.updatedAt, input.completedAt, input.contextPackVersion, input.contextPackFingerprint, input.requestedModel ?? null, input.model ?? null, input.escalationStatus ?? null, input.escalationReason ?? null, input.repairKind ?? null, input.repairReason ?? null, input.retryAt ?? null); return input; },
     async findById(id) { const row = await db.prepare("SELECT * FROM agent_runs WHERE id = ?").get(id); return row ? toAgentRun(row) : null; },
     async listForTask(taskId) { return (await db.prepare("SELECT * FROM agent_runs WHERE task_id = ? ORDER BY created_at DESC, id DESC").all(taskId)).map(toAgentRun); },
-    async countForTask(taskId) { const row = await db.prepare("SELECT COUNT(*) AS count FROM agent_runs WHERE task_id = ?").get(taskId); return Number(row?.count ?? 0); },
+    async countForTask(taskId) { const row = await db.prepare("SELECT COUNT(*) AS count FROM agent_runs WHERE task_id = ? AND kind <> 'PLAN'").get(taskId); return Number(row?.count ?? 0); },
     async cycleState(taskId) {
       const [runRow, grantRows, failureRow] = await Promise.all([
-        db.prepare("SELECT COUNT(*) AS count FROM agent_runs WHERE task_id = ?").get(taskId),
+        db.prepare("SELECT COUNT(*) AS count FROM agent_runs WHERE task_id = ? AND kind <> 'PLAN'").get(taskId),
         db.prepare("SELECT request_id, created_at, additional_runs FROM agent_cycle_grants WHERE task_id = ? ORDER BY created_at DESC, request_id DESC").all(taskId),
         db.prepare("SELECT event_id, created_at FROM agent_logs WHERE task_id = ? AND content LIKE ? ORDER BY created_at DESC, id DESC LIMIT 1").get(taskId, "%maximum autonomous delivery cycle limit%"),
       ]);
@@ -820,7 +820,7 @@ function createAgentRunRepository(db: DatabasePort): AgentRunRepository {
       return row ? { requestId: text(row.request_id), runId: text(row.run_id), actorId: text(row.actor_id), action: row.action as import("@taskforge/contracts").AgentRunInterventionAction, payloadHash: text(row.payload_hash), resultVersion: Number(row.result_version), createdAt: date(row.created_at) } : null;
     },
     async applyIntervention(id, expectedVersion, update, now) {
-      const names: Record<string, string> = { status: "status", controlState: "control_state", assignedAgentId: "assigned_agent_id", inputRequest: "input_request", inputResponse: "input_response", inputRequestedAt: "input_requested_at", inputAnsweredAt: "input_answered_at", takeoverById: "takeover_by_id", maxAttempts: "max_attempts", lastError: "last_error", completedAt: "completed_at", retryAt: "retry_at", retryReason: "retry_reason", retryCount: "retry_count", movedFromAgentId: "moved_from_agent_id" };
+      const names: Record<string, string> = { timeoutAt: "timeout_at", status: "status", controlState: "control_state", assignedAgentId: "assigned_agent_id", inputRequest: "input_request", inputResponse: "input_response", inputRequestedAt: "input_requested_at", inputAnsweredAt: "input_answered_at", takeoverById: "takeover_by_id", maxAttempts: "max_attempts", lastError: "last_error", completedAt: "completed_at", retryAt: "retry_at", retryReason: "retry_reason", retryCount: "retry_count", movedFromAgentId: "moved_from_agent_id" };
       const entries = Object.entries({ retryAt: null, ...update }).filter(([key]) => names[key]);
       const assignments = entries.map(([key]) => `${names[key]} = ?`);
       const values = entries.map(([, value]) => value);

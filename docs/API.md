@@ -93,6 +93,12 @@ A `P0`, `P1`, or `P2` finding blocks gate approval and merging until it is accep
 
 A `FIX_NEEDED` finding cannot change to anything else. The `task.finding_disposed` activity entry records the previous decision and reason, the commit, and the fix and review runs. Accepting a fix does not approve the commit or authorize its merge.
 
+## Optional planning
+
+- **Optional planning** — Project owners and administrators can POST `{"kind":"PLAN","agentId":"<uuid>"}` to `/tasks/:taskId/runs`. The project agent needs a signed runner webhook. A concurrent planning start returns 409. This leaves status, assignment and delivery cycle count unchanged. GET the same route for progress and `lastError`.
+- Smithy mounts the repository read-only and gives the provider a disposable home and temporary directory. Configure `networkAllow` and either provider API keys in `environmentAllow` or saved logins in `readPaths`. Smithy stages only Claude account and onboarding metadata and uses the access token from an allowed credentials file or macOS Keychain. Claude planning uses `--strict-mcp-config`. Codex planning uses `--disable apps --disable plugins` to block access to connected services such as GitHub. For API-key authentication with `codex exec`, set `CODEX_API_KEY` in the runner environment and include it in `environmentAllow`. For saved Codex logins, allow `~/.codex/auth.json` in `readPaths`. Smithy withholds refresh tokens. Renew expired or stale logins outside planning. Cursor planning requires `CURSOR_API_KEY` in the runner environment and in `environmentAllow`. Saved Cursor logins are unsupported. Planning retains permitted runtime paths under `/opt`, `/Applications`, `~/.local/bin` and `~/.local/share/claude`. It drops shared write paths and Git, GitHub and SSH variables. Keep credentials out of repository files and grant only model credentials. Configure the provider to print one JSON object with `summary`, optional `risks`, `acceptanceEvidence` and optional `items`. Smithy submits it to `/tasks/:taskId/plans` with the leased run ID, an idempotency key and `requiresApproval: true`. Missing submissions fail the run.
+- Approving a written plan records the decision without starting work. Only supplied items create dependent subtasks. Later implementation and fix context packs include `approvedPlan`.
+
 ## Run attempts
 
 A run has a limit on attempts, `maxAttempts` (3 unless set when the run is created). Every claim adds one to `attemptCount`, and a claim is refused once `attemptCount` reaches `maxAttempts`.
@@ -146,6 +152,7 @@ curl -sS -X POST "$TASKFORGE_URL/api/users/$AGENT_ID/tokens" \
 
 **No permission allows these.** They need a signed-in person or a token without a list, so a limited token cannot give itself more access or approve its own work:
 
+- **Planning runs** — `POST /tasks/:taskId/runs` with `kind: "PLAN"`
 - **Approvals:** `POST /tasks/:taskId/plans/:planId/decision`, `POST /tasks/:taskId/gate/merge`, `DELETE /tasks/:id/management/hold`, `POST /tasks/:id/management/run-limit`
 - **Accounts and tokens:** `POST /auth/password`, `PATCH /users/me`, `POST /users/:id/avatar`, `DELETE /users/:id/avatar`, `POST /users/agents`, `POST /users/integrations`, `PATCH /users/:id/capabilities`, `DELETE /users/:id`, `POST /users/:id/tokens`, `POST /users/:id/tokens/:tokenId/reveal`, `DELETE /users/tokens/:id`
 - **People:** `POST /people/invites`, `POST /people/:id/reset-link`, `DELETE /people/links/:id`, `POST /people/:id/deactivate`, `POST /people/:id/reactivate`

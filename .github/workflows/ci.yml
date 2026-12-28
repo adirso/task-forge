@@ -38,6 +38,20 @@ jobs:
       - name: Require an increased version
         run: BASE_VERSION="$(git show "origin/${{ github.base_ref }}:package.json" | node -e 'let d=""; process.stdin.on("data", c => d += c).on("end", () => process.stdout.write(JSON.parse(d).version))')" node scripts/check-version.mjs
 
+  planning-sandbox:
+    name: Planning sandbox
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - run: sudo apt-get update && sudo apt-get install -y bubblewrap
+      - run: npm ci
+      - run: node --import tsx --test --test-name-pattern="planning reads tracked" apps/smithy/test/smithy.test.ts
+        env:
+          REQUIRE_PLAN_SANDBOX: "1"
+
   quality-sqlite:
     name: Quality and SQLite
     runs-on: ubuntu-latest

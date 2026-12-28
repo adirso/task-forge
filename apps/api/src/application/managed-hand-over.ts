@@ -18,6 +18,6 @@ export async function recordHandOver(r: RepositorySet, task: TaskEntity, role: M
   const assignee = task.assigneeId ? await r.users.findById(task.assigneeId) : null;
   if (assignee?.kind !== "AGENT" || !assignee.webhookUrl) return;
   // A runner ignores the message while the task still has a run, so the manager must repeat it later.
-  if ((await r.runs.listForTask(task.id)).some((run) => run.status === "PENDING" || run.status === "RUNNING")) return;
+  if ((await r.runs.listForTask(task.id)).some((run) => run.kind !== "PLAN" && (run.status === "PENDING" || run.status === "RUNNING"))) return;
   await r.management.saveDispatch({ taskId: task.id, status: task.status, role, agentId: assignee.id, dispatchedAt: now });
 }

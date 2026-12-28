@@ -35,6 +35,28 @@ export function TaskModal({ task, initialStatus, defaultPhaseId, project, curren
   const [agentLogs, setAgentLogs] = useState<AgentLog[]>([]);
   const [artifacts, setArtifacts] = useState<AgentArtifact[]>([]);
   const [plans, setPlans] = useState<AgentPlan[]>([]);
+  const [choosingPlanner, setChoosingPlanner] = useState(false);
+  const [startingPlan, setStartingPlan] = useState(false);
+  const [planner, setPlanner] = useState("");
+  const planners = members.filter(member => member.kind === "AGENT" && member.webhookUrl && member.webhookSecretConfigured && !member.deactivatedAt);
+  const deliveryRun = runs.find(run => run.kind !== "PLAN");
+  const planningRun = runs.find(run => run.kind === "PLAN");
+  const busy = planningRun && ["PENDING", "RUNNING"].includes(planningRun.status);
+
+  async function startPlan() {
+    if (!task || !planner || startingPlan) return;
+    setStartingPlan(true);
+    setError("");
+    try {
+      const { run } = await api.startPlan(task.id, planner);
+      setRuns(current => [run, ...current.filter(item => item.id !== run.id)]);
+      setChoosingPlanner(false);
+      setTab("plans");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not start planning");
+    } finally { setStartingPlan(false); }
+  }
+
   const [reviewingPlan, setReviewingPlan] = useState<string | null>(null);
   const [updateBody, setUpdateBody] = useState("");
   const [postingUpdate, setPostingUpdate] = useState(false);
@@ -207,21 +229,31 @@ export function TaskModal({ task, initialStatus, defaultPhaseId, project, curren
           </div>
           <div className={styles.headerActions}>
             {task && <>
+              {canControlRuns && <button type="button" className={styles.sendToAI} aria-expanded={choosingPlanner} disabled={!!busy || startingPlan} onClick={() => setChoosingPlanner(!choosingPlanner)}><ListTree /> Plan with agent</button>}
               <button type="button" className={styles.sendToAI} onClick={() => setAIMode(selectAIPromptMode(project, task))}><Sparkles /> Send to AI</button>
               <button type="button" className={styles.copyLink} onClick={() => copyTaskLink().catch(() => setError("Could not copy task link"))}>{linkCopied ? <Check /> : <Link2 />}{linkCopied ? "Copied" : "Copy link"}</button>
             </>}
             <button type="button" className={`icon-button ${styles.close}`} onClick={onClose} aria-label="Close"><X /></button>
           </div>
         </header>
+        {choosingPlanner && canControlRuns && <div className={styles.planner}>
+          {planners.length ? <>
+            <select aria-label="Planning agent" value={planner} onChange={event => setPlanner(event.target.value)}>
+              <option value="">Choose an agent</option>
+              {planners.map(agent => <option key={agent.id} value={agent.id}>{agent.name}</option>)}
+            </select>
+            <button type="button" className="button button-primary" disabled={!planner || startingPlan || !!busy} onClick={startPlan}>Start planning</button>
+          </> : <span>No project agent has a configured runner webhook.</span>}
+        </div>}
         <nav ref={tabList} className={styles.tabs} role="tablist" aria-label="Task sections">
           <button type="button" role="tab" aria-selected={tab === "details"} className={tab === "details" ? styles.active : ""} onClick={() => setTab("details")}><FileText /> <span>Details<span className={styles.tabDetail}> & information</span></span></button>
           <button type="button" role="tab" aria-selected={tab === "updates"} className={tab === "updates" ? styles.active : ""} onClick={() => setTab("updates")} disabled={!task}><Activity /> <span>Updates<span className={styles.tabDetail}> & activity</span></span>{task ? <b>{updates.length + activity.length}</b> : null}</button>
-          <button type="button" role="tab" aria-selected={tab === "plans"} className={tab === "plans" ? styles.active : ""} onClick={() => setTab("plans")} disabled={!task}><ListTree /> Plans{task ? <b>{plans.length}</b> : null}</button>
+          {(plans.length > 0 || planningRun) && <button type="button" role="tab" aria-selected={tab === "plans"} className={tab === "plans" ? styles.active : ""} onClick={() => setTab("plans")} disabled={!task}><ListTree /> Plans{plans.length > 0 && <b>{plans.length}</b>}</button>}
           <button type="button" role="tab" aria-selected={tab === "agents"} className={tab === "agents" ? styles.active : ""} onClick={() => setTab("agents")} disabled={!task}><Terminal /> Agents{task ? <b>{runs.length || agentLogs.length ? `${runs.length}${runningAgents ? ` · ${runningAgents} live` : ""}` : "0"}</b> : null}</button>
         </nav>
         <div className={styles.body}>
           {task && isManagedTask(project, phases, task) && <ManagementNotice key={managementHold?.id} taskId={task.id} taskKey={`${project.key}-${task.number}`} hold={managementHold} canDecide={currentUser.role === "ADMIN" || project.ownerId === currentUser.id} onChanged={onManagementChanged} />}
-          {task && <RecoveryNotice run={runs[0]} members={members} observedAt={observedAt} busy={controllingRun === runs[0]?.id} canControl={canControlRuns} onRetryNow={(run) => void controlRun(run, "RESUME")} />}
+          {task && <RecoveryNotice run={deliveryRun} members={members} observedAt={observedAt} busy={controllingRun === deliveryRun?.id} canControl={canControlRuns} onRetryNow={(run) => void controlRun(run, "RESUME")} />}
           {tab === "details" && (
             <DetailsPanel
               task={task}
@@ -265,14 +297,18 @@ export function TaskModal({ task, initialStatus, defaultPhaseId, project, curren
             />
           )}
           {tab === "plans" && task && (
-            <PlansPanel
+            <>
+            {busy && <p role="status">Planning with {members.find(member => member.id === planningRun.assignedAgentId)?.name ?? "agent"}…</p>}
+            {planningRun?.status === "FAILED" && <p role="alert">Planning failed. {planningRun.lastError || "No reason supplied."}</p>}
+            {plans.length > 0 && <PlansPanel
               project={project}
               plans={plans}
               tasksById={tasksById}
               canControlRuns={canControlRuns}
               reviewingPlan={reviewingPlan}
               onReviewPlan={reviewPlan}
-            />
+            />}
+            </>
           )}
           {tab === "agents" && task && (
             <AgentsPanel

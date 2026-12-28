@@ -2,12 +2,12 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { executeCommand, providerEnvironment, renderCommand } from "../src/command.js";
 import { parseProviderUsage } from "../src/provider-output.js";
-import { SmithyRunner } from "../src/runner.js";
+import { SmithyRunner, planningPolicy, preparePlanningLogin, parsePlanningOutput } from "../src/runner.js";
 import { sign, verifySignature, redact } from "../src/security.js";
 import { MemoryJobStore } from "../src/store.js";
 import { loadConfig } from "../src/config.js";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rename, rm, stat, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { execFileSync, spawnSync } from "node:child_process";
 import { homedir, tmpdir } from "node:os";
@@ -60,6 +60,132 @@ test("sandbox configuration validates allowlists and resource limits", () => {
   assert.throws(() => parseSandboxPolicy('{"networkAllow":["*","github.com:443"]}'), /wildcard/);
   assert.throws(() => parseSandboxPolicy('{"networkAllow":["github.com:99999"]}'), /host:port/);
   assert.throws(() => parseSandboxPolicy('{"memoryMb":1}'), /memoryMb/);
+});
+
+test("planning retains model access without publishing credentials or shared paths", () => {
+  assert.throws(() => parsePlanningOutput("done"), /without submitting/);
+  const policy = planningPolicy({ ...DISABLED_SANDBOX_POLICY, networkAllow: ["*"],
+    environmentAllow: ["OPENAI_API_KEY", "GH_TOKEN", "GITHUB_TOKEN", "SSH_AUTH_SOCK"],
+    readPaths: ["/home/user"], writePaths: [process.cwd()] });
+  assert.deepEqual(policy.networkAllow, ["*"]);
+  assert.deepEqual(policy.environmentAllow, ["OPENAI_API_KEY"]);
+  assert.deepEqual(policy.readPaths, []);
+  assert.deepEqual(policy.writePaths, []);
+});
+
+test("planning stages only the selected provider login in its private home", async () => {
+  const source = await mkdtemp(path.join(tmpdir(), "login-"));
+  try {
+    const home = path.join(source, "private");
+    const allowed = [".claude.json", ".claude", ".codex", ".config/gh", ".gitconfig", ".ssh", ".netrc", ".git-credentials"]
+      .map(name => path.join(source, name));
+    for (const relative of [".claude.json", ".claude/settings.json", ".codex/auth.json", ".config/gh/hosts.yml", ".gitconfig"]) {
+      const file = path.join(source, relative);
+      await mkdir(path.dirname(file), { recursive: true });
+      await writeFile(file, "fixture");
+    }
+    const policy = planningPolicy({ ...DEFAULT_SANDBOX_POLICY, readPaths: allowed });
+    assert.deepEqual(policy.readPaths, []);
+    const invocation = await buildSandboxInvocation("claude", [], "/work/task", { ...policy, privateHome: home },
+      { platform: "darwin", resolveExecutable: async name => "/usr/bin/" + name });
+    const profile = invocation.args.join(" ");
+    assert.ok(profile.includes(home));
+    assert.doesNotMatch(profile, /SecurityServer|\.config\/gh|\.gitconfig|\.ssh|\.netrc|\.git-credentials/);
+    const config = { oauthAccount: { accountUuid: "fixture" }, hasCompletedOnboarding: true };
+    const mcpServers = { github: { headers: { Authorization: "excluded" } } };
+    await writeFile(path.join(source, ".claude.json"), JSON.stringify({ ...config, mcpServers, projects: { repo: { mcpServers } } }));
+    const credentials = path.join(source, ".claude/.credentials.json");
+    await writeFile(credentials, JSON.stringify({ claudeAiOauth: { accessToken: "fixture", refreshToken: "excluded" } }));
+    const env: NodeJS.ProcessEnv = {};
+    assert.match(await preparePlanningLogin("claude -p {prompt}", allowed, home, env, source) ?? "", /--strict-mcp-config/);
+    assert.deepEqual(JSON.parse(await readFile(path.join(home, ".claude.json"), "utf8")), config);
+    assert.deepEqual(env, { CLAUDE_CODE_OAUTH_TOKEN: "fixture" });
+    for (const relative of [".claude/.credentials.json", ".claude/settings.json", ".codex/auth.json", ".config/gh/hosts.yml", ".gitconfig"]) {
+      assert.equal(existsSync(path.join(home, relative)), false);
+    }
+    await writeFile(credentials, JSON.stringify({ claudeAiOauth: { accessToken: "fixture", expiresAt: 1 } }));
+    await assert.rejects(preparePlanningLogin("claude", allowed, home, {}, source), /Renew this login/);
+    const auth = { last_refresh: new Date().toISOString(), tokens: { access_token: "fixture", refresh_token: "excluded" } };
+    const file = path.join(source, ".codex/auth.json");
+    await writeFile(file, JSON.stringify(auth));
+    const command = "codex exec --approve-for-me --json {prompt}";
+    const isolated = command + " --disable apps --disable plugins";
+    const keyHome = path.join(source, "api-key");
+    const keyEnv: NodeJS.ProcessEnv = { CODEX_API_KEY: "fixture" };
+    assert.equal(await preparePlanningLogin(command, [], keyHome, keyEnv, source), isolated);
+    assert.equal(keyEnv.CODEX_HOME, path.join(keyHome, ".codex"));
+    assert.ok((await stat(keyEnv.CODEX_HOME)).isDirectory());
+    assert.equal(await preparePlanningLogin(command, allowed, home, {}, source), isolated);
+    const staged = JSON.parse(await readFile(path.join(home, ".codex/auth.json"), "utf8"));
+    assert.deepEqual(staged.tokens, { access_token: "fixture", refresh_token: "" });
+    assert.deepEqual(JSON.parse(await readFile(file, "utf8")), auth);
+    await writeFile(file, JSON.stringify({ ...auth, last_refresh: new Date(0).toISOString() }));
+    await assert.rejects(preparePlanningLogin("codex", allowed, home, {}, source), /Renew this login/);
+    await assert.rejects(preparePlanningLogin("cursor-agent", allowed, home, {}, source), /CURSOR_API_KEY.*environmentAllow/);
+    await preparePlanningLogin("cursor-agent", allowed, home, { CURSOR_API_KEY: "fixture" }, source);
+  } finally { await rm(source, { recursive: true, force: true }); }
+});
+
+test("planning reads tracked files but blocks repository and Git writes", async t => {
+  // Linux applies RLIMIT_NPROC to the runner UID, including unrelated CI processes.
+  const policy = planningPolicy({ ...DISABLED_SANDBOX_POLICY, maxProcesses: 512, networkAllow: ["*"], writePaths: [process.cwd()] });
+  const cwd = await mkdtemp(path.join(process.cwd(), ".planning-"));
+  const git = (...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
+  const run = (cmd: string) => executeCommand(cmd, "", cwd, 5000, undefined, undefined, undefined, policy);
+  try {
+    git("init", "-q");
+    await writeFile(path.join(cwd, "tracked"), "original");
+    git("add", "tracked");
+    git("-c", "user.name=Test", "-c", "user.email=test@example.org", "commit", "-qm", "initial");
+    const read = await run("/bin/cat tracked");
+    const reason = read.error?.message ?? read.stderr;
+    if (read.code !== 0 && !process.env.REQUIRE_PLAN_SANDBOX && /not installed|No supported sandbox|sandbox_apply|namespace|Operation not permitted/i.test(reason)) {
+      return t.skip("Sandbox unavailable: " + reason);
+    }
+    assert.equal(read.code, 0, reason);
+    assert.equal(read.stdout, "original");
+    const version = await run("git --version");
+    assert.equal(version.code, 0, version.stderr);
+    for (const cmd of ['/bin/sh -c "echo changed > tracked"', "git update-ref refs/heads/blocked " + git("rev-parse", "HEAD")]) {
+      const result = await run(cmd);
+      assert.ok(result.code && result.code > 0, result.error?.message ?? result.stderr);
+      assert.match(result.stderr, /permission denied|operation not permitted|read-only|not a git repository/i);
+    }
+    assert.equal(await readFile(path.join(cwd, "tracked"), "utf8"), "original");
+    assert.equal(git("branch", "--list", "blocked"), "");
+  } finally { await rm(cwd, { recursive: true, force: true }); }
+});
+
+test("planning understands structured provider responses", () => {
+  const text = JSON.stringify({ summary: "Start with the route" });
+  assert.equal(parsePlanningOutput(JSON.stringify({ result: "The parser scans for `{` first. " + text })).summary, "Start with the route");
+  assert.equal(parsePlanningOutput(JSON.stringify({ result: text })).summary, "Start with the route");
+  const message = (text: string) => JSON.stringify({ type: "item.completed", item: { type: "agent_message", text } });
+  const fenced = "```json\n" + text + "\n```";
+  for (const result of [fenced, "My approach: " + text, 'The parser scans for "{" first. ' + text, '{ unmatched " ' + text]) {
+    assert.equal(parsePlanningOutput(JSON.stringify({ result })).summary, "Start with the route");
+    assert.equal(parsePlanningOutput(message(result)).summary, "Start with the route");
+  }
+  const stream = [message('{"summary":"draft"}'), message("Exploring"), message(text), message("Done")].join("\n");
+  assert.equal(parsePlanningOutput(stream).summary, "Start with the route");
+});
+
+test("planning mounts the repository read-only and excludes Git write grants while preserving networking", async () => {
+  for (const platform of ["linux", "darwin"] as const) {
+    const invocation = await buildSandboxInvocation("provider", [], "/work/task", planningPolicy({ ...DISABLED_SANDBOX_POLICY, networkAllow: ["*"] }), {
+      platform, resolveExecutable: async name => "/usr/bin/" + name, pathExists: async () => true,
+      extraWritePaths: ["/repo/.git/refs"],
+    });
+    const args = invocation.args.join(" ");
+    assert.match(args, /--share-net|network-outbound/);
+    assert.doesNotMatch(args, /\/repo\/\.git\/refs/);
+    if (platform === "linux") {
+      assert.match(args, /--ro-bind \/work\/task \/work\/task/);
+      assert.ok(!invocation.args.includes("--bind"));
+    } else {
+      assert.doesNotMatch(args, /allow file-write\* \(subpath/);
+    }
+  }
 });
 
 test("sandbox command compilation is backend-neutral and fails closed", async () => {
@@ -741,6 +867,46 @@ test("runner resumes a persisted pending job with the same event and run correla
   assert.equal(accepted.job.runId, "run-existing");
   assert.ok(calls.includes("/api/runs/run-existing/claim"));
   assert.ok(calls.includes("/api/runs/run-existing/complete"));
+});
+
+test("replacing a planning event preserves the active delivery owner", async () => {
+  const api = { request: () => new Promise(() => {}) };
+  const runner = new SmithyRunner({ claude: provider }, () => api as never, undefined, () => 1_700_000_000_000);
+  const send = async (id: string, runKind?: string) => {
+    const body = JSON.stringify({ ...event, id, runKind, runId: runKind ? id : undefined });
+    const response = await runner.handle("claude", { "x-taskforge-signature": `t=1700000000,v1=${sign(secret, 1700000000, body)}` }, body);
+    return JSON.parse(response.body);
+  };
+  await send("delivery", "IMPLEMENTATION");
+  await send("plan-a", "PLAN");
+  await send("plan-b", "PLAN");
+  assert.equal((await send("duplicate")).activeEventId, "delivery");
+});
+
+test("planning uses no worktree or TaskForge credentials and submits only an approval request", async () => {
+  const calls: Array<{ path: string; body: string }> = [];
+  const api = { request: async (path: string, init?: RequestInit) => {
+    calls.push({ path, body: String(init?.body ?? "") });
+    if (path.endsWith("/claim")) return { run: { controlVersion: 1 } };
+    if (path.endsWith("/credential")) return runCredential;
+    if (path.includes("/api/context")) return { project: { key: "TAS", availableStatuses: ["TODO"] }, task: event.task };
+    return {};
+  } };
+  const runner = new SmithyRunner({ claude: provider }, () => api as never, async (_, prompt, cwd, _timeout, _log, _signal, env, policy) => {
+    assert.equal(cwd, provider.repo);
+    assert.equal(env?.TASKFORGE_TOKEN, undefined);
+    assert.equal(policy?.readOnly, true);
+    assert.ok(policy.privateHome && existsSync(policy.privateHome));
+    assert.equal(env?.HOME, policy.privateHome);
+    assert.equal(env?.TMPDIR, policy.privateHome);
+    assert.doesNotMatch(prompt, /handoff|pull request|screenshot/i);
+    return { code: 0, stdout: JSON.stringify({ summary: "Inspect tests", requiresApproval: false }), stderr: "" };
+  }, () => 1_700_000_000_000, undefined, async () => { throw new Error("unexpected worktree"); });
+  const body = JSON.stringify({ ...event, runId: "plan-run", runKind: "PLAN" });
+  await runner.handle("claude", { "x-taskforge-signature": `t=1700000000,v1=${sign(secret, 1700000000, body)}` }, body);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(JSON.parse(calls.find(call => call.path.endsWith("/plans"))!.body), { sourceRunId: "plan-run", summary: "Inspect tests", requiresApproval: true });
+  assert.equal(calls.some(call => /handoff|artifacts/.test(call.path)), false);
 });
 
 test("runner resumes an intervened run with operator input and fences callbacks by control version", async () => {
