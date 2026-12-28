@@ -1,3 +1,4 @@
+import { ensurePhase, phasePrompt, verifyPhase } from "./phase.js";
 import { readFileSync, writeFileSync, lstatSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
@@ -162,7 +163,7 @@ const LEGACY_AGENT_WORKFLOW: AgentWorkflow = {
 
 const noopWorktree: WorktreeFactory = async (repo) => repo;
 const readGit = promisify(execFile);
-const SMITHY_PROMPT_VERSION = "smithy-task-v4";
+const SMITHY_PROMPT_VERSION = "smithy-task-v5";
 const MAX_CHANGED_FILES_PER_ARTIFACT = 1_000;
 
 /** Everything the branch changes relative to the main branch, or null when the checkout cannot tell. */
@@ -410,7 +411,7 @@ export class SmithyRunner {
         runId = String((created.run as { id: string }).id);
         this.store.setRunId(event.id, runId);
       }
-      const claimResponse = await api.request(`/api/runs/${runId}/claim`, { method: "POST", body: JSON.stringify({ leaseMs: 120_000 }) }) as unknown as { run?: { controlVersion?: number; requestedModel?: string | null; retryCount?: number; movedFromAgentId?: string | null; repairReason?: string | null } };
+      const claimResponse = await api.request(`/api/runs/${runId}/claim`, { method: "POST", body: JSON.stringify({ leaseMs: 120_000 }) }) as unknown as { run?: { targetBase?: string | null; controlVersion?: number; requestedModel?: string | null; retryCount?: number; movedFromAgentId?: string | null; repairReason?: string | null } };
       controlVersion = claimResponse.run?.controlVersion ?? 1;
       if (!Number.isInteger(controlVersion) || controlVersion! < 1) throw new Error("TaskForge claim did not return a valid run control version");
       const requestedModel = claimResponse.run?.requestedModel ?? null;
@@ -473,12 +474,17 @@ export class SmithyRunner {
         ...(contextPack.content.repository?.guidanceFiles?.length ? [`Repository guidance: ${contextPack.content.repository.guidanceFiles.map(redact).join(", ")}`] : []),
         ...(contextPack.content.repository?.relevantFiles?.length ? [`Relevant files: ${contextPack.content.repository.relevantFiles.map(redact).join(", ")}`] : []),
       ] : ["Durable context pack metadata was not returned; continue with the canonical task context and report the compatibility gap."];
+      const publishing = kind === "IMPLEMENTATION" || kind === "FIX";
+      const target = claimResponse.run?.targetBase;
+      const phaseMode = target === undefined ? context.project.mergeTarget === "phase" : target !== "main";
+      const phase = publishing && phaseMode ? target : null;
+      if (publishing && phaseMode && !phase) throw new Error("No active phase branch was returned by TaskForge");
       const planning = kind === "PLAN";
       const prompt = planning ? [
         "Explore the repository read-only. Submit a plan through Smithy and stop. Do not implement anything.",
         "Return only JSON with summary (written steps and likely files), risks and acceptanceEvidence (arrays of strings describing risks and tests), requiresApproval: true, and items: [] unless subtasks are needed. Each subtask needs key, title, description, definitionOfDone and dependencyKeys.",
         redact(task.title ?? ""), redact(task.description ?? ""), redact(task.definitionOfDone ?? ""), ...memoryUpdates,
-      ].join("\n\n") : [`TaskForge task ${projectKey}-${taskNumber}: ${redact(task.title ?? "")}`, `Branch: ${task.branch?.trim() || "(no branch configured)"}`, `Canonical publication (${publicationState}): branch ${redact(publication.branch ?? task.branch ?? "(not recorded)")}; head SHA ${redact(publication.headSha ?? "(not recorded)")}; pull request ${redact(publication.pullRequestUrl ?? prTask.pullRequestUrl ?? "(not recorded)")} (${redact(publication.pullRequestState ?? prTask.pullRequestState ?? "unknown")})`, ...contextPackLines, ...(contextPack?.content.approvedPlan ? ["Approved plan: " + contextPack.content.approvedPlan] : []), redact(task.description ?? ""), `Definition of done: ${redact(task.definitionOfDone ?? "")}`, ...memoryUpdates, ...(event.operatorInput ? [`Operator input: ${redact(event.operatorInput)}`] : []), ...(claimResponse.run?.repairReason ? [`Repair needed: ${redact(claimResponse.run.repairReason)} Fix this on the existing branch. For failed checks, read the check logs first, for example with gh run view --log-failed. For merge conflicts, bring the latest target branch into this branch and resolve them. Then push a new commit.`] : []), ...(claimResponse.run?.retryCount || claimResponse.run?.movedFromAgentId ? ["A provider limit interrupted an earlier attempt of this run. Check the working tree, the branch, and the task for finished work before continuing."] : []), ...(findingLines.length ? ["Review findings:", ...findingLines] : []), this.statusPrompt(task, statuses, workflow, kind, contextEndpoint, runId), `If a decision is required, POST /api/runs/${runId}/interventions with an Idempotency-Key and {"action":"REQUEST_INPUT","controlVersion":${controlVersion},"input":"your concise question"}; stop work after TaskForge accepts it.`, "TaskForge access is available through TASKFORGE_API_URL and the short-lived TASKFORGE_TOKEN. The credential is bound to this task and run; never print, persist, or copy it.", "Report provider output through agent logs and keep human updates focused on decisions and handoffs. Do not merge changes yourself."].join("\n\n");
+      ].join("\n\n") : [...(phase ? [phasePrompt(phase)] : []), `TaskForge task ${projectKey}-${taskNumber}: ${redact(task.title ?? "")}`, `Branch: ${task.branch?.trim() || "(no branch configured)"}`, `Canonical publication (${publicationState}): branch ${redact(publication.branch ?? task.branch ?? "(not recorded)")}; head SHA ${redact(publication.headSha ?? "(not recorded)")}; pull request ${redact(publication.pullRequestUrl ?? prTask.pullRequestUrl ?? "(not recorded)")} (${redact(publication.pullRequestState ?? prTask.pullRequestState ?? "unknown")})`, ...contextPackLines, ...(contextPack?.content.approvedPlan ? ["Approved plan: " + contextPack.content.approvedPlan] : []), redact(task.description ?? ""), `Definition of done: ${redact(task.definitionOfDone ?? "")}`, ...memoryUpdates, ...(event.operatorInput ? [`Operator input: ${redact(event.operatorInput)}`] : []), ...(claimResponse.run?.repairReason ? [`Repair needed: ${redact(claimResponse.run.repairReason)} Fix this on the existing branch. For failed checks, read the check logs first, for example with gh run view --log-failed. For merge conflicts, bring the latest target branch into this branch and resolve them. Then push a new commit.`] : []), ...(claimResponse.run?.retryCount || claimResponse.run?.movedFromAgentId ? ["A provider limit interrupted an earlier attempt of this run. Check the working tree, the branch, and the task for finished work before continuing."] : []), ...(findingLines.length ? ["Review findings:", ...findingLines] : []), this.statusPrompt(task, statuses, workflow, kind, contextEndpoint, runId), `If a decision is required, POST /api/runs/${runId}/interventions with an Idempotency-Key and {"action":"REQUEST_INPUT","controlVersion":${controlVersion},"input":"your concise question"}; stop work after TaskForge accepts it.`, "TaskForge access is available through TASKFORGE_API_URL and the short-lived TASKFORGE_TOKEN. The credential is bound to this task and run; never print, persist, or copy it.", "Report provider output through agent logs and keep human updates focused on decisions and handoffs. Do not merge changes yourself."].join("\n\n");
       const repo = context.project.localRepoPath || config.repo;
       if (!repo) throw new Error("Project localRepoPath is not configured and no Smithy provider fallback repo is set");
       const cwd = planning ? repo : await this.worktree(repo, task.branch ?? event.task?.branch ?? null, task.id);
@@ -487,6 +493,7 @@ export class SmithyRunner {
         this.store.markComplete(event.id, "CANCELLED");
         return;
       }
+      if (phase) await ensurePhase(cwd, phase);
       const startedAt = this.now();
       const logOutput = (stream: "stdout" | "stderr", content: string) => {
         const text = redact(content.trim()).slice(0, 1_000).trim();
@@ -579,7 +586,7 @@ export class SmithyRunner {
         for (const artifact of provenance) await api.request(`/api/runs/${runId}/artifacts`, { method: "POST", body: JSON.stringify({ type: artifact.type, name: artifact.name, headSha, mediaType: "application/json", data: artifactData(artifact.value), metadata: artifact.metadata }) });
       }
       // TaskForge uses this list to decide whether the change needs before/after captures.
-      const changes = headSha && (kind === "IMPLEMENTATION" || kind === "FIX") && context.project.mergeTarget !== "phase" ? await branchChanges(cwd) : null;
+      const changes = headSha && (kind === "IMPLEMENTATION" || kind === "FIX") && !phaseMode ? await branchChanges(cwd) : null;
       for (let start = 0; changes && start < changes.files.length; start += MAX_CHANGED_FILES_PER_ARTIFACT) {
         const files = changes.files.slice(start, start + MAX_CHANGED_FILES_PER_ARTIFACT);
         const listed = new Set(files);
@@ -589,7 +596,11 @@ export class SmithyRunner {
       }
       // A local branch is not proof that it was pushed. Only an explicit
       // provider callback may mark branchPublished/PUBLISHED.
-      const existingHandoff = await api.request(`/api/runs/${runId}/handoff`).catch(() => ({})) as { handoff?: { status?: string } };
+      const existingHandoff = await api.request(`/api/runs/${runId}/handoff`).catch(() => ({})) as { handoff?: VerifiedHandoff };
+      if (phase) {
+        if (existingHandoff.handoff?.status !== "PUBLISHED") throw new Error("Cannot verify phase target without a published handoff");
+        await verifyPhase(cwd, existingHandoff.handoff.pullRequestUrl, phase);
+      }
       if (existingHandoff.handoff?.status !== "PUBLISHED") await api.request(`/api/runs/${runId}/handoff`, { method: "PUT", body: JSON.stringify({ branch: task.branch ?? null, headSha, branchPublished: false, pullRequestUrl: prTask.pullRequestUrl ?? null, pullRequestTitle: prTask.pullRequestTitle ?? null, pullRequestState: prTask.pullRequestState ?? null, status: "PENDING", lastError: "Provider completed without explicit branch publication evidence", controlVersion }) });
       if (kind === "REVIEW" || kind === "RE_REVIEW") {
         try { await approveReviewedGate(api, task.id, verifiedHandoff?.headSha ?? null, headSha, workflow.approved); }

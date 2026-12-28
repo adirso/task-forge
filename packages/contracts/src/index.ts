@@ -380,7 +380,7 @@ export const agentContextPackContentSchema = z.object({
   }),
   project: z.object({
     id: z.string(), key: z.string(), name: contextPackTextSchema, repositoryUrl: contextPackTextSchema.nullable(),
-    availableStatuses: z.array(taskStatusSchema), mergeTarget: projectMergeTargetSchema,
+    availableStatuses: z.array(taskStatusSchema), mergeTarget: projectMergeTargetSchema, targetBase: z.string().nullable().optional(),
   }),
   dependencies: z.array(z.object({
     taskId: z.string(), projectKey: z.string(), number: z.number().int().positive(), title: contextPackTextSchema,

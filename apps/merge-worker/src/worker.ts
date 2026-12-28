@@ -21,7 +21,10 @@ export async function syncTask(task: MergeTask, github: Pick<GithubClient, "pull
     }
     if (pr.state !== "open" || pr.draft) return;
     const evidence = await github.evidence(task.pullRequestUrl, pr);
-    gate = (await api(path, "PUT", evidence)).gate;
+    const recorded = await api(path, "PUT", evidence);
+    // The evidence endpoint also records a task update for a mismatched base.
+    if (recorded.gate?.targetBase !== binding.baseRef) return;
+    gate = recorded.gate;
     if (!gate || gate.mergedHeadSha !== pr.head.sha || gate.delivery?.status === "FAILED" || gate.delivery?.status === "MERGED") return;
     if (evidence.mergeConflict || evidence.checks.some((check) => check.status !== "PASS")) return;
     // Collecting evidence takes several requests, so re-read the PR identity. GitHub also atomically enforces sha.

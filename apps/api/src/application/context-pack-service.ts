@@ -1,3 +1,4 @@
+import { mergeBase } from "./merge-target.js";
 import { createHash, randomUUID } from "node:crypto";
 import { AGENT_CONTEXT_PACK_SCHEMA_VERSION, agentContextPackContentSchema, type AgentContextPackContent } from "@taskforge/contracts";
 import { ForbiddenError, NotFoundError } from "./errors.js";
@@ -104,7 +105,7 @@ export async function assembleContextPack(repositories: RepositorySet, run: Agen
     },
     project: {
       id: project.id, key: project.key, name: redact(project.name), repositoryUrl: safeRepositoryUrl(project.repoUrl),
-      availableStatuses: [...project.availableStatuses], mergeTarget: project.mergeTarget,
+      availableStatuses: [...project.availableStatuses], mergeTarget: project.mergeTarget, targetBase: await mergeBase(repositories, project, task),
     },
     dependencies: [...(task.dependencies ?? [])].sort((a, b) => a.projectId.localeCompare(b.projectId) || a.number - b.number || a.dependsOnTaskId.localeCompare(b.dependsOnTaskId)).map((dependency) => ({
       taskId: dependency.dependsOnTaskId, projectKey: dependency.projectKey ?? "", number: dependency.number,

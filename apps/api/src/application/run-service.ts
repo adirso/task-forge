@@ -1,3 +1,4 @@
+import { mergeBase } from "./merge-target.js";
 import { createHash, randomUUID } from "node:crypto";
 import type { AgentRunDefer, AgentRunIntervention, RepairKind } from "@taskforge/contracts";
 import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from "./errors.js";
@@ -111,7 +112,8 @@ export class AgentRunApplicationService {
       }
       const claimed = await r.runs.claim(runId, userId, now, new Date(Date.parse(now) + Math.max(5_000, Math.min(15 * 60_000, leaseMs))).toISOString());
       if (!claimed) throw new ValidationError("Agent run is already leased or no longer runnable");
-      return { run: await r.runs.findById(runId) };
+      const targetBase = await mergeBase(r, project, task, run.kind === "IMPLEMENTATION" || run.kind === "FIX");
+      return { run: { ...(await r.runs.findById(runId))!, targetBase } };
     });
     // Thrown only now, because an error inside the transaction would undo the wait.
     if (result.parked) throw new ConflictError(result.parked.retryAt ? `Agent run waits for a provider limit until ${result.parked.retryAt}` : "Agent run did not start because of a provider limit");
