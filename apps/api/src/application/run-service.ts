@@ -31,22 +31,30 @@ export class AgentRunApplicationService {
     return this.unitOfWork.run((r) => r.runs.expire(this.now()));
   }
 
-  async create(context: RequestContext, taskId: string, input: { kind: AgentRunEntity["kind"]; maxAttempts?: number; timeoutAt?: string | null }) {
+  async create(context: RequestContext, taskId: string, input: { kind: AgentRunEntity["kind"]; agentId?: string; maxAttempts?: number; timeoutAt?: string | null }) {
     return this.unitOfWork.run(async (r) => {
       await r.runs.expire(this.now());
+      const planning = input.kind === "PLAN";
+      if (planning) await r.plans.lockTask(taskId);
       const task = await r.tasks.findById(taskId);
       if (!task) throw new NotFoundError("Task");
-      await this.authorize(r, context, task.projectId);
+      const project = await this.authorize(r, context, task.projectId);
+      if (planning) {
+        if (context.actor.kind !== "HUMAN" || (context.actor.role !== "ADMIN" && project.ownerId !== context.actor.userId)) throw new ForbiddenError("Only run controllers can start planning");
+        if ((await r.runs.listForTask(taskId)).some(run => run.kind === "PLAN" && ["PENDING", "RUNNING"].includes(run.status))) throw new ConflictError("Planning is already active for this task");
+        await requireRunnableAgent(r, input.agentId ?? null, task.projectId);
+      }
       // The same step is already waiting, so a repeated event must not start it twice.
       const waiting = (await r.runs.listForTask(taskId)).find((run) => isWaiting(run) && run.kind === input.kind && run.assignedAgentId === task.assigneeId);
       if (waiting) return waiting;
       await assertAgentBudgetAllows(r, task);
       const cycle = await r.runs.cycleState(taskId);
-      if (cycle.count >= cycle.limit) throw new ValidationError("Task has reached the maximum autonomous delivery cycle limit");
+      if (!planning && cycle.count >= cycle.limit) throw new ValidationError("Task has reached the maximum autonomous delivery cycle limit");
       const now = this.now();
       const assignee = task.assigneeId ? await r.users.findById(task.assigneeId) : null;
-      const run: AgentRunEntity = { id: this.newId(), taskId, projectId: task.projectId, requestedById: context.actor.userId, executedById: null, kind: input.kind, status: "PENDING", controlState: "ACTIVE", controlVersion: 0, assignedAgentId: assignee?.kind === "AGENT" ? assignee.id : null, inputRequest: null, inputResponse: null, inputRequestedAt: null, inputAnsweredAt: null, takeoverById: null, attemptCount: 0, maxAttempts: Math.max(1, Math.min(10, input.maxAttempts ?? 3)), leaseOwner: null, leaseExpiresAt: null, heartbeatAt: null, timeoutAt: input.timeoutAt ?? null, lastError: null, createdAt: now, updatedAt: now, completedAt: null, contextPackVersion: 0, contextPackFingerprint: null };
+      const run: AgentRunEntity = { id: this.newId(), taskId, projectId: task.projectId, requestedById: context.actor.userId, executedById: null, kind: input.kind, status: "PENDING", controlState: "ACTIVE", controlVersion: 0, assignedAgentId: planning ? input.agentId! : assignee?.kind === "AGENT" ? assignee.id : null, inputRequest: null, inputResponse: null, inputRequestedAt: null, inputAnsweredAt: null, takeoverById: null, attemptCount: 0, maxAttempts: Math.max(1, Math.min(10, input.maxAttempts ?? 3)), leaseOwner: null, leaseExpiresAt: null, heartbeatAt: null, timeoutAt: planning ? new Date(Date.parse(now) + 60 * 60_000).toISOString() : input.timeoutAt ?? null, lastError: null, createdAt: now, updatedAt: now, completedAt: null, contextPackVersion: 0, contextPackFingerprint: null };
       await r.runs.create(run);
+      if (planning) await enqueueRun(r, task, project.key, run, input.agentId!, undefined, null, now, this.newId());
       await persistInitialContextPack(r, run, context.actor.userId, now, this.newId);
       return r.runs.findById(run.id);
     });
@@ -99,7 +107,7 @@ export class AgentRunApplicationService {
       if (run.attemptCount >= run.maxAttempts) throw new ValidationError("Agent run has exhausted its retry budget");
       const now = this.now();
       const agent = await r.users.findById(userId);
-      if (agent?.cooldownUntil && agent.cooldownUntil > now && task.assigneeId === userId && ["PENDING", "FAILED"].includes(run.status)) {
+      if (run.kind !== "PLAN" && agent?.cooldownUntil && agent.cooldownUntil > now && task.assigneeId === userId && ["PENDING", "FAILED"].includes(run.status)) {
         return { parked: await parkRun(r, project, task, run, { agentId: userId, until: agent.cooldownUntil, reason: agent.cooldownReason ?? "The provider's limit is not over yet.", attempted: false }, now, this.newId) };
       }
       const claimed = await r.runs.claim(runId, userId, now, new Date(Date.parse(now) + Math.max(5_000, Math.min(15 * 60_000, leaseMs))).toISOString());
@@ -126,6 +134,7 @@ export class AgentRunApplicationService {
       if (!task) throw new NotFoundError("Task");
       const now = this.now();
       const agentId = context.actor.userId;
+      if (run.kind === "PLAN") throw new ValidationError("Planning cannot be transferred to a delivery agent");
       const reason = redact(input.reason);
       const until = nextAttemptAt(now, (run.retryCount ?? 0) + 1, input.retryAt ?? null);
       await r.users.setCooldown(agentId, { until, reason });
@@ -166,7 +175,11 @@ export class AgentRunApplicationService {
     });
   }
 
-  async complete(context: RequestContext, runId: string, controlVersion: number, status: "SUCCEEDED" | "FAILED", error?: string | null) { return this.unitOfWork.run(async (r) => { await r.runs.expire(this.now()); const run = await r.runs.findById(runId); if (!run) throw new NotFoundError("Agent run"); await this.authorize(r, context, run.projectId); const now = this.now(); if (!(await r.runs.complete(runId, context.actor.userId, controlVersion, status, now, error ?? null))) { const current = await r.runs.findById(runId); if (current && (current.controlVersion !== controlVersion || current.controlState !== "ACTIVE")) throw new ConflictError("Agent run control decision superseded this worker"); throw new ValidationError("Agent run lease is stale"); } await r.tokens.revokeRunCredential(runId, now); return r.runs.findById(runId); }); }
+  async complete(context: RequestContext, runId: string, controlVersion: number, status: "SUCCEEDED" | "FAILED", error?: string | null) { return this.unitOfWork.run(async (r) => { await r.runs.expire(this.now()); const run = await r.runs.findById(runId); if (!run) throw new NotFoundError("Agent run"); await this.authorize(r, context, run.projectId); const now = this.now(); if (run.kind === "PLAN" && status === "SUCCEEDED" && !(await r.plans.listForTask(run.taskId)).some(plan => plan.sourceRunId === run.id)) {
+      status = "FAILED";
+      error = "Planning ended without submitting a plan";
+    }
+    if (!(await r.runs.complete(runId, context.actor.userId, controlVersion, status, now, error ?? null))) { const current = await r.runs.findById(runId); if (current && (current.controlVersion !== controlVersion || current.controlState !== "ACTIVE")) throw new ConflictError("Agent run control decision superseded this worker"); throw new ValidationError("Agent run lease is stale"); } await r.tokens.revokeRunCredential(runId, now); return r.runs.findById(runId); }); }
 
   async intervene(context: RequestContext, runId: string, requestId: string, input: AgentRunIntervention) {
     return this.unitOfWork.run(async (r) => {
@@ -238,6 +251,12 @@ export class AgentRunApplicationService {
       Object.assign(update, { status: "CANCELLED", controlState: "HUMAN_TAKEOVER", takeoverById: context.actor.userId, completedAt: now, lastError: "Human takeover" });
     }
 
+    if (dispatchAgentId && run.kind === "PLAN") {
+      update.timeoutAt = new Date(Date.parse(now) + 60 * 60_000).toISOString();
+      await r.plans.lockTask(run.taskId);
+      const others = await r.runs.listForTask(run.taskId);
+      if (others.some(other => other.id !== run.id && other.kind === "PLAN" && ["PENDING", "RUNNING"].includes(other.status))) throw new ConflictError("Planning is already active for this task");
+    }
     // Provider limits are counted again once a person has looked at the run.
     if (dispatchAgentId && context.actor.kind === "HUMAN") Object.assign(update, { retryCount: 0, retryReason: null });
     if (!(await r.runs.applyIntervention(runId, input.controlVersion, update, now))) throw new ConflictError("Agent run changed; refresh it before applying this intervention");
@@ -246,10 +265,10 @@ export class AgentRunApplicationService {
     await r.tokens.revokeRunCredential(runId, now);
     const task = await r.tasks.findById(run.taskId);
     if (!task) throw new NotFoundError("Task");
-    if (input.action === "REASSIGN" && dispatchAgentId) await r.tasks.update(task.id, { assigneeId: dispatchAgentId, updatedAt: now });
+    if (run.kind !== "PLAN" && input.action === "REASSIGN" && dispatchAgentId) await r.tasks.update(task.id, { assigneeId: dispatchAgentId, updatedAt: now });
     // A person who sends the run on has seen the limit, so try right away.
-    if (dispatchAgentId && context.actor.kind === "HUMAN") await r.users.setCooldown(dispatchAgentId, null);
-    if (input.action === "TAKEOVER") await r.tasks.update(task.id, { assigneeId: context.actor.userId, updatedAt: now });
+    if (run.kind !== "PLAN" && dispatchAgentId && context.actor.kind === "HUMAN") await r.users.setCooldown(dispatchAgentId, null);
+    if (run.kind !== "PLAN" && input.action === "TAKEOVER") await r.tasks.update(task.id, { assigneeId: context.actor.userId, updatedAt: now });
     await r.activity.record({ projectId: run.projectId, taskId: run.taskId, actorId: context.actor.userId, action: "agent_run.intervention", metadata: { runId, intervention: input.action, controlVersion: resultVersion, targetAgentId: dispatchAgentId, ...(grantedAttempts ? { grantedAttempts } : {}) } });
     if (isRequest) await r.notifications.notify({ userId: project.ownerId, projectId: run.projectId, taskId: run.taskId, type: "AGENT_INPUT_REQUESTED", title: "An agent needs your answer", message: `${context.actor.name ?? "An agent"} asked about “${task.title}”: ${update.inputRequest}` });
     if (dispatchAgentId) await enqueueRun(r, task, project.key, run, dispatchAgentId, input.action, input.action === "ANSWER" ? redact(input.input!) : null, now, this.newId());

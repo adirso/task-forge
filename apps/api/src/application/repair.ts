@@ -51,7 +51,7 @@ export async function repairPullRequest(r: RepositorySet, context: RequestContex
   const { reviewHandoff, reviewStart, reReview, approved, fixNeeded } = project.agentWorkflow ?? DEFAULT_AGENT_WORKFLOW;
   if (![reviewHandoff, reviewStart, reReview, approved].includes(task.status)) return gate;
   if (repair.latest?.status === "STOPPED" && repair.latest.kind === kind && repair.latest.headSha === gate.headSha) return gate;
-  const runs = await r.runs.listForTask(task.id);
+  const runs = (await r.runs.listForTask(task.id)).filter(run => run.kind !== "PLAN");
   if (runs.some((run) => run.status === "PENDING" || run.status === "RUNNING")) return gate;
   // A person who has the task decides for themselves.
   const assignee = task.assigneeId ? await r.users.findById(task.assigneeId) : null;

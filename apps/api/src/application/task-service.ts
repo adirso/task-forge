@@ -114,6 +114,7 @@ export class TaskApplicationService implements TaskService {
       if (options?.runId && !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(options.runId)) throw new ValidationError("runId must be a valid UUID");
       const run = options?.runId ? await repositories.runs.findById(options.runId) : null;
       if (options?.runId && (!run || run.projectId !== context.projectId)) throw new ValidationError("runId must reference a run in this project");
+      if (run?.kind === "PLAN") throw new ValidationError("Planning runs cannot claim implementation tasks");
       if (run && !["PENDING", "FAILED"].includes(run.status)) throw new ValidationError("runId must reference a pending or retryable run");
       if (!project.availableStatuses.includes(TASK_CLAIM_TARGET_STATUS)) {
         throw new ValidationError(`Task claiming requires ${TASK_CLAIM_TARGET_STATUS} to be enabled as the claim target. Enable it in project settings before claiming tasks.`);

@@ -2034,6 +2034,43 @@ test("delivery monitor terminal observations apply API status transitions", asyn
   assert.equal(terminal.json().task.pullRequestState, "MERGED");
 });
 
+test("planning preserves assignment and cycles and carries an approved written plan forward", async () => {
+  const human = { authorization: `Bearer ${jwtToken}` };
+  const agent = { authorization: `Bearer ${agentToken}` };
+  const source = (await app.inject({ method: "POST", url: `/api/projects/${projectId}/tasks`, headers: human, payload: { title: "Plan without implementation" } })).json().task;
+  const url = "/api/tasks/" + source.id;
+  const start = () => app.inject({ method: "POST", url: url + "/runs", headers: human, payload: { kind: "PLAN", agentId } });
+  const first = await start();
+  assert.equal(first.statusCode, 201, first.body);
+  assert.equal((await start()).statusCode, 409);
+  const claim = async (id: string) => (await app.inject({ method: "POST", url: "/api/runs/" + id + "/claim", headers: agent, payload: { leaseMs: 120000 } })).json().run;
+  const empty = await claim(first.json().run.id);
+  const finish = async (run: typeof empty) => (await app.inject({ method: "POST", url: "/api/runs/" + run.id + "/complete", headers: agent, payload: { status: "SUCCEEDED", controlVersion: run.controlVersion } })).json().run;
+  assert.equal((await finish(empty)).status, "FAILED");
+  await db.prepare("UPDATE agent_runs SET timeout_at = ? WHERE id = ?").run("2000-01-01T00:00:00.000Z", empty.id);
+  const retry = await app.inject({ method: "POST", url: "/api/runs/" + empty.id + "/interventions", headers: { ...human, "idempotency-key": randomUUID() }, payload: { action: "RETRY", controlVersion: empty.controlVersion } });
+  assert.ok(retry.statusCode < 300, retry.body);
+  const run = await claim(empty.id);
+  assert.ok(Date.parse(run.timeoutAt) > Date.now());
+  const token = (await app.inject({ method: "POST", url: "/api/runs/" + run.id + "/credential", headers: agent })).json().credential.token;
+  const proposal = await app.inject({ method: "POST", url: url + "/plans", headers: { authorization: "Bearer " + token, "idempotency-key": "written" }, payload: { sourceRunId: run.id, summary: "Inspect the queue and add tests" } });
+  assert.equal(proposal.statusCode, 201, proposal.body);
+  assert.equal((await finish(run)).status, "SUCCEEDED");
+  const approved = await app.inject({ method: "POST", url: url + "/plans/" + proposal.json().plan.id + "/decision", headers: human, payload: { action: "APPROVE" } });
+  assert.deepEqual(approved.json().plan.createdTaskIds, {});
+  const history = (await app.inject({ method: "GET", url: url + "/runs", headers: human })).json();
+  assert.equal(history.cycle.count, 0);
+  assert.equal(history.runs.length, 1);
+  const task = await db.prepare("SELECT status, assignee_id FROM tasks WHERE id = ?").get(source.id);
+  assert.equal(task?.status, source.status);
+  assert.equal(task?.assignee_id, null);
+  for (const kind of ["IMPLEMENTATION", "FIX"]) {
+    const next = (await app.inject({ method: "POST", url: url + "/runs", headers: human, payload: { kind } })).json().run;
+    const pack = await app.inject({ method: "GET", url: "/api/runs/" + next.id + "/context-pack", headers: human });
+    assert.match(pack.json().contextPack.content.approvedPlan, /Inspect the queue/);
+  }
+});
+
 test("agent plans are versioned, reviewable, acyclic, and idempotently create executable subtasks", async () => {
   const source = await app.inject({ method: "POST", url: `/api/projects/${projectId}/tasks`, headers: { authorization: `Bearer ${jwtToken}` }, payload: { title: "Plan a durable delivery", phaseId } });
   assert.equal(source.statusCode, 201, source.body);
@@ -2498,6 +2535,10 @@ test("inbox lists a failed run only while it is the task's latest run", async ()
   assert.match(item!.reason, /failed/i);
   assert.equal(item?.detail, "Build broke");
   await db.prepare("UPDATE agent_runs SET created_at = ? WHERE id = ?").run("2026-01-01T00:00:00.000Z", run.id);
+  const plan = (await f.call(f.ownerToken, "POST", `/tasks/${task.id}/runs`, { kind: "PLAN", agentId: f.inboxAgentId })).run;
+  assert.equal((await f.inbox(f.ownerToken))[0]?.runId, run.id);
+  await db.prepare("UPDATE agent_runs SET status = 'SUCCEEDED' WHERE id = ?").run(plan.id);
+  assert.equal((await f.inbox(f.ownerToken))[0]?.runId, run.id);
   await f.startRun(task.id);
   assert.deepEqual(await f.inbox(f.ownerToken), []);
 
@@ -2900,6 +2941,19 @@ async function managedFixture(label: string, options: { maxActiveTasks?: number;
   const patchTask = async (id: string, payload: object) => (await f.call(f.ownerToken, "PATCH", `/tasks/${id}`, payload)).task;
   return { ...f, project, managerId, managerToken, implementer, snapshot, find, act, dispatch, refuses, deliveries, finishRun, patchTask };
 }
+
+test("One Above All ignores planning in run counts and step selection", async () => {
+  const f = await managedFixture("MGTPLAN");
+  const task = await f.createTask("Plan before delivery", { status: "BACKLOG" });
+  const before = await f.find(task.id);
+  await f.call(f.ownerToken, "POST", `/tasks/${task.id}/runs`, { kind: "PLAN", agentId: f.implementer.id });
+  const after = await f.find(task.id);
+  assert.equal(after.runCount, 0);
+  assert.equal(after.latestRun, null);
+  assert.deepEqual(after.next, before.next);
+  assert.equal(after.active, before.active);
+  assert.equal((await f.deliveries(task.id))[0]?.payload.runKind, "PLAN");
+});
 
 test("One Above All starts a Backlog task once, in one step", async () => {
   const f = await managedFixture("MGTGO");

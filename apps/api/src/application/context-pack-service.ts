@@ -93,7 +93,10 @@ export async function assembleContextPack(repositories: RepositorySet, run: Agen
   const omittedUpdates = Math.max(0, updates.length - includedUpdates);
   const safeFindings = [...findings].sort((a, b) => a.updatedAt.localeCompare(b.updatedAt) || a.id.localeCompare(b.id));
   const relevantFiles = [...new Set(safeFindings.map((finding) => safeRelativePath(finding.filePath)).filter((value): value is string => Boolean(value)))].sort();
+  const approved = ["IMPLEMENTATION", "FIX"].includes(run.kind)
+    ? (await repositories.plans.listForTask(run.taskId)).find(plan => plan.status === "APPROVED") : undefined;
   const content: AgentContextPackContent = {
+    ...(approved ? { approvedPlan: redact(JSON.stringify({ summary: approved.summary, risks: approved.risks, acceptanceEvidence: approved.acceptanceEvidence, items: approved.items })) } : {}),
     schemaVersion: AGENT_CONTEXT_PACK_SCHEMA_VERSION,
     task: {
       id: task.id, projectKey: project.key, number: task.number, title: redact(task.title), description: redact(task.description),
@@ -121,7 +124,7 @@ export async function assembleContextPack(repositories: RepositorySet, run: Agen
         dispositionReason: finding.dispositionReason ? redact(finding.dispositionReason) : null,
         filePath: safeRelativePath(finding.filePath), lineNumber: finding.lineNumber, updatedAt: finding.updatedAt,
       })),
-      priorRuns: runs.filter((candidate) => candidate.id !== run.id).sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id)).map((candidate) => ({
+      priorRuns: runs.filter((candidate) => candidate.id !== run.id && candidate.kind !== "PLAN").sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id)).map((candidate) => ({
         id: candidate.id, kind: candidate.kind, status: candidate.status, lastError: candidate.lastError ? redact(candidate.lastError) : null, completedAt: candidate.completedAt,
       })),
       summary: {

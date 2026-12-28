@@ -79,7 +79,7 @@ export async function resumeWaitingRun(r: RepositorySet, runId: string, now: str
   const cause = waitsForRepair(run) ? "to start an automatic repair" : "for a provider limit";
   const finish = (update: Parameters<typeof r.runs.applyIntervention>[2]) => r.runs.applyIntervention(run.id, run.controlVersion, { completedAt: now, ...update }, now);
   if (["CANCELLED", "DONE"].includes(task.status)) return void await finish({ status: "CANCELLED", lastError: `The task was closed while this run waited ${cause}` });
-  if (task.assigneeId !== run.assignedAgentId || (await r.runs.listForTask(task.id))[0]?.id !== run.id) return void await finish({ status: "CANCELLED", lastError: `Other work on the task replaced this run while it waited ${cause}` });
+  if (task.assigneeId !== run.assignedAgentId || (await r.runs.listForTask(task.id)).find(candidate => candidate.kind !== "PLAN")?.id !== run.id) return void await finish({ status: "CANCELLED", lastError: `Other work on the task replaced this run while it waited ${cause}` });
   if (await isHandedOff(r, project, task, run)) return void await finish({ status: "SUCCEEDED" });
   const { fixNeeded, fixStart } = project.agentWorkflow ?? DEFAULT_AGENT_WORKFLOW;
   if (waitsForRepair(run) && ![fixNeeded, fixStart].includes(task.status)) return void await finish({ status: "CANCELLED", lastError: "The task left the fix step before this automatic repair started" });

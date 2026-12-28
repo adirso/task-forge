@@ -1,7 +1,7 @@
 import { DEFAULT_AGENT_WORKFLOW, DEFAULT_DEPENDENCY_RESOLUTION_STATUSES, TASK_STATUSES, type ActivityEvent, type AlertChannelInfo, type AlertChannelInput, type AlertDelivery, type AlertPreferences, type AccountLink, type AccountLinkDetails, type CreatedAccountLink, type AgentArtifact, type AgentBudget, type AgentBudgetScope, type AgentBudgetUpsert, type AgentCapabilityProfile, type AgentOpsEntry, type AgentPerformanceReport, type AgentPlan, type AgentPlanDecision, type AgentRoutingRequest, type AgentUsageReport, type AgentUsageTotals, type AgentRunIntervention, type ApiTokenMetadata, type Attachment, type AuthResponse, type Automation, type AutomationCopy, type AutomationCopyResult, type AutomationCreate, type AutomationUpdate, type BackupScheduleStatus, type DashboardSummary, type DeliveryMonitorHealth, type InboxItem, ManagementStatus, RunLimitDecision, type Notification, type PageInfo, type Phase, type Project, type ProjectArchiveFilter, type Tag, type Task, type TaskCreate, type TaskNote, type TaskSearchResult, type TaskUpdate, type User, type UserRole, type WebhookDelivery, type WebhookDeliveryStatus } from "@taskforge/contracts";
 
 export interface AgentRun {
-  id: string; taskId: string; projectId: string; requestedById: string; executedById: string | null; kind: "IMPLEMENTATION" | "REVIEW" | "RE_REVIEW" | "FIX";
+  id: string; taskId: string; projectId: string; requestedById: string; executedById: string | null; kind: "IMPLEMENTATION" | "REVIEW" | "RE_REVIEW" | "FIX" | "PLAN";
   status: "PENDING" | "RUNNING" | "SUCCEEDED" | "FAILED" | "CANCELLED"; attemptCount: number; maxAttempts: number;
   controlState: "ACTIVE" | "PAUSED" | "WAITING_FOR_INPUT" | "HUMAN_TAKEOVER"; controlVersion: number; assignedAgentId: string | null;
   inputRequest: string | null; inputResponse: string | null; inputRequestedAt: string | null; inputAnsweredAt: string | null; takeoverById: string | null;
@@ -48,6 +48,8 @@ const MOCK_AGENT: User = {
   id: "u_agent",
   email: "agent@demo.local",
   name: "Sprint Agent",
+  webhookUrl: "https://runner.example/plan",
+  webhookSecretConfigured: true,
   kind: "AGENT",
   role: "MEMBER",
   avatarUrl: null,
@@ -566,6 +568,7 @@ export const api = {
   taskGate: (id: string) => request<{ gate: import("@taskforge/contracts").TaskGate | null }>(`/tasks/${id}/gate`),
   authorizeMerge: (id: string, headSha: string) => request<{ gate: import("@taskforge/contracts").TaskGate }>(`/tasks/${id}/gate/merge`, { method: "POST", body: { headSha } }),
   approveGate: (id: string, headSha: string) => request<{ gate: import("@taskforge/contracts").TaskGate }>(`/tasks/${id}/gate/approve`, { method: "POST", body: { headSha } }),
+  startPlan: (id: string, agentId: string) => request<{ run: AgentRun }>(`/tasks/${id}/runs`, { method: "POST", body: { kind: "PLAN", agentId } }),
   taskPlans: (id: string) => request<{ plans: AgentPlan[] }>(`/tasks/${id}/plans`),
   decideTaskPlan: (taskId: string, planId: string, input: AgentPlanDecision) => request<{ plan: AgentPlan; duplicate: boolean }>(`/tasks/${taskId}/plans/${planId}/decision`, { method: "POST", body: input }),
   interveneRun: (id: string, requestId: string, input: AgentRunIntervention) => request<{ run: AgentRun; duplicate: boolean }>(`/runs/${id}/interventions`, { method: "POST", headers: { "Idempotency-Key": requestId }, body: input }),

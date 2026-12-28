@@ -334,13 +334,14 @@ export const agentPlanItemSchema = z.object({
   dependencyKeys: z.array(z.string().trim().min(1).max(64)).max(50).default([])
     .refine((keys) => new Set(keys).size === keys.length, "Dependencies must be unique"),
 });
+export const agentRunKindSchema = z.enum(["IMPLEMENTATION", "REVIEW", "RE_REVIEW", "FIX", "PLAN"]);
 export const agentPlanProposalSchema = z.object({
   sourceRunId: z.string().uuid(),
   summary: z.string().trim().min(1).max(10_000),
   risks: z.array(z.string().trim().min(1).max(1000)).max(50).default([]),
   acceptanceEvidence: z.array(z.string().trim().min(1).max(1000)).max(50).default([]),
   requiresApproval: z.boolean().default(true),
-  items: z.array(agentPlanItemSchema).min(1).max(50),
+  items: z.array(agentPlanItemSchema).max(50).default([]),
 }).superRefine((plan, context) => {
   const keys = new Set(plan.items.map((item) => item.key));
   if (keys.size !== plan.items.length) context.addIssue({ code: "custom", path: ["items"], message: "Item keys must be unique" });
@@ -370,6 +371,7 @@ export const agentPlanDecisionSchema = z.object({
 export const AGENT_CONTEXT_PACK_SCHEMA_VERSION = 1 as const;
 const contextPackTextSchema = z.string().max(10_000);
 export const agentContextPackContentSchema = z.object({
+  approvedPlan: z.string().optional(),
   schemaVersion: z.literal(AGENT_CONTEXT_PACK_SCHEMA_VERSION),
   task: z.object({
     id: z.string(), projectKey: z.string(), number: z.number().int().positive(), title: contextPackTextSchema,
