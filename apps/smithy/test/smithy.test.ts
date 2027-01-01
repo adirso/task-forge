@@ -104,13 +104,32 @@ test("planning stages only the selected provider login in its private home", asy
       await mkdir(path.dirname(file), { recursive: true });
       await writeFile(file, "fixture");
     }
-    const policy = planningPolicy({ ...DEFAULT_SANDBOX_POLICY, readPaths: allowed });
+    const policy = planningPolicy({ ...DEFAULT_SANDBOX_POLICY, readPaths: [...allowed, path.join(source, "Library/Keychains"), "/Library/Keychains"] });
     assert.deepEqual(policy.readPaths, []);
     const invocation = await buildSandboxInvocation("claude", [], "/work/task", { ...policy, privateHome: home },
       { platform: "darwin", resolveExecutable: async name => "/usr/bin/" + name });
     const profile = invocation.args.join(" ");
     assert.ok(profile.includes(home));
-    assert.doesNotMatch(profile, /SecurityServer|\.config\/gh|\.gitconfig|\.ssh|\.netrc|\.git-credentials/);
+    assert.doesNotMatch(profile, /\.config\/gh|\.gitconfig|\.ssh|\.netrc|\.git-credentials/);
+    assert.doesNotMatch(profile, /mDNSResponder|"com.apple.trustd"/);
+    const online = await buildSandboxInvocation("codex", [], "/work/task", { ...policy, networkAllow: ["*"], privateHome: home },
+      { platform: "darwin", resolveExecutable: async name => "/usr/bin/" + name });
+    const rules = online.args.join(" ");
+    for (const compiled of [profile, rules]) {
+      // Codex needs SecurityServer for HTTPS trust evaluation. The lookup grants no Keychain file reads.
+      assert.ok(compiled.includes('(allow mach-lookup (global-name "com.apple.SecurityServer"))'));
+      assert.ok(!compiled.includes(path.join(source, "Library/Keychains")));
+      assert.doesNotMatch(compiled, /subpath "\/Library"|\/Library\/Keychains/);
+      assert.match(compiled, /subpath "\/Library\/Frameworks"/);
+    }
+    assert.doesNotMatch(rules, /mDNSResponder/);
+    const restricted = await buildSandboxInvocation("codex", [], "/work/task", { ...policy, networkAllow: ["example.org:443"], privateHome: home },
+      { platform: "darwin", resolveExecutable: async name => "/usr/bin/" + name });
+    assert.ok(restricted.args.join(" ").includes('(allow network-outbound (literal "/private/var/run/mDNSResponder"))'));
+    assert.ok(rules.includes('(subpath "/Library/Developer/CommandLineTools")'));
+    assert.ok(rules.includes('(allow mach-lookup (global-name "com.apple.trustd"))'));
+    assert.doesNotMatch(rules, /\.config\/gh|\.gitconfig|\.ssh|\.netrc|\.git-credentials|\.codex|\.claude/);
+    assert.deepEqual(rules.match(/allow file-write\* \(subpath "[^"]+"/g), ['allow file-write* (subpath "' + home + '"']);
     const config = { oauthAccount: { accountUuid: "fixture" }, hasCompletedOnboarding: true };
     const mcpServers = { github: { headers: { Authorization: "excluded" } } };
     await writeFile(path.join(source, ".claude.json"), JSON.stringify({ ...config, mcpServers, projects: { repo: { mcpServers } } }));
@@ -119,7 +138,7 @@ test("planning stages only the selected provider login in its private home", asy
     const env: NodeJS.ProcessEnv = {};
     assert.match(await preparePlanningLogin("env GIT_AUTHOR_NAME=test GIT_AUTHOR_EMAIL=x@example.org claude -p {prompt}", allowed, home, env, source) ?? "", /--strict-mcp-config/);
     assert.deepEqual(JSON.parse(await readFile(path.join(home, ".claude.json"), "utf8")), config);
-    assert.equal(env.CLAUDE_CODE_OAUTH_TOKEN, "fixture");
+    assert.ok(env.CLAUDE_CODE_OAUTH_TOKEN === "fixture");
     for (const key of ["HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME"]) {
       assert.equal(env[key], home);
     }
@@ -163,6 +182,12 @@ test("planning stages only the selected provider login in its private home", asy
     await assert.rejects(preparePlanningLogin("codex", [...allowed, file], home, {}, source, { codexHome: configured }), /Renew this login/);
     await writeFile(file, JSON.stringify({ ...auth, last_refresh: new Date(0).toISOString() }));
     await assert.rejects(preparePlanningLogin("codex", [...allowed, file], home, {}, source, { codexHome: configured }), /Renew this login/);
+    const valid = Buffer.from(JSON.stringify({ exp: Math.floor(Date.now() / 1000) + 3600 })).toString("base64url");
+    await writeFile(file, JSON.stringify({ last_refresh: new Date(0).toISOString(), tokens: { ...auth.tokens, access_token: "a." + valid + ".b" } }));
+    await preparePlanningLogin("codex", [file], home, {}, source, { codexHome: configured });
+    const validLogin = JSON.parse(await readFile(path.join(home, ".codex/auth.json"), "utf8"));
+    assert.equal(validLogin.tokens.access_token, "a." + valid + ".b");
+    assert.equal(validLogin.tokens.refresh_token, "");
     await assert.rejects(preparePlanningLogin("cursor-agent", allowed, home, {}, source), /CURSOR_API_KEY.*environmentAllow/);
     await preparePlanningLogin("cursor-agent", allowed, home, { CURSOR_API_KEY: "fixture" }, source);
   } finally { await rm(source, { recursive: true, force: true }); }
@@ -970,7 +995,24 @@ test("replacing a planning event preserves the active delivery owner", async () 
   assert.equal((await send("duplicate")).activeEventId, "delivery");
 });
 
-for (const fail of [false, "auth", "limit"]) test(`planning isolates and removes the home after ${fail || "success"}`, async t => {
+for (const [signal, expected] of [
+  ["", null],
+  ["output", /output.*1024-byte sandbox limit.*Check the sandbox output limit/],
+  ["authentication: Connection failed: error sending request", /Network unavailable in planning sandbox/],
+  ["workspace routing discovery failed", /Network unavailable in planning sandbox/],
+  ["TLS handshake failed", /Network unavailable in planning sandbox/],
+  ['Failed to authenticate. API Error: 401 {"type":"error","error":{"type":"authentication_error"}}', /Authentication failed/],
+  ["Invalid API key · Please run /login", /Authentication failed/],
+  ["API Error: Unable to connect to API (ConnectionRefused)", /Network unavailable/],
+  ["API Error: Connection error.", /Network unavailable/],
+  ["stdout:Not logged in · Please run /login excluded", /Authentication failed/],
+  ['stdout:{"type":"item.completed","item":{"type":"command_execution","aggregated_output":"ECONNREFUSED"}}\n{"type":"turn.failed","error":{"message":"unexpected status 401 Unauthorized"}}', /Authentication failed/],
+  ['stdout:{"type":"error","message":"Connection failed"}\n{"type":"result","is_error":true,"api_error_status":401}', /Authentication failed/],
+  ["HTTP 401", /Authentication failed/],
+  ["not logged in", /Authentication failed/],
+  ["authentication unauthorized", /Provider exited with code 1/],
+  ["rate limit exceeded", /usage or rate limit/],
+] as const) test(`planning isolates and removes the home after ${signal || "success"}`, async t => {
   const repo = await mkdtemp(path.join(tmpdir(), "repo-"));
   t.after(() => rm(repo, { recursive: true, force: true }));
   let home = "";
@@ -996,8 +1038,13 @@ for (const fail of [false, "auth", "limit"]) test(`planning isolates and removes
     assert.equal(env?.HOME, policy.privateHome);
     assert.equal(env?.TMPDIR, path.join(home, "tmp"));
     assert.doesNotMatch(prompt, /handoff|pull request|screenshot/i);
-    if (fail === "auth") return { code: 1, stdout: "Not logged in · Please run /login excluded", stderr: "" };
-    if (fail) return { code: null, stdout: "", stderr: "", policyViolation: "output" as const,
+    if (signal && signal !== "output") {
+      if (signal.startsWith("stdout:")) return { code: 1, stdout: signal.slice(7), stderr: "excluded" };
+      const stderr = signal + ' {"login":"excluded"}';
+      _log?.("stderr", stderr);
+      return { code: 1, stdout: "", stderr };
+    }
+    if (signal) return { code: null, stdout: "", stderr: "", policyViolation: "output" as const,
       error: new Error("Provider output exceeded the 1024-byte sandbox limit token=excluded") };
     return { code: 0, stdout: JSON.stringify({ summary: "Inspect tests", requiresApproval: false }), stderr: "" };
   }, () => 1_700_000_000_000, undefined, async () => { throw new Error("unexpected worktree"); });
@@ -1005,9 +1052,9 @@ for (const fail of [false, "auth", "limit"]) test(`planning isolates and removes
   await runner.handle("claude", { "x-taskforge-signature": `t=1700000000,v1=${sign(secret, 1700000000, body)}` }, body);
   await new Promise(resolve => setImmediate(resolve));
   assert.ok(home && !existsSync(home));
-  if (fail) {
+  if (expected) {
     const failure = calls.find(call => call.path.endsWith("/complete"))!.body;
-    assert.match(failure, fail === "auth" ? /Authentication failed.*renew the login/ : /output.*1024-byte sandbox limit.*Check the sandbox output limit/);
+    assert.match(failure, expected);
     assert.doesNotMatch(JSON.stringify(calls), /excluded/);
     return assert.equal(calls.some(call => call.path.endsWith("/plans")), false);
   }
@@ -1518,4 +1565,29 @@ test("with browser on, sandboxed Playwright takes a screenshot", { skip: browser
     assert.equal((await readFile(path.join(cwd, "shot.png"))).subarray(1, 4).toString(), "PNG");
     assert.equal((await checkBrowser(policy))?.status, "OK");
   } finally { await rm(cwd, { recursive: true, force: true }); }
+});
+
+for (const provider of ["codex", "claude"]) test(`live macOS planning with ${provider}`, {
+  skip: process.platform !== "darwin" || process.env.SMITHY_LIVE_PLANNING !== "1",
+}, async t => {
+  const base = parseSandboxPolicy(process.env.SMITHY_SANDBOX_POLICY);
+  const cwd = await mkdtemp(path.join(tmpdir(), "planning-probe-"));
+  t.after(() => rm(cwd, { recursive: true, force: true }));
+  const home = createPlanningHome(cwd);
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const policy = { ...planningPolicy(base), privateHome: home };
+  const env = providerEnvironment(process.env, undefined, policy.environmentAllow);
+  const template = provider === "codex" ? "codex exec --ephemeral --json --skip-git-repo-check {prompt}" : "claude -p {prompt}";
+  const cmd = await preparePlanningLogin(template, base.readPaths, home, env, homedir(), { writePaths: base.writePaths });
+  if (provider === "codex") {
+    assert.ok(existsSync(path.join(home, ".codex/auth.json")), "Missing staged Codex login");
+  }
+  const { executable, args } = renderCommand(cmd ?? template, "Reply hi");
+  const invocation = await buildSandboxInvocation(executable, args, cwd, policy, { env });
+  const result = spawnSync(invocation.executable, invocation.args, {
+    cwd, env, stdio: ["ignore", "pipe", "pipe"], encoding: "utf8", timeout: 90000,
+  });
+  assert.equal(result.status, 0, /sandbox_apply: Operation not permitted/.test(result.stderr)
+    ? "Host refused sandbox startup" : "Planning probe failed");
+  assert.ok(/\bhi\b/i.test(result.stdout), "Missing provider reply");
 });

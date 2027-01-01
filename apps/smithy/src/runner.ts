@@ -10,7 +10,7 @@ import { promisify } from "node:util";
 import type { ProviderConfig, ProviderLabel } from "./config.js";
 import { ApiClient } from "./api.js";
 import { executeCommand, providerEnvironment, providerExecutable } from "./command.js";
-import { createLogFormatter, parseProviderUsage } from "./provider-output.js";
+import { createLogFormatter, isObject, parseEvents, parseProviderUsage } from "./provider-output.js";
 import { detectProviderLimit } from "./provider-limit.js";
 import { redact, verifySignature } from "./security.js";
 import type { JobStore } from "./store.js";
@@ -94,13 +94,18 @@ export async function preparePlanningLogin(cmd: string, allowed: string[], home:
     else if (auth?.tokens) {
       const { access_token, id_token, account_id } = auth.tokens;
       const refreshed = Date.parse(auth.last_refresh);
-      if (typeof access_token !== "string" || !access_token || !Number.isFinite(refreshed) || Date.now() - refreshed >= 8 * 86400000) throw renew;
+      if (typeof access_token !== "string" || !access_token) throw renew;
       const payload = access_token.split(".")[1];
+      let expiry: unknown;
       if (payload) {
-        let expiry;
         try { expiry = JSON.parse(Buffer.from(payload, "base64url").toString()).exp; }
         catch { /* Opaque access tokens may contain dots. */ }
-        if (expiry && expiry * 1000 <= Date.now()) throw renew;
+      }
+      if (expiry !== undefined) {
+        if (typeof expiry !== "number" || !Number.isFinite(expiry) || expiry * 1000 <= Date.now()) throw renew;
+      } else if (!Number.isFinite(refreshed) || Date.now() - refreshed >= 8 * 86400000) {
+        // Opaque tokens have no local expiry signal.
+        throw renew;
       }
       stage(".codex/auth.json", { auth_mode: auth.auth_mode, last_refresh: auth.last_refresh,
         tokens: { access_token, id_token, account_id, refresh_token: "" } });
@@ -228,6 +233,26 @@ const artifactData = (value: unknown) => Buffer.from(JSON.stringify(value)).toSt
 function selectModel(config: ProviderConfig, requested: string | null): { cmd: string; model: string | undefined } {
   if (requested && config.models && Object.hasOwn(config.models, requested)) return { cmd: config.models[requested]!, model: requested };
   return { cmd: config.cmd, model: config.model };
+}
+
+function planningFailure(stdout: string, stderr: string) {
+  // Command output may contain arbitrary repository text. Only inspect provider errors in JSON streams.
+  const events = stdout.split(/\r?\n/).flatMap(parseEvents);
+  const errors: string[] = [];
+  for (const event of events) {
+    if (event.type === "result" && event.is_error === true) {
+      errors.push(event.api_error_status === 401 ? "HTTP 401" : String(event.result ?? ""));
+    } else if (event.type === "turn.failed" || event.type === "error") {
+      const error = isObject(event.error) ? event.error : event;
+      errors.push(String(error.message ?? error.type ?? ""));
+    }
+  }
+  const diagnostics = errors.at(-1) || (events.length ? stderr : stderr + "\n" + stdout);
+  for (const line of diagnostics.split(/\r?\n/).reverse()) {
+    if (/\bnot logged in\b|\b401 unauthorized\b|\b(?:http(?:\/\d(?:\.\d)?)?|status(?: code)?|api error|api_error_status)[" :\s=]+401\b|\bauthentication_error\b|invalid api key|please run \/login\b/i.test(line)) return "auth";
+    if (/connection (?:failed|error)|unable to connect to api|connectionrefused|error sending request|workspace routing discovery failed|dns (?:error|failure|lookup failed)|failed to lookup address|network is unreachable|econn(?:reset|refused)|enotfound|etimedout|eai_again|(?:tls|ssl) (?:error|handshake failed)|certificate (?:verify failed|validation failed)|invalid peer certificate/i.test(line)) return "network";
+  }
+  return undefined;
 }
 
 export class SmithyRunner {
@@ -545,6 +570,7 @@ export class SmithyRunner {
       }, policy.environmentAllow);
       Object.assign(env, config.env);
       const execute = (command = cmd) => this.execute(command, prompt, cwd, undefined, (stream, chunk) => {
+        if (planning) return;
         if (stream === "stdout") stdoutLog.write(chunk); else logOutput(stream, chunk);
       }, controller.signal, env, policy);
       let result;
@@ -573,7 +599,7 @@ export class SmithyRunner {
         return;
       }
       const limit = result.timedOut ? null : detectProviderLimit(result, this.now());
-      if (limit && planning) throw new Error(redact(limit.reason));
+      if (limit && planning) throw new Error("Planning provider reported a usage or rate limit.");
       if (limit) {
         const reason = redact(limit.reason).slice(0, 500);
         appendLog("system", "lifecycle", `Provider limit: ${reason}`);
@@ -594,13 +620,18 @@ export class SmithyRunner {
           : result.timedOut ? "Provider command exceeded the sandbox runtime limit" : (result.error?.message ?? (result.stderr || `Provider exited with code ${result.code}`));
         if (planning && !result.timedOut) {
           const violation = result.policyViolation;
-          const auth = /not logged in|authentication|unauthorized/i.test(rawReason) || /not logged in/i.test(result.stdout);
+          const failure = planningFailure(result.stdout, result.stderr);
+          const network = failure === "network";
+          const auth = failure === "auth";
           // Only runner errors are trusted diagnostics. Provider stderr can contain login JSON.
           const detail = result.error?.message.split(/[\r\n{[]/, 1)[0];
-          const cause = detail ? redact(detail).slice(0, 240) : auth ? "Authentication failed"
+          const cause = detail ? redact(detail).slice(0, 240)
+            : network ? "Network unavailable in planning sandbox"
+            : auth ? "Authentication failed"
             : /EPERM|operation not permitted|permission denied/i.test(rawReason) ? "Permission denied"
             : violation ? "Execution stopped" : `Provider exited with code ${result.code}`;
           const hint = violation && violation !== "sandbox" ? `Check the sandbox ${violation} limit.`
+            : network ? "Check networkAllow, DNS and TLS certificate trust."
             : auth ? "Check the allowed login path and renew the login outside planning."
             : "Check provider installation, sandbox permissions and SMITHY_PLANNING_ROOT.";
           const reason = `Planning provider failed${violation ? ` (${violation})` : ""}: ${cause}. ${hint}`;

@@ -187,7 +187,9 @@ export const MAC_BROWSER_RULES: readonly string[] = [
 
 function macProfile(cwd: string, executable: string, policy: SandboxPolicy, extraReadPaths: string[], extraWritePaths: string[], denyWritePaths: string[]) {
   const writePaths = policy.readOnly ? (policy.privateHome ? [policy.privateHome] : []) : withRealPaths([cwd, process.env.TMPDIR ?? "/private/tmp", ...policy.writePaths, ...extraWritePaths]);
-  const readPaths = withRealPaths([cwd, "/System", "/usr", "/bin", "/sbin", "/Library", "/private/etc", "/private/var/db/timezone", path.dirname(executable), ...writePaths, ...policy.readPaths, ...extraReadPaths]);
+  // A recursive /Library grant would also expose the machine Keychain.
+  const libraries = policy.readOnly ? ["/Library/Frameworks", "/Library/Apple/System/Library", "/Library/Developer/CommandLineTools"] : ["/Library"];
+  const readPaths = withRealPaths([cwd, "/System", "/usr", "/bin", "/sbin", ...libraries, "/private/etc", "/private/var/db/timezone", path.dirname(executable), ...writePaths, ...policy.readPaths, ...extraReadPaths]);
   const deniedWrites = withRealPaths(denyWritePaths);
   const network = policy.networkAllow.length === 0
     ? []
@@ -204,7 +206,6 @@ function macProfile(cwd: string, executable: string, policy: SandboxPolicy, extr
     // Providers need preferences, trust, identity, logging, and DNS services;
     // avoid the unrestricted mach-lookup capability.
     ...["com.apple.cfprefsd.agent", "com.apple.SecurityServer", "com.apple.trustd.agent", "com.apple.system.logger", "com.apple.system.opendirectoryd.libinfo", "com.apple.dnssd.service"]
-      .filter(service => !policy.readOnly || service !== "com.apple.SecurityServer")
       .map((service) => `(allow mach-lookup (global-name ${quote(service)}))`),
     "(allow file-read-metadata)",
     // macOS aborts every process that cannot read the root directory entry; this exposes only its listing.
@@ -215,6 +216,11 @@ function macProfile(cwd: string, executable: string, policy: SandboxPolicy, extr
     ...(writePaths.length ? [`(allow file-write* ${writePaths.map((entry) => `(subpath ${quote(entry)})`).join(" ")})`] : []),
     ...deniedWrites.map((entry) => `(deny file-write* (literal ${quote(entry)}) (subpath ${quote(entry)}))`),
     ...(policy.readOnly ? withRealPaths([path.join(cwd, ".git"), ...extraReadPaths]).map(entry => `(deny file-read* (subpath ${quote(entry)}))`) : []),
+    // Darwin resolver IPC and system certificate evaluation, without user Keychain access.
+    ...(policy.readOnly && network.length ? [
+      ...(policy.networkAllow[0] === "*" ? [] : ['(allow network-outbound (literal "/private/var/run/mDNSResponder"))']),
+      '(allow mach-lookup (global-name "com.apple.trustd"))',
+    ] : []),
     ...network,
     ...(policy.browser ? MAC_BROWSER_RULES : []),
   ].join(" ");
