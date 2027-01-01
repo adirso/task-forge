@@ -1,3 +1,5 @@
+import { once } from "node:events";
+import { fileURLToPath } from "node:url";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { executeCommand, providerEnvironment, renderCommand } from "../src/command.js";
@@ -9,7 +11,7 @@ import { loadConfig } from "../src/config.js";
 import { existsSync, realpathSync, statSync } from "node:fs";
 import { mkdir, mkdtemp, rename, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { readFile } from "node:fs/promises";
@@ -373,6 +375,32 @@ test("Smithy cancellation requires a signed request and rejects browser-originat
   } finally { await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve())); }
 });
 
+
+test("editing a provider token in the configurator preserves Git identity", async t => {
+  const directory = await mkdtemp(path.join(tmpdir(), "smithy-edit-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const file = path.join(directory, ".env");
+  const env = { GIT_AUTHOR_NAME: "Review Agent", GIT_COMMITTER_NAME: "Review Agent" };
+  await writeProviders(file, { claude: { cmd: "claude -p {prompt}", env, webhookSecret: "stub", apiToken: "old" } });
+
+  const script = fileURLToPath(new URL("../src/cli.ts", import.meta.url));
+  const cli = spawn(process.execPath, ["--import", "tsx", script, "--file", file], { timeout: 10000 });
+  const answers = ["e", "claude", "", "", "", "updated", "q"];
+  // Wait for each readline question before sending its answer.
+  let output = "";
+  cli.stdout.setEncoding("utf8").on("data", chunk => {
+    output += chunk;
+    if (output.endsWith(": ") && answers.length) {
+      cli.stdin.write(answers.shift() + "\n");
+      output = "";
+    }
+  });
+  const [code] = await once(cli, "close");
+  assert.equal(code, 0);
+  const { claude } = await readProviders(file);
+  assert.equal(claude?.apiToken, "updated");
+  assert.deepEqual(claude?.env, env);
+});
 
 test("provider env updates preserve unrelated settings and support custom labels", async () => {
   const directory = await mkdtemp(path.join(tmpdir(), "smithy-env-"));
