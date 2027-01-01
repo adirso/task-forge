@@ -17,8 +17,33 @@ import type { JobStore } from "./store.js";
 import { MemoryJobStore } from "./store.js";
 import { DEFAULT_SANDBOX_POLICY, type SandboxPolicy } from "./sandbox.js";
 
+export function createPlanningHome(cwd: string, configuredRoot = process.env.SMITHY_PLANNING_ROOT) {
+  const root = path.resolve(configuredRoot || path.join(homedir(), ".smithy", "planning"));
+  const invalid = new Error("Set SMITHY_PLANNING_ROOT to a private writable directory outside system temp and the repository.");
+  const excluded = [realpathSync(tmpdir()), realpathSync(cwd)];
+  const check = (dir: string) => {
+    if (excluded.some(base => dir === base || dir.startsWith(path.join(base, path.sep)))) throw invalid;
+  };
+  try {
+    check(root);
+    // Resolve existing ancestors before creating anything through a directory alias.
+    let ancestor = root;
+    while (!lstatSync(ancestor, { throwIfNoEntry: false })) ancestor = path.dirname(ancestor);
+    check(path.resolve(realpathSync(ancestor), path.relative(ancestor, root)));
+    mkdirSync(root, { recursive: true, mode: 0o700 });
+    const base = realpathSync(root);
+    check(base);
+    const info = lstatSync(root);
+    if (!info.isDirectory() || info.uid !== process.getuid?.() || (info.mode & 0o077)) throw invalid;
+    return mkdtempSync(path.join(base, "smithy-plan-"));
+  } catch { throw invalid; }
+}
+
 export function planningPolicy(policy: SandboxPolicy): SandboxPolicy {
-  const environmentAllow = policy.environmentAllow.filter(name => !/GIT|^GH_|SSH|ASKPASS|BITBUCKET|GLAB|GITEA/.test(name));
+  const environmentAllow = policy.environmentAllow.filter(name =>
+    !/GIT|^GH_|SSH|ASKPASS|BITBUCKET|GLAB|GITEA/i.test(name) &&
+    !/(?:HOME|DIR|PATH|FILE|CONFIG|CACHE|TEMP|TMP)$|^XDG_/i.test(name) &&
+    !/^(?:\/|~\/|\.{1,2}\/)/.test(process.env[name] ?? ""));
   // Never mount a shared home, credential store or provider settings tree.
   const local = path.join(homedir(), ".local");
   const runtimeRoots = ["/opt", "/Applications", path.join(local, "bin"), path.join(local, "share/claude")];
@@ -31,12 +56,15 @@ export function planningPolicy(policy: SandboxPolicy): SandboxPolicy {
   return { ...policy, mode: "required", readOnly: true, readPaths, writePaths: [], environmentAllow };
 }
 
-export async function preparePlanningLogin(cmd: string, allowed: string[], home: string, env: NodeJS.ProcessEnv, source = homedir()) {
+export async function preparePlanningLogin(cmd: string, allowed: string[], home: string, env: NodeJS.ProcessEnv, source = homedir(),
+  { codexHome = process.env.CODEX_HOME, writePaths = [] }: { codexHome?: string; writePaths?: string[] } = {}) {
   const provider = path.basename(renderCommand(cmd, "").executable);
-  const readLogin = (relative: string) => {
-    const file = path.join(source, relative);
-    if (!allowed.includes(file) && (path.dirname(file) === source || !allowed.includes(path.dirname(file)))) return;
-    if (!lstatSync(file, { throwIfNoEntry: false })?.isFile() || realpathSync(file) !== path.join(realpathSync(source), relative)) return;
+  Object.assign(env, { HOME: home, TMPDIR: home, TMP: home, TEMP: home, CLAUDE_CODE_TMPDIR: home,
+    XDG_CONFIG_HOME: home, XDG_CACHE_HOME: home });
+  const readLogin = (relative: string, base = source, paths = allowed) => {
+    const file = path.resolve(base, relative);
+    if (!paths.includes(file) && (path.dirname(file) === source || !paths.includes(path.dirname(file)))) return;
+    if (!lstatSync(file, { throwIfNoEntry: false })?.isFile() || realpathSync(file) !== file) return;
     try { return JSON.parse(readFileSync(file, "utf8")); }
     catch { throw new Error("Unable to read the permitted planning login. Renew this login outside planning."); }
   };
@@ -52,12 +80,12 @@ export async function preparePlanningLogin(cmd: string, allowed: string[], home:
   if (provider === "codex") {
     env.CODEX_HOME = path.join(home, ".codex");
     mkdirSync(env.CODEX_HOME, { recursive: true, mode: 0o700 });
-    const auth = readLogin(".codex/auth.json");
+    const auth = readLogin("auth.json", codexHome || path.join(source, ".codex"), [...allowed, ...writePaths]);
     if (auth?.OPENAI_API_KEY) stage(".codex/auth.json", { OPENAI_API_KEY: auth.OPENAI_API_KEY });
     else if (auth?.tokens) {
       const { access_token, id_token, account_id } = auth.tokens;
       const refreshed = Date.parse(auth.last_refresh);
-      if (!access_token || !Number.isFinite(refreshed) || Date.now() - refreshed >= 8 * 86400000) throw renew;
+      if (typeof access_token !== "string" || !access_token || !Number.isFinite(refreshed) || Date.now() - refreshed >= 8 * 86400000) throw renew;
       const payload = access_token.split(".")[1];
       if (payload) {
         let expiry;
@@ -511,15 +539,11 @@ export class SmithyRunner {
       }, controller.signal, env, policy);
       let result;
       if (planning) {
-        const base = realpathSync(tmpdir());
-        if (base === path.resolve(cwd) || base.startsWith(path.resolve(cwd) + path.sep)) {
-          throw new Error("Planning requires a temporary directory outside the repository");
-        }
-        const home = mkdtempSync(path.join(base, "smithy-plan-"));
+        const home = createPlanningHome(cwd);
         try {
           policy.privateHome = home;
-          Object.assign(env, { HOME: home, TMPDIR: home, TMP: home, TEMP: home, XDG_CONFIG_HOME: home, XDG_CACHE_HOME: home });
-          const command = await preparePlanningLogin(cmd, this.sandboxPolicy.readPaths, home, env);
+          const command = await preparePlanningLogin(cmd, this.sandboxPolicy.readPaths, home, env, homedir(),
+            { writePaths: this.sandboxPolicy.writePaths });
           result = await execute(command);
         } finally { rmSync(home, { recursive: true, force: true }); }
       } else result = await execute();
@@ -558,6 +582,12 @@ export class SmithyRunner {
         const rawReason = result.policyViolation
           ? `Provider sandbox policy violation (${result.policyViolation}): ${(result.error?.message ?? result.stderr) || "execution was stopped"}`
           : result.timedOut ? "Provider command exceeded the sandbox runtime limit" : (result.error?.message ?? (result.stderr || `Provider exited with code ${result.code}`));
+        if (planning && !result.timedOut) {
+          const cause = /not logged in|authentication|unauthorized/i.test(rawReason)
+            ? "Check the allowed login path and renew the login outside planning."
+            : "Check provider installation, sandbox permissions and SMITHY_PLANNING_ROOT.";
+          throw new Error(`Planning provider failed (exit ${result.code}). ${cause}`);
+        }
         const reason = /(git|github|gh\b|credential|authentication|permission denied|could not read username|push|pull request)/i.test(rawReason) ? `Provider publication or authentication failed: ${rawReason}` : rawReason;
         appendLog("system", "lifecycle", reason);
         throw new Error(redact(reason));
