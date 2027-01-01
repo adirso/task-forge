@@ -1,7 +1,7 @@
 import { Download, Paperclip, Sparkles, Terminal } from "lucide-react";
 import { artifactProvenance, artifactTypeLabel } from "../../../../lib/agentArtifacts";
 import { canForceCycle } from "../../../../lib/cycleLimit";
-import { formatCountdown, getRunHealth, latestRunLog, runIsWaitingForInput, runLogs, runModelLabel, waitsForRepair } from "../../../../lib/runObservability";
+import { formatCountdown, getRunHealth, inactivityLabel, latestRunLog, runIsWaitingForInput, runLogs, runModelLabel, waitsForRepair } from "../../../../lib/runObservability";
 import type { AgentLog } from "../../../../lib/api";
 import { VisualProof } from "../VisualProof";
 import type { AgentsPanelProps } from "./types";
@@ -84,6 +84,7 @@ export function AgentsPanel({
               <div className={styles.runList}>
                 {runs.map((run) => {
                   const health = getRunHealth(run, observedAt);
+                  const inactivity = inactivityLabel(run, agentLogs, observedAt);
                   const lastLog = latestRunLog(agentLogs, run.id);
                   const timeline = runLogs(agentLogs, run.id);
                   const timeout = formatCountdown(run.timeoutAt, observedAt);
@@ -105,6 +106,7 @@ export function AgentsPanel({
                         {runModelLabel(run) && <span className={styles.runModel}>{runModelLabel(run)}</span>}
                         <span>Attempts {run.attemptCount}/{run.maxAttempts}</span>
                         <span>Decision v{run.controlVersion}</span>
+                        {inactivity && <span>{inactivity}</span>}
                         {run.heartbeatAt && <span>Heartbeat {formatDate(run.heartbeatAt)}</span>}
                         {run.leaseExpiresAt && run.status === "RUNNING" && <span>Lease until {formatDate(run.leaseExpiresAt)}</span>}
                         {timeout && <span>Timeout {timeout}</span>}

@@ -10,7 +10,8 @@ import { promisify } from "node:util";
 import type { ProviderConfig, ProviderLabel } from "./config.js";
 import { ApiClient } from "./api.js";
 import { executeCommand, providerEnvironment, providerExecutable } from "./command.js";
-import { createLogFormatter, isObject, parseEvents, parseProviderUsage } from "./provider-output.js";
+import { inactivityLimit, monitorActivity } from "./activity.js";
+import { isObject, parseEvents, parseProviderUsage } from "./provider-output.js";
 import { detectProviderLimit } from "./provider-limit.js";
 import { redact, verifySignature } from "./security.js";
 import type { JobStore } from "./store.js";
@@ -563,16 +564,25 @@ export class SmithyRunner {
         const text = redact(content.trim()).slice(0, 1_000).trim();
         if (text) appendLog(stream, "output", text);
       };
-      const stdoutLog = createLogFormatter((text) => logOutput("stdout", text));
       const policy = planning ? planningPolicy(this.sandboxPolicy) : this.sandboxPolicy;
       const env = providerEnvironment(process.env, planning ? undefined : {
         token: runCredential.token, apiUrl: this.apiUrl, runId, taskId: task.id, projectId: context.project.id ?? projectKey,
       }, policy.environmentAllow);
       Object.assign(env, config.env);
-      const execute = (command = cmd) => this.execute(command, prompt, cwd, undefined, (stream, chunk) => {
-        if (planning) return;
-        if (stream === "stdout") stdoutLog.write(chunk); else logOutput(stream, chunk);
-      }, controller.signal, env, policy);
+      let activityFailure: string | undefined;
+      const execute = async (command = cmd) => {
+        const activity = monitorActivity(inactivityLimit(cmd, config.inactivityMs), controller,
+          (text) => logOutput("stdout", planning ? "Planning provider activity" : text),
+          (message) => appendLog("system", "progress", message));
+        try {
+          return await this.execute(command, prompt, cwd, undefined, (stream, chunk) => {
+            if (stream === "stdout") activity.write(chunk);
+            else if (!planning) logOutput(stream, chunk);
+          }, controller.signal, env, policy);
+        } finally {
+          activityFailure = activity.finish();
+        }
+      };
       let result;
       if (planning) {
         const home = createPlanningHome(cwd);
@@ -583,13 +593,13 @@ export class SmithyRunner {
           result = await execute(command);
         } finally { rmSync(home, { recursive: true, force: true }); }
       } else result = await execute();
-      stdoutLog.end();
       const metrics = parseProviderUsage(result.stdout, result.stderr);
       const usageResponse = await api.request(`/api/runs/${runId}/usage`, { method: "POST", body: JSON.stringify({ eventId: `${event.id}:${job.attemptCount + 1}`, provider: job.provider, model: model ?? "unspecified", ...metrics, runtimeMs: Math.max(0, this.now() - startedAt) }) }) as { budgetDecisions?: Array<{ action?: string }> };
       if (usageResponse.budgetDecisions?.some((decision) => decision.action === "PAUSE")) { controlSuperseded = true; controller.abort(); throw new Error("Agent usage budget paused this run"); }
       if (leaseLost) throw new Error("Run lease was lost; provider execution was stopped and recovery will resume the existing run");
       await logQueue;
       this.controllers.delete(event.id);
+      if (activityFailure && !this.cancelled.has(event.id)) throw new Error(activityFailure);
       if (result.cancelled || this.cancelled.has(event.id)) {
         const message = "Smithy run cancelled by operator.";
         appendLog("system", "lifecycle", message);

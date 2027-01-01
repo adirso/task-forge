@@ -85,29 +85,42 @@ export function parseProviderUsage(stdout: string, stderr = ""): ProviderUsage {
 
 /** Readable text for a provider event, "" for events with nothing to show, or null when the format is not known. */
 function eventText(event: Json): string | null {
+  if (["heartbeat", "ping", "keepalive"].includes(String(event.type))) return "";
   if (event.type === "result" && ("result" in event || "usage" in event)) return typeof event.result === "string" ? event.result : `Provider finished: ${String(event.subtype ?? "no result")}`;
   if (event.type === "turn.failed" && isObject(event.error)) return String(event.error.message ?? "Provider turn failed");
   if (event.type === "error" && typeof event.message === "string") return event.message;
   if (event.type === "item.completed" && isObject(event.item)) {
     if (typeof event.item.text === "string" && event.item.type === "agent_message") return event.item.text;
     if (event.item.type === "command_execution") return `Ran ${String(event.item.command ?? "command")} (exit ${String(event.item.exit_code ?? "unknown")})`;
+    if (CODEX_ACTIONS.has(String(event.item.type))) return `Completed ${event.item.type}`;
     return "";
   }
   return typeof event.type === "string" && /^(?:thread|turn|item)\./.test(event.type) ? "" : null;
 }
 
 /** Turn provider JSON events back into readable log entries; any other output passes through unchanged. */
-export function createLogFormatter(log: (text: string) => void) {
+export function createLogFormatter(log: (text: string) => void, action?: (key: string | null) => void) {
   let pending = "";
   const emit = (text: string) => {
     let plain = "";
     const flushPlain = () => { if (plain) log(plain); plain = ""; };
     for (const line of text.match(/[^\n]*\n|[^\n]+$/g) ?? []) {
+      if (/^\s*TASKFORGE_USAGE\s*[:=]/.test(line)) continue;
       const events = parseEvents(line);
       const texts = events.map(eventText);
       if (!events.length || texts.every((value) => value === null)) { plain += line; continue; }
       flushPlain();
-      for (const value of texts) if (value) log(value);
+      events.forEach((event, index) => {
+        const value = texts[index];
+        if (value) log(value);
+        if (event.type === "item.completed" && isObject(event.item) && CODEX_ACTIONS.has(String(event.item.type))) {
+          const item = event.item;
+          action?.(item.type === "command_execution" && typeof item.command === "string" && item.command.trim()
+            ? JSON.stringify([item.command.trim(), item.exit_code, item.status, item.aggregated_output]) : null);
+        } else if (value && (event.type === "error" || event.type === "turn.failed")) {
+          action?.(value);
+        }
+      });
     }
     flushPlain();
   };
