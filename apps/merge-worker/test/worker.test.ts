@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { TaskGate } from "@taskforge/contracts";
-import { needsSync, syncTask } from "../src/worker.js";
+import { needsSync, ordered, syncTask } from "../src/worker.js";
 
 const head = "a".repeat(40), url = "https://github.com/example/repo/pull/1";
 function fixture(targetBase = "main") {
@@ -11,11 +11,16 @@ function fixture(targetBase = "main") {
   let merged = 0, reads = 0;
   const results: any[] = [], calls: string[] = [];
   const github = {
+    target: async () => ({ sha: "c".repeat(40), current: true, native: false, queued: false }),
+    verifiedUpdate: async () => false,
+    update: async (): Promise<void> => { throw new Error("unexpected update"); },
+    enqueue: async (): Promise<void> => { throw new Error("unexpected enqueue"); },
     pullRequest: async () => { reads++; return structuredClone(pr); },
-    evidence: async (_url: string, current: typeof pr) => ({ headSha: current.head.sha, pullRequestUrl: url, baseRef: current.base.ref, requiredChecks: ["CI"], checks: [{ name: "CI", headSha: current.head.sha, status: status as "PASS" | "FAIL" | "PENDING" }] }),
+    evidence: async (_url: string, current: typeof pr) => ({ strict: true, headSha: current.head.sha, pullRequestUrl: url, baseRef: current.base.ref, requiredChecks: ["CI"], checks: [{ name: "CI", headSha: current.head.sha, status: status as "PASS" | "FAIL" | "PENDING" }] }),
     merge: async (_url: string, sha: string) => { assert.equal(sha, head); merged++; },
   };
   const api = async (path: string, method = "GET", body?: any) => {
+    if (path.endsWith("/lease")) return { acquired: true };
     calls.push(`${method} ${path}`);
     if (path.endsWith("/result")) results.push(body);
     if (method === "PUT" && (body.headSha !== gate.headSha || body.baseRef !== gate.delivery!.baseRef)) gate = { ...gate, headSha: body.headSha, approvedHeadSha: null, mergedHeadSha: null };
@@ -170,3 +175,63 @@ for (const expected of ["main", "phase/tas-23"]) {
     assert.equal(f.calls.some((call) => call.endsWith("/execute")), expected === actual);
   });
 }
+
+test("dependencies, priority and age determine order across pages", () => {
+  const tasks = [["blocked","URGENT","1"],["late","HIGH","3"],["early","HIGH","2"],["low","LOW","1"]]
+    .map(([id, priority, createdAt]) => ({ id, priority, createdAt, dependencies: id === "blocked" ? [{ isBlocking: true }] : [] }));
+  assert.deepEqual(ordered(tasks as Parameters<typeof ordered>[0]).map(t => t.id), ["early","late","low","blocked"]);
+});
+
+test("a second green PR needs a new head and fresh checks after the first lands", async () => {
+  const sweep = new Map(), first = fixture(), second = fixture();
+  const task = { id: "second", pullRequestUrl: url };
+  await syncTask({ ...task, id: "first" }, first.github, first.api, sweep);
+  let updates = 0;
+  second.github.target = async () => ({ sha: "d".repeat(40), current: first.merged() === 0, native: false, queued: false });
+  second.github.update = async () => { updates++; };
+  await syncTask(task, second.github, second.api, sweep);
+  assert.equal(updates, 1);
+  second.pr.head.sha = "e".repeat(40);
+  second.gate.headSha = second.gate.mergedHeadSha = second.pr.head.sha;
+  second.setStatus("FAIL");
+  await syncTask(task, second.github, second.api, new Map());
+  assert.equal(first.merged(), 1);
+  assert.equal(second.merged(), 0);
+});
+
+test("update failure reports repair and permits the next item", async () => {
+  const sweep = new Map(), failed = fixture(), next = fixture();
+  failed.github.target = async () => ({ sha: "d".repeat(40), current: false, native: false, queued: false });
+  let repair = false;
+  await assert.rejects(syncTask({ id: "one", pullRequestUrl: url }, failed.github, async (path, method, body: any) => {
+    if (body?.mergeConflict) repair = true;
+    return failed.api(path, method, body);
+  }, sweep));
+  assert.ok(repair);
+  await syncTask({ id: "two", pullRequestUrl: url }, next.github, next.api, sweep);
+  assert.equal(next.merged(), 1);
+});
+
+test("native queue submission survives restart without double enqueue or early confirmation", async () => {
+  const f = fixture();
+  let entries = 0;
+  f.github.target = async () => ({ sha: head, current: false, native: true, queued: entries > 0 });
+  f.github.enqueue = async () => { entries++; };
+  for (let i = 0; i < 2; i++) await syncTask({ id: "task", pullRequestUrl: url }, f.github, f.api);
+  assert.equal(entries, 1);
+  assert.equal(f.merged(), 0);
+  assert.equal(f.results.length, 0);
+});
+
+test("loose protection or a target change during validation prevents a direct merge", async () => {
+  const f = fixture();
+  const evidence = f.github.evidence;
+  f.github.evidence = async (...args) => ({ ...await evidence(...args), strict: false });
+  await assert.rejects(syncTask({ id: "task", pullRequestUrl: url }, f.github, f.api));
+  assert.equal(f.merged(), 0);
+  const race = fixture();
+  let reads = 0;
+  race.github.target = async () => ({ sha: String(++reads).repeat(40), current: true, native: false, queued: false });
+  await syncTask({ id: "task", pullRequestUrl: url }, race.github, race.api);
+  assert.equal(race.merged(), 0);
+});

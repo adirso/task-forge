@@ -2447,6 +2447,27 @@ test("cancelling a task revokes its pending merge until a person authorizes it a
     await f.call(f.ownerToken, "POST", `/tasks/${task.id}/gate/merge`, { headSha });
     return task;
   };
+  const refreshed = await authorizeDuringRerun("Target-only merge");
+  const path = `/tasks/${refreshed.id}/gate`;
+  const lease = (holder: string, release = false) => f.call(worker, "POST", path + "/lease", { ...binding, holder, release });
+  const first = crypto.randomUUID(), second = crypto.randomUUID();
+  assert.equal((await lease(first)).acquired, true);
+  assert.equal((await lease(second)).acquired, false);
+  await lease(first, true);
+  assert.equal((await lease(second)).acquired, true);
+  await lease(second, true);
+  const target = "1".repeat(40), next = "2".repeat(40);
+  await f.call(worker, "PUT", path, { ...evidence(headSha, "PASS"), queue: { position: 1, reason: "target update", updateTarget: target } });
+  const carried = (await f.call(worker, "PUT", path, { ...evidence(next, "PENDING"), verifiedUpdate: { previous: headSha, target } })).gate;
+  assert.equal(carried.mergedHeadSha, next);
+  assert.equal(carried.approvals.length, 1);
+  assert.match((await send(worker, path + "/execute", { ...binding, headSha: next })).body, /not passing/);
+  await f.call(worker, "PUT", path, evidence(next, "PASS"));
+  await f.call(worker, "POST", path + "/execute", { ...binding, headSha: next });
+  const edited = (await f.call(worker, "PUT", path, evidence("3".repeat(40), "PASS"))).gate;
+  assert.equal(edited.mergedHeadSha, null);
+  assert.equal(edited.approvals.length, 0);
+
   const task = await authorizeDuringRerun("Cancelled while CI reruns");
   await f.call(f.ownerToken, "PATCH", `/tasks/${task.id}`, { status: "CANCELLED" });
   const cancelled = (await f.call(f.ownerToken, "GET", `/tasks/${task.id}/gate`)).gate;

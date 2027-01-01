@@ -1,6 +1,6 @@
 import { parseDeliveryMonitorPullRequestUrl, type TaskGate } from "@taskforge/contracts";
 
-type PullRequest = { state: string; merged: boolean; draft: boolean; mergeable?: boolean | null; mergeable_state?: string; head: { sha: string }; base: { ref: string } };
+type PullRequest = { node_id?: string; state: string; merged: boolean; draft: boolean; mergeable?: boolean | null; mergeable_state?: string; head: { sha: string }; base: { ref: string } };
 type RequiredCheck = { context: string; app_id?: number | null };
 type CheckRun = { name: string; head_sha: string; status: string; conclusion: string | null; app: { id: number }; html_url: string };
 type CommitStatus = { context: string; state: string; target_url: string | null };
@@ -39,7 +39,7 @@ export class GithubClient {
     }
     throw new Error("GitHub pagination limit exceeded");
   }
-  async evidence(url: string, pr: PullRequest): Promise<Pick<TaskGate, "headSha" | "requiredChecks" | "checks"> & { pullRequestUrl: string; baseRef: string; mergeConflict?: boolean }> {
+  async evidence(url: string, pr: PullRequest): Promise<Pick<TaskGate, "headSha" | "requiredChecks" | "checks"> & { pullRequestUrl: string; baseRef: string; strict: boolean; mergeConflict?: boolean }> {
     const { repo } = this.root(url);
     const base = encodeURIComponent(pr.base.ref), head = encodeURIComponent(pr.head.sha);
     // A 404 on classic protection can mean rulesets are used instead. A 403 fails closed.
@@ -68,8 +68,48 @@ export class GithubClient {
     });
     // GitHub reports null while it still works this out, so leave the answer out until it is known.
     const mergeConflict = pr.mergeable === true ? false : pr.mergeable === false && pr.mergeable_state === "dirty" ? true : undefined;
-    return { headSha: pr.head.sha, pullRequestUrl: url, baseRef: pr.base.ref, ...(mergeConflict === undefined ? {} : { mergeConflict }), requiredChecks: names, checks };
+    const strict = protection?.strict === true || rules.some(rule => rule.type === "required_status_checks" && rule.parameters?.strict_required_status_checks_policy === true);
+    return { strict, headSha: pr.head.sha, pullRequestUrl: url, baseRef: pr.base.ref, ...(mergeConflict === undefined ? {} : { mergeConflict }), requiredChecks: names, checks };
   }
+  private async graphql(query: string, variables: object) {
+    const result = await this.request("/graphql", { method: "POST", body: JSON.stringify({ query, variables }) });
+    if (result.errors?.length || !result.data) throw new Error("GitHub queue query failed");
+    return result.data;
+  }
+
+  async target(url: string, pr: PullRequest) {
+    const { repo } = this.root(url);
+    const { owner, repository } = parseDeliveryMonitorPullRequestUrl(url)!;
+    const data = await this.graphql(`query($owner:String!, $name:String!, $branch:String!, $ref:String!, $id:ID!) {
+      repository(owner:$owner,name:$name) { mergeQueue(branch:$branch) { id } ref(qualifiedName:$ref) { target { oid } } }
+      node(id:$id) { ... on PullRequest { mergeQueueEntry { position } } }
+    }`, { owner, name: repository, branch: pr.base.ref, ref: "refs/heads/" + pr.base.ref, id: pr.node_id });
+    const sha = data.repository.ref.target.oid;
+    if (!sha || !data.node) throw new Error("Missing GitHub target");
+    if (data.repository.mergeQueue) return { sha, native: true, queued: Boolean(data.node.mergeQueueEntry), current: false };
+    const comparison = await this.request(`${repo}/compare/${sha}...${pr.head.sha}?per_page=1`);
+    return { sha, native: false, queued: false, current: comparison.merge_base_commit?.sha === sha };
+  }
+
+  async enqueue(pr: PullRequest) {
+    const result = await this.graphql(`mutation($input:EnqueuePullRequestInput!) {
+      enqueuePullRequest(input:$input) { mergeQueueEntry { position } }
+    }`, { input: { pullRequestId: pr.node_id, expectedHeadOid: pr.head.sha } });
+    if (!result.enqueuePullRequest?.mergeQueueEntry) throw new Error("Queue entry missing");
+  }
+
+  async update(url: string, head: string) {
+    const { repo, number } = this.root(url);
+    await this.request(`${repo}/pulls/${number}/update-branch`, { method: "PUT", body: JSON.stringify({ expected_head_sha: head }) });
+  }
+
+  async verifiedUpdate(url: string, head: string, previous: string, target: string) {
+    const { repo } = this.root(url);
+    const commit = await this.request(`${repo}/commits/${head}`);
+    return commit.sha === head && commit.commit.verification.verified === true && commit.committer?.login === "web-flow"
+      && commit.parents.length === 2 && commit.parents[0].sha === previous && commit.parents[1].sha === target;
+  }
+
   async merge(url: string, headSha: string): Promise<void> {
     const { repo, number } = this.root(url);
     const result = await this.request(`${repo}/pulls/${number}/merge`, { method: "PUT", body: JSON.stringify({ sha: headSha, merge_method: "squash" }) });
