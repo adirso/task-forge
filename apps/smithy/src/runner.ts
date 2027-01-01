@@ -9,7 +9,7 @@ import { createHash } from "node:crypto";
 import { promisify } from "node:util";
 import type { ProviderConfig, ProviderLabel } from "./config.js";
 import { ApiClient } from "./api.js";
-import { executeCommand, providerEnvironment, renderCommand } from "./command.js";
+import { executeCommand, providerEnvironment, providerExecutable } from "./command.js";
 import { createLogFormatter, parseProviderUsage } from "./provider-output.js";
 import { detectProviderLimit } from "./provider-limit.js";
 import { redact, verifySignature } from "./security.js";
@@ -58,7 +58,10 @@ export function planningPolicy(policy: SandboxPolicy): SandboxPolicy {
 
 export async function preparePlanningLogin(cmd: string, allowed: string[], home: string, env: NodeJS.ProcessEnv, source = homedir(),
   { codexHome = process.env.CODEX_HOME, writePaths = [] }: { codexHome?: string; writePaths?: string[] } = {}) {
-  const provider = path.basename(renderCommand(cmd, "").executable);
+  const provider = path.basename(providerExecutable(cmd));
+  if (!["claude", "codex", "cursor-agent"].includes(provider)) {
+    throw new Error("Planning could not identify the provider from the command; supported: claude, codex, cursor-agent");
+  }
   // Codex refuses helper binaries anywhere below TMPDIR.
   const tmp = path.join(home, "tmp");
   mkdirSync(tmp, { recursive: true, mode: 0o700 });
@@ -540,6 +543,7 @@ export class SmithyRunner {
       const env = providerEnvironment(process.env, planning ? undefined : {
         token: runCredential.token, apiUrl: this.apiUrl, runId, taskId: task.id, projectId: context.project.id ?? projectKey,
       }, policy.environmentAllow);
+      Object.assign(env, config.env);
       const execute = (command = cmd) => this.execute(command, prompt, cwd, undefined, (stream, chunk) => {
         if (stream === "stdout") stdoutLog.write(chunk); else logOutput(stream, chunk);
       }, controller.signal, env, policy);
@@ -590,7 +594,7 @@ export class SmithyRunner {
           : result.timedOut ? "Provider command exceeded the sandbox runtime limit" : (result.error?.message ?? (result.stderr || `Provider exited with code ${result.code}`));
         if (planning && !result.timedOut) {
           const violation = result.policyViolation;
-          const auth = /not logged in|authentication|unauthorized/i.test(rawReason);
+          const auth = /not logged in|authentication|unauthorized/i.test(rawReason) || /not logged in/i.test(result.stdout);
           // Only runner errors are trusted diagnostics. Provider stderr can contain login JSON.
           const detail = result.error?.message.split(/[\r\n{[]/, 1)[0];
           const cause = detail ? redact(detail).slice(0, 240) : auth ? "Authentication failed"
