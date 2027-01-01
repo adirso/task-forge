@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
@@ -7,7 +8,7 @@ import test from "node:test";
 import { projectUpdateSchema } from "@taskforge/contracts";
 import { buildSandboxInvocation, DEFAULT_SANDBOX_POLICY } from "../src/sandbox.js";
 import { gitSandboxPaths } from "../src/command.js";
-import { removePlanningWorktree, repositoryUrl, taskWorkspace } from "../src/repository.js";
+import { gitFailure, removePlanningWorktree, repositoryUrl, taskWorkspace } from "../src/repository.js";
 import { prepareWorktree } from "../src/worktree.js";
 import { redact } from "../src/security.js";
 
@@ -25,6 +26,14 @@ test("managed URLs allow only network repositories and omit secrets", () => {
     assert.throws(() => repositoryUrl(input), /HTTPS/);
   }
   assert.equal(repositoryUrl("ssh://git@host:2222/team/repo"), "ssh://git@host:2222/team/repo");
+  for (const input of ["git@github.com:owner/repo", "git@github.com:owner/repo.git"]) {
+    const expected = "ssh://git@github.com/owner/repo.git";
+    assert.equal(repositoryUrl(input), expected);
+    assert.equal(projectUpdateSchema.parse({ repoUrl: input }).repoUrl, expected);
+  }
+  for (const invalid of ["git@-host:a/b", "git@host:../repo", "git@host:owner/repo arg"]) {
+    assert.throws(() => repositoryUrl(invalid));
+  }
   const input = "https://user:private@host/team/repo?key=hidden#fragment";
   assert.equal(repositoryUrl(input), "https://host/team/repo");
   assert.equal(projectUpdateSchema.parse({ repoUrl: input }).repoUrl, "https://host/team/repo");
@@ -37,9 +46,13 @@ test("managed clones serialize first use, recover, refresh and preserve worktree
   const remote = path.join(dir, "source");
   const url = "https://example.invalid/source";
   const config = path.join(dir, "gitconfig");
+  const previousHelper = process.env.SMITHY_GIT_PUSH_CREDENTIAL_HELPER;
+  delete process.env.SMITHY_GIT_PUSH_CREDENTIAL_HELPER;
   const old = process.env.GIT_CONFIG_GLOBAL;
   process.env.GIT_CONFIG_GLOBAL = config;
   t.after(async () => {
+    if (previousHelper === undefined) delete process.env.SMITHY_GIT_PUSH_CREDENTIAL_HELPER;
+    else process.env.SMITHY_GIT_PUSH_CREDENTIAL_HELPER = previousHelper;
     if (old === undefined) delete process.env.GIT_CONFIG_GLOBAL;
     else process.env.GIT_CONFIG_GLOBAL = old;
     await rm(dir, { recursive: true, force: true });
@@ -50,10 +63,11 @@ test("managed clones serialize first use, recover, refresh and preserve worktree
   git(dir, "config", "--global", "user.name", "Test");
   const workspace = (id: string, branch: string | null = null, repoUrl = url, plan?: string) =>
     taskWorkspace({ key: "A", repoUrl }, "unused", branch, id, plan, prepareWorktree, root);
-  await assert.rejects(workspace("first"), /non-interactive Git access/);
-  const [lock] = await readdir(root);
-  assert.deepEqual(await readdir(root), [lock]);
-  const repo = path.join(root, lock!.replace(/\.lock$/, ""));
+  await assert.rejects(workspace("first"), /ls-remote failed \[NOT_FOUND\]/);
+  assert.deepEqual(await readdir(root), []);
+  const key = createHash("sha256").update(JSON.stringify(["A", url])).digest("hex");
+  const lock = key + ".lock";
+  const repo = path.join(root, key);
   await mkdir(repo + ".partial");
   await writeFile(repo + ".partial/junk", "interrupted");
   git(dir, "init", "-q", "-b", "main", remote);
@@ -68,8 +82,19 @@ test("managed clones serialize first use, recover, refresh and preserve worktree
   git(remote, "switch", "-qc", "next");
   git(remote, "commit", "-qm", "latest", "--allow-empty");
   git(remote, "branch", "feature");
+  const helper = "!/opt/bin/gh auth git-credential";
+  process.env.SMITHY_GIT_PUSH_CREDENTIAL_HELPER = helper;
+  assert.doesNotMatch(git(first, "config", "--local", "--list"), /credential\./);
   const second = await workspace("second");
   assert.equal(git(second, "rev-parse", "HEAD"), git(remote, "rev-parse", "HEAD"));
+  assert.equal(git(first, "config", "--local", "--get-all", "credential.https://example.invalid.helper"), helper);
+  assert.doesNotMatch(git(second, "config", "--local", "--list"), /pushurl/);
+  git(dir, "config", "--global", "--add", "url." + remote + ".insteadOf", "ssh://git@github.com/owner/repo.git");
+  const ssh = await workspace("ssh", null, "git@github.com:owner/repo");
+  assert.equal(git(ssh, "config", "remote.origin.url"), "ssh://git@github.com/owner/repo.git");
+  assert.equal(git(ssh, "remote", "get-url", "--push", "origin"), "https://github.com/owner/repo.git");
+  assert.equal(git(ssh, "config", "--local", "credential.https://github.com.helper"), helper);
+  assert.equal(await workspace("ssh", null, "ssh://git@github.com/owner/repo.git"), ssh);
   const feature = await workspace("third", "feature");
   assert.equal(git(feature, "branch", "--show-current"), "feature");
   const grants = await gitSandboxPaths(feature);
@@ -93,7 +118,7 @@ test("managed clones serialize first use, recover, refresh and preserve worktree
   await rm(remote, { recursive: true });
   assert.equal(await workspace("first"), first);
   assert.equal(await readFile(path.join(first, "draft"), "utf8"), "unfinished");
-  await assert.rejects(workspace("offline"), /fetch failed/);
+  await assert.rejects(workspace("offline"), /fetch failed \[NOT_FOUND\]/);
 });
 
 test("redaction preserves ordinary links and surrounding syntax", () => {
@@ -121,7 +146,43 @@ test("managed git honors configured SSH commands and disables prompts", async t 
   for (const source of ["configured", "environment"]) {
     if (source === "environment") process.env.GIT_SSH_COMMAND = wrapper + source;
     await assert.rejects(taskWorkspace({ key: "A", repoUrl: "ssh://git@example.invalid/repo" },
-      undefined, null, "task", undefined, prepareWorktree, dir), /clone failed/);
+      undefined, null, "task", undefined, prepareWorktree, dir), /ls-remote failed \[UNKNOWN\]/);
     assert.match(await readFile(path.join(dir, "wrapper.log"), "utf8"), new RegExp(source + " -o BatchMode=yes"));
   }
+});
+
+test("git failures use fixed categories", () => {
+  for (const [stderr, category] of Object.entries({
+    "could not read Username": "AUTHENTICATION",
+    "Permission denied (publickey)": "AUTHENTICATION",
+    "Host key verification failed": "HOST_KEY",
+    "Repository not found": "NOT_FOUND",
+    "Connection timed out": "TIMEOUT",
+    "Could not resolve host": "NETWORK",
+    "unexpected error": "UNKNOWN",
+  })) assert.equal(gitFailure({ stderr }), category);
+  assert.equal(gitFailure({ killed: true }), "TIMEOUT");
+});
+
+test("failed clone after successful preflight removes staging and never echoes the helper", async t => {
+  const dir = await mkdtemp(path.join(tmpdir(), "clone-"));
+  const root = path.join(dir, "clones");
+  const old = process.env;
+  process.env = { ...old, PATH: dir + path.delimiter + old.PATH, GIT_SSH_COMMAND: "ssh",
+    SMITHY_GIT_PUSH_CREDENTIAL_HELPER: "!/private/helper" };
+  t.after(async () => {
+    process.env = old;
+    await rm(dir, { recursive: true, force: true });
+  });
+  await writeFile(path.join(dir, "git"), [
+    "#!/bin/sh", '[ "$1" = ls-remote ] && exit 0', 'mkdir "$5"',
+    'echo "could not read Username $SMITHY_GIT_PUSH_CREDENTIAL_HELPER" >&2', "exit 1",
+  ].join("\n"), { mode: 0o700 });
+  await assert.rejects(taskWorkspace({ key: "A", repoUrl: "https://example.invalid/repo" },
+    undefined, null, "task", undefined, prepareWorktree, root), (error: Error) => {
+    assert.match(error.message, /clone failed \[AUTHENTICATION\].*credential helper/);
+    assert.doesNotMatch(error.message, /private|Username/);
+    return true;
+  });
+  assert.deepEqual(await readdir(root), []);
 });
