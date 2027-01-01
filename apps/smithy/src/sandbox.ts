@@ -187,7 +187,9 @@ export const MAC_BROWSER_RULES: readonly string[] = [
 
 function macProfile(cwd: string, executable: string, policy: SandboxPolicy, extraReadPaths: string[], extraWritePaths: string[], denyWritePaths: string[]) {
   const writePaths = policy.readOnly ? (policy.privateHome ? [policy.privateHome] : []) : withRealPaths([cwd, process.env.TMPDIR ?? "/private/tmp", ...policy.writePaths, ...extraWritePaths]);
-  const readPaths = withRealPaths([cwd, "/System", "/usr", "/bin", "/sbin", "/Library", "/private/etc", "/private/var/db/timezone", path.dirname(executable), ...writePaths, ...policy.readPaths, ...extraReadPaths]);
+  // A recursive /Library grant would also expose the machine Keychain.
+  const libraries = policy.readOnly ? ["/Library/Frameworks", "/Library/Apple/System/Library"] : ["/Library"];
+  const readPaths = withRealPaths([cwd, "/System", "/usr", "/bin", "/sbin", ...libraries, "/private/etc", "/private/var/db/timezone", path.dirname(executable), ...writePaths, ...policy.readPaths, ...extraReadPaths]);
   const deniedWrites = withRealPaths(denyWritePaths);
   const network = policy.networkAllow.length === 0
     ? []

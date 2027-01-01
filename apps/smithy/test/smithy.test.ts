@@ -95,6 +95,10 @@ test("planning stages only the selected provider login in its private home", asy
     const online = await buildSandboxInvocation("codex", [], "/work/task", { ...policy, networkAllow: ["*"], privateHome: home },
       { platform: "darwin", resolveExecutable: async name => "/usr/bin/" + name });
     const rules = online.args.join(" ");
+    for (const compiled of [profile, rules]) {
+      assert.doesNotMatch(compiled, /subpath "\/Library"|Keychains/);
+      assert.match(compiled, /subpath "\/Library\/Frameworks"/);
+    }
     assert.ok(rules.includes('(allow file-read* (literal "/private/var/run/mDNSResponder"))'));
     assert.ok(rules.includes('(allow mach-lookup (global-name "com.apple.trustd"))'));
     assert.doesNotMatch(rules, /SecurityServer|Keychains|\.config\/gh|\.gitconfig|\.ssh|\.netrc|\.git-credentials|\.codex|\.claude/);
