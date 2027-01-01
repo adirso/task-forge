@@ -61,7 +61,7 @@ async function createTask(profiles: Record<string, AgentCapabilityProfile> = {},
   await db.prepare("UPDATE users SET cooldown_until = NULL, cooldown_reason = NULL, capability_profile = NULL").run();
   await db.prepare("UPDATE agent_runs SET status = 'CANCELLED', retry_at = NULL WHERE status IN ('PENDING', 'RUNNING')").run();
   for (const [id, profile] of Object.entries(profiles)) await call("PATCH", `/users/${id}/capabilities`, profile);
-  const { project } = await call("POST", "/projects", { key: `R${String.fromCharCode(65 + projects++)}${randomUUID().slice(0, 4)}`.toUpperCase(), name: `Recovery ${projects}`, description: "", color: "#0052CC", repoUrl });
+  const { project } = await call("POST", "/projects", { key: `R${String.fromCharCode(65 + projects++)}${randomUUID().slice(0, 4)}`.toUpperCase(), name: `Recovery ${projects}`, description: "", color: "#0052CC", repoUrl, localRepoPath: testDir });
   for (const userId of [implementerId, reviewerId, helperId, workerId]) await call("POST", `/projects/${project.id}/members`, { userId, role: "MEMBER" });
   await call("PATCH", `/projects/${project.id}`, { availableStatuses: [...Object.values(workflow), "PENDING_DECISION", "CANCELLED", "DONE"], defaultStatus: "TODO", agentWorkflow: workflow, reviewPolicy: { requireIndependentReview: true, requiredReviewerCount: 1, allowedReviewerAgentIds: [] }, ...settings });
   return newTask(project.id);

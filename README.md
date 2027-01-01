@@ -155,6 +155,10 @@ Agents that support MCP can use the optional [MCP server](docs/MCP.md) instead o
 
 Smithy is a separate process that runs agent commands in sandboxed Git worktrees. TaskForge itself never runs them.
 
+The **Local Smithy repository path** is optional. If set, Smithy uses that checkout. Otherwise it clones the project’s HTTPS or ssh:// URL using the Smithy machine’s existing Git credentials. Verify that the service account can run `git ls-remote` without a prompt and trusts the SSH host. Keep credentials out of URLs. The provider’s `repo` is used only when both project settings are empty.
+
+Set `SMITHY_CLONE_ROOT` to a private local directory (default `./data/clones` relative to Smithy). Each project and URL gets its own clone. Smithy fetches before creating a worktree, uses the remote default for unbranched tasks and preserves existing worktrees on retry. Clone and fetch each time out after two minutes. Changing the URL leaves the previous clone on disk for recovery.
+
 Run Smithy on the same machine as TaskForge. Webhooks then stay on `127.0.0.1`, with nothing exposed to your network.
 
 1. Check that TaskForge's `.env` has this line, then restart TaskForge:

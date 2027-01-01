@@ -19,6 +19,8 @@ export function verifySignature(secret: string, header: string | undefined, body
 
 export function redact(value: string) {
   return value
+    .replace(/((?:https?|ssh):\/\/)[^/\s?#"<>]*@/gi, "$1[REDACTED]@")
+    .replace(/([?&](?:key|access_token|signature|x-amz-signature)=)[^&#\s"'<>)]*/gi, "$1[REDACTED]")
     .replace(/(bearer\s+)[^\s]+/gi, "$1[REDACTED]")
     .replace(/(token|secret|password|api[_-]?key)(\s*[:=]\s*)[^\s,;]+/gi, "$1$2[REDACTED]")
     .replace(/tfr?_[A-Za-z0-9_-]+/g, "tf_[REDACTED]");
