@@ -1,4 +1,6 @@
-import { randomUUID } from "node:crypto";
+import { redact } from "./context-pack-service.js";
+import type { ReviewFeedback } from "@taskforge/contracts";
+import { createHash, randomUUID } from "node:crypto";
 import { DEFAULT_AGENT_WORKFLOW, MAX_REPAIRS, type GateRepair, type RepairKind } from "@taskforge/contracts";
 import { assertAgentBudgetAllows } from "./agent-usage-service.js";
 import type { RequestContext } from "./context.js";
@@ -10,7 +12,7 @@ import { nextAttemptAt } from "./provider-wait.js";
 import type { RepositorySet } from "./repositories.js";
 import { createQueuedRun } from "./run-service.js";
 
-const NONE: GateRepair = { mergeConflict: false, attempts: { CHECKS: 0, CONFLICT: 0 }, latest: null };
+const NONE: GateRepair = { mergeConflict: false, attempts: { CHECKS: 0, CONFLICT: 0, REVIEW: 0 }, latest: null };
 
 /** Required checks as reported for the gate's own commit. */
 const currentChecks = (gate: Pick<TaskGateEntity, "headSha" | "requiredChecks" | "checks">) => gate.checks.filter((check) => check.headSha === gate.headSha && gate.requiredChecks.includes(check.name));
@@ -18,13 +20,14 @@ const currentChecks = (gate: Pick<TaskGateEntity, "headSha" | "requiredChecks" |
 /** The repair history after new evidence. Once a problem is gone, its next occurrence may be repaired again. */
 export function trackRepair(previous: Pick<TaskGateEntity, "headSha" | "repair"> | null, evidence: Pick<TaskGateEntity, "headSha" | "requiredChecks" | "checks">, mergeConflict: boolean | undefined): GateRepair {
   const repair = structuredClone(previous?.repair ?? NONE);
+  repair.attempts.REVIEW ??= 0; // Existing gates predate review repairs.
   // GitHub needs a moment to work out conflicts, and says nothing until then. An older commit's conflict says nothing about a new one.
   if (mergeConflict !== undefined) repair.mergeConflict = mergeConflict;
   else if (previous?.headSha !== evidence.headSha) repair.mergeConflict = false;
   const checks = currentChecks(evidence);
   // A required check that has not reported for this commit is still open, even when it passed on an older one.
   const checksPass = evidence.requiredChecks.length > 0 && evidence.requiredChecks.every((name) => checks.some((check) => check.name === name)) && checks.every((check) => check.status === "PASS");
-  const solved: Record<RepairKind, boolean> = { CHECKS: checksPass, CONFLICT: mergeConflict === false };
+  const solved: Record<Exclude<RepairKind, "REVIEW">, boolean> = { CHECKS: checksPass, CONFLICT: mergeConflict === false };
   for (const kind of ["CHECKS", "CONFLICT"] as const) if (solved[kind]) {
     repair.attempts[kind] = 0;
     if (repair.latest?.kind === kind) repair.latest = null;
@@ -43,14 +46,13 @@ function describeProblem(gate: TaskGateEntity, repair: GateRepair): { kind: Repa
  * Send a pull request that fails its checks or conflicts with its target back to the agent that wrote it.
  * Every new report calls this again, so it only acts while the task waits for review or merging and nobody is working on it.
  */
-export async function repairPullRequest(r: RepositorySet, context: RequestContext, project: ProjectEntity, task: TaskEntity, gate: TaskGateEntity, now: string, newId: () => string = randomUUID): Promise<TaskGateEntity> {
+export async function repairPullRequest(r: RepositorySet, context: RequestContext, project: ProjectEntity, task: TaskEntity, gate: TaskGateEntity, now: string, feedback: ReviewFeedback[] = [], newId: () => string = randomUUID): Promise<TaskGateEntity> {
   const repair = gate.repair;
-  const problem = repair ? describeProblem(gate, repair) : null;
-  if (!repair || !problem || project.archivedAt || task.pullRequestState === "MERGED" || gate.delivery?.status === "MERGED") return gate;
-  const { kind, reason } = problem;
+  if (!repair || task.pullRequestState === "CLOSED" || project.archivedAt || task.pullRequestState === "MERGED" || gate.delivery?.status === "MERGED") return gate;
+  const checks = describeProblem(gate, repair);
+  if (!feedback.length && !checks) return gate;
   const { reviewHandoff, reviewStart, reReview, approved, fixNeeded } = project.agentWorkflow ?? DEFAULT_AGENT_WORKFLOW;
   if (![reviewHandoff, reviewStart, reReview, approved].includes(task.status)) return gate;
-  if (repair.latest?.status === "STOPPED" && repair.latest.kind === kind && repair.latest.headSha === gate.headSha) return gate;
   const runs = (await r.runs.listForTask(task.id)).filter(run => run.kind !== "PLAN");
   if (runs.some((run) => run.status === "PENDING" || run.status === "RUNNING")) return gate;
   // A person who has the task decides for themselves.
@@ -59,6 +61,28 @@ export async function repairPullRequest(r: RepositorySet, context: RequestContex
   const implementerId = gate.implementationAgentId ?? runs.find((run) => run.executedById && ["IMPLEMENTATION", "FIX"].includes(run.kind))?.executedById;
   const implementer = implementerId ? await r.users.findById(implementerId) : null;
   if (implementer?.kind !== "AGENT") return gate;
+
+  // Gate recording locks the task. Stable IDs survive retries, dispositions and head changes.
+  let added = 0;
+  for (const item of feedback) {
+    const hash = createHash("sha256").update(JSON.stringify([task.id, task.pullRequestUrl, item.sourceId])).digest("hex");
+    const id = `${hash.slice(0,8)}-${hash.slice(8,12)}-8${hash.slice(13,16)}-a${hash.slice(17,20)}-${hash.slice(20,32)}`;
+    if (await r.findings.findById(id)) continue;
+    await r.findings.create({
+      id, taskId: task.id, authorId: context.actor.userId, runId: gate.implementationRunId,
+      title: "GitHub change request", severity: "P2", body: redact(item.body.replace(/\b(?:github_pat_[\w]+|Bearer\s+[^\s,;]+)/gi, "[REDACTED]")),
+      filePath: item.filePath ? redact(item.filePath) : null, lineNumber: item.lineNumber,
+      disposition: "FIX_NEEDED", dispositionById: context.actor.userId, dispositionReason: "Changes requested on the pull request",
+      decisionOwnerId: null, dueAt: null, createdAt: now, updatedAt: now,
+    });
+    await r.activity.record({ projectId: project.id, taskId: task.id, actorId: context.actor.userId,
+      action: "task.finding_created", metadata: { findingId: id, severity: "P2" } });
+    added++;
+  }
+  const problem = added ? { kind: "REVIEW" as const, reason: `GitHub reviewers requested changes on ${gate.headSha}. Address the ${added} new findings. ${checks?.reason ?? ""}`.trim() } : checks;
+  if (!problem) return gate;
+  const { kind, reason } = problem;
+  if (repair.latest?.status === "STOPPED" && repair.latest.kind === kind && repair.latest.headSha === gate.headSha) return gate;
 
   const obstacle = await findObstacle(r, project, task, repair.attempts[kind] >= MAX_REPAIRS[kind] ? `it was already repaired ${MAX_REPAIRS[kind]} time${MAX_REPAIRS[kind] === 1 ? "" : "s"} in a row` : null, fixNeeded, implementer.id, implementer.name);
   if (obstacle) {

@@ -57,3 +57,9 @@ API additions:
 - `POST /api/tasks/:taskId/gate/merge` remains human authorization; existing `mergedHeadSha/ById/At` fields denote authorization for compatibility. `delivery.status` and `delivery.confirmedAt` denote actual execution.
 
 GitHub references: [Merge a pull request](https://docs.github.com/en/rest/pulls/pulls#merge-a-pull-request), [Get status checks protection](https://docs.github.com/en/rest/branches/branch-protection#get-status-checks-protection), [Get rules for a branch](https://docs.github.com/en/rest/repos/rules#get-rules-for-a-branch).
+
+### Review feedback
+
+The worker reads change requests on the current PR head using the GitHub reviews and collaborator permission endpoints and GraphQL review threads. Give the installation read access to pull requests and repository metadata. Only reviewers with write access qualify. Set `MERGE_WORKER_ALLOW_BOT_REVIEWS=true` on the worker for the configured TaskForge project to include bot accounts with write access.
+
+The latest decisive review per author supplies its summary and unresolved, current line comments. The worker sends these as gate feedback. TaskForge records each source ID once per task and PR, schedules one delayed review repair for the batch and escalates further requests to a person. A new commit requires fresh approval.

@@ -8,7 +8,7 @@ export const needsSync = (task: { pullRequestUrl: string | null; pullRequestStat
 export type TaskforgeRequest = (path: string, method?: string, body?: unknown) => Promise<any>;
 
 /** One task at a time. GitHub's expected SHA makes retries safe across worker restarts. */
-export async function syncTask(task: MergeTask, github: Pick<GithubClient, "pullRequest" | "evidence" | "merge">, api: TaskforgeRequest) {
+export async function syncTask(task: MergeTask, github: Pick<GithubClient, "pullRequest" | "evidence" | "merge" | "feedback">, api: TaskforgeRequest) {
   const path = `/api/tasks/${task.id}/gate`;
   let gate: TaskGate | null = (await api(path)).gate;
   try {
@@ -21,12 +21,13 @@ export async function syncTask(task: MergeTask, github: Pick<GithubClient, "pull
     }
     if (pr.state !== "open" || pr.draft) return;
     const evidence = await github.evidence(task.pullRequestUrl, pr);
-    const recorded = await api(path, "PUT", evidence);
+    const feedback = await github.feedback(task.pullRequestUrl, pr.head.sha);
+    const recorded = await api(path, "PUT", { ...evidence, feedback });
     // The evidence endpoint also records a task update for a mismatched base.
     if (recorded.gate?.targetBase !== binding.baseRef) return;
     gate = recorded.gate;
     if (!gate || gate.mergedHeadSha !== pr.head.sha || gate.delivery?.status === "FAILED" || gate.delivery?.status === "MERGED") return;
-    if (evidence.mergeConflict || evidence.checks.some((check) => check.status !== "PASS")) return;
+    if (feedback.length || evidence.mergeConflict || evidence.checks.some((check) => check.status !== "PASS")) return;
     // Collecting evidence takes several requests, so re-read the PR identity. GitHub also atomically enforces sha.
     const current = await github.pullRequest(task.pullRequestUrl);
     if (current.head.sha !== binding.headSha || current.base.ref !== binding.baseRef || current.state !== "open" || current.draft) {

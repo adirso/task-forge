@@ -17,7 +17,7 @@ export class TaskGateApplicationService implements TaskGateService {
 
   async get(context: RequestContext, taskId: string) { return this.unitOfWork.run(async (r) => { const task = await r.tasks.findById(taskId); if (!task) throw new NotFoundError("Task"); await this.authorize(r, context, task.projectId); return r.gates.findByTask(taskId); }); }
 
-  async record(context: RequestContext, taskId: string, input: Pick<TaskGateEntity, "headSha" | "requiredChecks" | "checks"> & { requiredArtifactTypes?: AgentArtifactType[]; pullRequestUrl?: string; baseRef?: string; mergeConflict?: boolean }) {
+  async record(context: RequestContext, taskId: string, input: Pick<TaskGateEntity, "headSha" | "requiredChecks" | "checks"> & { requiredArtifactTypes?: AgentArtifactType[]; pullRequestUrl?: string; baseRef?: string; feedback?: import("@taskforge/contracts").ReviewFeedback[]; mergeConflict?: boolean }) {
     return this.unitOfWork.run(async (r) => {
       const task = await this.lockedTask(r, taskId); const project = await this.authorize(r, context, task.projectId);
       if (!(context.actor.role === "ADMIN" || context.actor.userId === project.ownerId || (context.actor.kind === "AGENT" && context.actor.tokenScopes?.includes("task:gate:evidence")))) throw new ForbiddenError("Only the project owner, administrator, or authorized CI agent can record gate evidence");
@@ -57,7 +57,7 @@ export class TaskGateApplicationService implements TaskGateService {
           return { ...saved, targetBase };
         }
       }
-      const result = input.pullRequestUrl && input.baseRef === targetBase ? await repairPullRequest(r, context, project, task, saved, this.now()) : saved;
+      const result = input.pullRequestUrl && input.baseRef === targetBase ? await repairPullRequest(r, context, project, task, saved, this.now(), input.feedback) : saved;
       return { ...result, targetBase };
     });
   }
