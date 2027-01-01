@@ -59,12 +59,18 @@ export function planningPolicy(policy: SandboxPolicy): SandboxPolicy {
 export async function preparePlanningLogin(cmd: string, allowed: string[], home: string, env: NodeJS.ProcessEnv, source = homedir(),
   { codexHome = process.env.CODEX_HOME, writePaths = [] }: { codexHome?: string; writePaths?: string[] } = {}) {
   const provider = path.basename(renderCommand(cmd, "").executable);
-  Object.assign(env, { HOME: home, TMPDIR: home, TMP: home, TEMP: home, CLAUDE_CODE_TMPDIR: home,
+  // Codex refuses helper binaries anywhere below TMPDIR.
+  const tmp = path.join(home, "tmp");
+  mkdirSync(tmp, { recursive: true, mode: 0o700 });
+  Object.assign(env, { HOME: home, TMPDIR: tmp, TMP: tmp, TEMP: tmp, CLAUDE_CODE_TMPDIR: tmp,
     XDG_CONFIG_HOME: home, XDG_CACHE_HOME: home });
   const readLogin = (relative: string, base = source, paths = allowed) => {
     const file = path.resolve(base, relative);
     if (!paths.includes(file) && (path.dirname(file) === source || !paths.includes(path.dirname(file)))) return;
-    if (!lstatSync(file, { throwIfNoEntry: false })?.isFile() || realpathSync(file) !== file) return;
+    if (provider === "codex" && lstatSync(base, { throwIfNoEntry: false })?.isSymbolicLink()) {
+      throw new Error("Set CODEX_HOME to the real login directory and allow that path for planning.");
+    }
+    if (!lstatSync(file, { throwIfNoEntry: false })?.isFile() || realpathSync(file) !== path.join(realpathSync(base), relative)) return;
     try { return JSON.parse(readFileSync(file, "utf8")); }
     catch { throw new Error("Unable to read the permitted planning login. Renew this login outside planning."); }
   };
@@ -80,7 +86,7 @@ export async function preparePlanningLogin(cmd: string, allowed: string[], home:
   if (provider === "codex") {
     env.CODEX_HOME = path.join(home, ".codex");
     mkdirSync(env.CODEX_HOME, { recursive: true, mode: 0o700 });
-    const auth = readLogin("auth.json", codexHome || path.join(source, ".codex"), [...allowed, ...writePaths]);
+    const auth = readLogin("auth.json", path.resolve(codexHome || path.join(source, ".codex")), [...allowed, ...writePaths]);
     if (auth?.OPENAI_API_KEY) stage(".codex/auth.json", { OPENAI_API_KEY: auth.OPENAI_API_KEY });
     else if (auth?.tokens) {
       const { access_token, id_token, account_id } = auth.tokens;
@@ -583,10 +589,19 @@ export class SmithyRunner {
           ? `Provider sandbox policy violation (${result.policyViolation}): ${(result.error?.message ?? result.stderr) || "execution was stopped"}`
           : result.timedOut ? "Provider command exceeded the sandbox runtime limit" : (result.error?.message ?? (result.stderr || `Provider exited with code ${result.code}`));
         if (planning && !result.timedOut) {
-          const cause = /not logged in|authentication|unauthorized/i.test(rawReason)
-            ? "Check the allowed login path and renew the login outside planning."
+          const violation = result.policyViolation;
+          const auth = /not logged in|authentication|unauthorized/i.test(rawReason);
+          // Only runner errors are trusted diagnostics. Provider stderr can contain login JSON.
+          const detail = result.error?.message.split(/[\r\n{[]/, 1)[0];
+          const cause = detail ? redact(detail).slice(0, 240) : auth ? "Authentication failed"
+            : /EPERM|operation not permitted|permission denied/i.test(rawReason) ? "Permission denied"
+            : violation ? "Execution stopped" : `Provider exited with code ${result.code}`;
+          const hint = violation && violation !== "sandbox" ? `Check the sandbox ${violation} limit.`
+            : auth ? "Check the allowed login path and renew the login outside planning."
             : "Check provider installation, sandbox permissions and SMITHY_PLANNING_ROOT.";
-          throw new Error(`Planning provider failed (exit ${result.code}). ${cause}`);
+          const reason = `Planning provider failed${violation ? ` (${violation})` : ""}: ${cause}. ${hint}`;
+          appendLog("system", "lifecycle", reason);
+          throw new Error(reason);
         }
         const reason = /(git|github|gh\b|credential|authentication|permission denied|could not read username|push|pull request)/i.test(rawReason) ? `Provider publication or authentication failed: ${rawReason}` : rawReason;
         appendLog("system", "lifecycle", reason);
