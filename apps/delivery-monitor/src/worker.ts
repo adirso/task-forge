@@ -15,17 +15,13 @@ export async function runSweep(options: MonitorWorkerOptions): Promise<number> {
     const lease = await store.acquireLease(item.runId, ownerId, now.toISOString(), new Date(now.getTime() + config.leaseDurationMs).toISOString());
     if (!lease) { options.onAudit?.("LEASE_UNAVAILABLE", item); continue; }
     let checkpoint: MonitorCheckpoint | null = null;
-    let applying = false;
     try {
       checkpoint = await store.load(item.runId, item.taskId, item.pullRequestUrl);
       if (checkpoint?.nextAttemptAt && Date.parse(checkpoint.nextAttemptAt) > Date.now()) continue;
-      if ((checkpoint?.retryCount ?? 0) >= config.maxRetries && checkpoint?.lastError && !checkpoint.nextAttemptAt) continue;
       options.onAudit?.("SYNC_STARTED", item);
       const result = await options.poll(item, checkpoint);
       if (result.errorCategory) throw Object.assign(new Error("Poll failed"), { category: result.errorCategory });
-      applying = true;
       await options.onResult?.(item, result, checkpoint);
-      applying = false;
       await store.save({ runId: item.runId, taskId: item.taskId, pullRequestUrl: item.pullRequestUrl, cursor: result.cursor ?? checkpoint?.cursor ?? null, etag: result.etag ?? null, lastState: result.state, observedAt: result.observedAt, retryCount: 0, nextAttemptAt: null, lastError: null });
       processed += 1;
       options.onAudit?.("SYNC_COMPLETED", item);
@@ -34,15 +30,13 @@ export async function runSweep(options: MonitorWorkerOptions): Promise<number> {
       options.onError?.(category as Parameters<NonNullable<MonitorWorkerOptions["onError"]>>[0]);
       options.onAudit?.("SYNC_FAILED", item);
       const retryCount = (checkpoint?.retryCount ?? 0) + 1;
-      // Keep retrying failed writes even after a prolonged TaskForge outage.
-      const retry = applying || retryCount < config.maxRetries;
       const delay = Math.min(300_000, 1_000 * 2 ** (retryCount - 1));
       try {
         await store.save({
           runId: item.runId, taskId: item.taskId, pullRequestUrl: item.pullRequestUrl,
           cursor: checkpoint?.cursor ?? null, etag: checkpoint?.etag ?? null,
-          lastState: checkpoint?.lastState ?? null, observedAt: checkpoint?.observedAt ?? null,
-          retryCount, nextAttemptAt: retry ? new Date(Date.now() + delay).toISOString() : null, lastError: category,
+          lastState: checkpoint?.lastState ?? null, observedAt: now.toISOString(),
+          retryCount, nextAttemptAt: new Date(Date.now() + delay).toISOString(), lastError: category,
         });
       } catch { options.onError?.("CHECKPOINT"); }
     } finally { await store.releaseLease(item.runId, ownerId); }

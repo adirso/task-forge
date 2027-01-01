@@ -38,10 +38,13 @@ The monitor validates these destinations before applying a terminal transition.
 Run the continuous worker with `npm run dev:delivery-monitor`. To perform one
 bounded sweep (useful for a cron job or a smoke test), run
 `npm run delivery-monitor:sync`. The safe defaults are a 60-second poll
-interval, a batch of 100 tasks (maximum 500), a 120-second lease, and bounded
-exponential retries (five attempts for GitHub polling by default, with TaskForge writes retried until successful at a maximum backoff of five minutes). Override them with
-`DELIVERY_MONITOR_POLL_INTERVAL_MS`, `DELIVERY_MONITOR_BATCH_SIZE`,
-`DELIVERY_MONITOR_LEASE_DURATION_MS`, and `DELIVERY_MONITOR_MAX_RETRIES`.
+interval, a batch of 100 tasks (maximum 500), and a 120-second lease. Override
+these with `DELIVERY_MONITOR_POLL_INTERVAL_MS`, `DELIVERY_MONITOR_BATCH_SIZE`,
+and `DELIVERY_MONITOR_LEASE_DURATION_MS`. Failed GitHub polls and TaskForge
+writes retry indefinitely with exponential backoff capped at five minutes.
+`DELIVERY_MONITOR_MAX_RETRIES` is accepted for compatibility and no longer
+stops retries. Failed attempts refresh the sweep time while preserving the
+last successful PR state and ETag.
 Set `DELIVERY_MONITOR_ENABLED=false` to disable polling.
 
 Checkpoints are keyed by run, task, and pull-request URL. They retain the last
