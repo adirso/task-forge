@@ -66,6 +66,7 @@ async function configure(file: string): Promise<void> {
       const secret = await promptRequired(rl, "Webhook secret (blank keeps existing)", current?.webhookSecret);
       const token = await promptRequired(rl, "TaskForge API token (blank keeps existing)", current?.apiToken);
       const next: SmithyProviderValues = { ...(current?.model ? { model: current.model } : {}), ...(current?.models ? { models: current.models } : {}), cmd, webhookSecret: secret, apiToken: token };
+      if (current?.env) next.env = current.env;
       if (healthAnswer || current?.healthCmd) next.healthCmd = healthAnswer || current?.healthCmd;
       if (repoAnswer || current?.repo) next.repo = repoAnswer || current?.repo;
       providers[name] = next;

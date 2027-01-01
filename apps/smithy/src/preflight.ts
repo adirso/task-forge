@@ -2,7 +2,7 @@ import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { ProviderConfig, ProviderLabel } from "./config.js";
-import { executeCommand, providerEnvironment, renderCommand, type CommandResult } from "./command.js";
+import { executeCommand, providerEnvironment, providerExecutable, renderCommand, type CommandResult } from "./command.js";
 import { redact } from "./security.js";
 import { DISABLED_SANDBOX_POLICY, playwrightBrowsersPath, type SandboxPolicy } from "./sandbox.js";
 
@@ -32,10 +32,9 @@ function diagnostic(result: CommandResult): { status: ProviderHealthStatus; mess
 export async function checkProvider(provider: ProviderLabel, config: ProviderConfig, execute = executeCommand, now = () => new Date().toISOString(), sandbox: SandboxPolicy = DISABLED_SANDBOX_POLICY): Promise<ProviderHealth> {
   let command: string;
   try {
-    const executable = renderCommand(config.cmd, "").executable;
-    command = config.healthCmd?.trim() || `${executable} --version`;
+    command = config.healthCmd?.trim() || `${providerExecutable(config.cmd)} --version`;
     renderCommand(command, "");
-    const result = await execute(command, "", config.repo || process.cwd(), 10_000, undefined, undefined, providerEnvironment(process.env, undefined, sandbox.environmentAllow), sandbox);
+    const result = await execute(command, "", config.repo || process.cwd(), 10_000, undefined, undefined, { ...providerEnvironment(process.env, undefined, sandbox.environmentAllow), ...config.env }, sandbox);
     if (result.code === 0) return { provider, status: "OK", message: "Provider command is installed and responded successfully.", checkedAt: now() };
     const failure = diagnostic(result);
     return { provider, ...failure, checkedAt: now() };
