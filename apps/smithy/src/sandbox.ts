@@ -215,6 +215,11 @@ function macProfile(cwd: string, executable: string, policy: SandboxPolicy, extr
     ...(writePaths.length ? [`(allow file-write* ${writePaths.map((entry) => `(subpath ${quote(entry)})`).join(" ")})`] : []),
     ...deniedWrites.map((entry) => `(deny file-write* (literal ${quote(entry)}) (subpath ${quote(entry)}))`),
     ...(policy.readOnly ? withRealPaths([path.join(cwd, ".git"), ...extraReadPaths]).map(entry => `(deny file-read* (subpath ${quote(entry)}))`) : []),
+    // Darwin resolver IPC and system certificate evaluation, without user Keychain access.
+    ...(policy.readOnly && network.length ? [
+      '(allow file-read* (literal "/private/var/run/mDNSResponder"))',
+      '(allow mach-lookup (global-name "com.apple.trustd"))',
+    ] : []),
     ...network,
     ...(policy.browser ? MAC_BROWSER_RULES : []),
   ].join(" ");
