@@ -155,9 +155,13 @@ Agents that support MCP can use the optional [MCP server](docs/MCP.md) instead o
 
 Smithy is a separate process that runs agent commands in sandboxed Git worktrees. TaskForge itself never runs them.
 
-The **Local Smithy repository path** is optional. If set, Smithy uses that checkout. Otherwise it clones the project’s HTTPS or ssh:// URL using the Smithy machine’s existing Git credentials. Verify that the service account can run `git ls-remote` without a prompt and trusts the SSH host. Keep credentials out of URLs. The provider’s `repo` is used only when both project settings are empty.
+The **Local Smithy repository path** is optional. If set, Smithy uses that checkout. Otherwise it clones the project’s HTTPS, ssh:// or scp-style URL (`git@host:owner/repo.git`) using the Smithy machine’s existing Git credentials. Verify that the service account can run `git ls-remote` without a prompt and trusts the SSH host. Keep credentials out of URLs. The provider’s `repo` is used only when both project settings are empty.
 
-Set `SMITHY_CLONE_ROOT` to a private local directory (default `./data/clones` relative to Smithy). Each project and URL gets its own clone. Smithy fetches before creating a worktree, uses the remote default for unbranched tasks and preserves existing worktrees on retry. Clone and fetch each time out after two minutes. Changing the URL leaves the previous clone on disk for recovery.
+Set `SMITHY_CLONE_ROOT` to a private local directory (default `./data/clones` relative to Smithy). Each project and URL gets its own clone. Smithy fetches before creating a worktree, uses the remote default for unbranched tasks and preserves existing worktrees on retry. On first use Smithy checks access with `git ls-remote` before cloning. Each remote operation times out after two minutes. Failures report a category and a fix hint without Git output. Changing the URL leaves the previous clone on disk for recovery.
+
+For private GitHub repositories, use `git@github.com:owner/repo.git` and configure SSH access and trusted host keys for the Smithy service account. Smithy clones and fetches on the host. For private HTTPS clones, first configure a host credential helper (for example, run `gh auth login` and `gh auth setup-git` as that account). The clone must succeed before local settings can apply.
+
+For agent pushes, sign in with GitHub CLI and set `SMITHY_GIT_PUSH_CREDENTIAL_HELPER='!/path/to/gh auth git-credential'` in Smithy’s `.env` using the absolute path from `command -v gh`. Restart Smithy. The helper must be executable and authenticated from the sandbox. Keep tokens out of the setting because the command is stored in local Git config. Smithy sets an HTTPS push URL for GitHub SSH clones and a host-specific helper for HTTPS access. HTTPS origins keep their push URL. Existing managed clones are updated on next use. The sandbox needs no access to `~/.ssh`, keeping private keys on the host.
 
 Run Smithy on the same machine as TaskForge. Webhooks then stay on `127.0.0.1`, with nothing exposed to your network.
 
