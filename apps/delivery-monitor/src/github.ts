@@ -1,4 +1,4 @@
-import { mapGithubPullRequestState, parseDeliveryMonitorPullRequestUrl, type PullRequestState } from "@taskforge/contracts";
+import { pullRequestStateSchema, mapGithubPullRequestState, parseDeliveryMonitorPullRequestUrl, type PullRequestState } from "@taskforge/contracts";
 import { createSign } from "node:crypto";
 
 export type GithubPullRequest = { state: "open" | "closed"; merged_at: string | null; draft: boolean; head?: { sha?: string } };
@@ -25,7 +25,7 @@ export async function createGithubInstallationToken(credentials: GithubAppCreden
   return body.token;
 }
 
-export async function fetchGithubPullRequest(url: string, token?: string, fetcher: typeof fetch = fetch, etag?: string | null): Promise<GithubClientResult> {
+export async function fetchGithubPullRequest(url: string, token?: string, fetcher: typeof fetch = fetch, etag?: string | null, lastState?: string | null): Promise<GithubClientResult> {
   const parsed = parseDeliveryMonitorPullRequestUrl(url);
   if (!parsed) throw new GithubMonitorError("INVALID_URL", "Pull-request URL is not a supported GitHub URL");
   const endpoint = `https://api.github.com/repos/${parsed.owner}/${parsed.repository}/pulls/${parsed.number}`;
@@ -36,7 +36,12 @@ export async function fetchGithubPullRequest(url: string, token?: string, fetche
     if (name === "AbortError" || name === "TimeoutError") throw new GithubMonitorError("TIMEOUT", "GitHub API request timed out");
     throw new GithubMonitorError("NETWORK", "GitHub API is unreachable");
   }
-  if (response.status === 304) return { state: "OPEN", headSha: null, etag: response.headers.get("etag") ?? etag ?? null };
+  if (response.status === 304) {
+    const known = pullRequestStateSchema.safeParse(lastState);
+    if (known.success && etag) return { state: known.data, headSha: null, etag: response.headers.get("etag") ?? etag };
+    if (etag) return fetchGithubPullRequest(url, token, fetcher);
+    throw new GithubMonitorError("NETWORK", "Unexpected unconditional GitHub 304");
+  }
   if (response.status === 401) throw new GithubMonitorError("AUTHENTICATION", "GitHub App authentication failed");
   if (response.status === 403) throw new GithubMonitorError("PERMISSION", "GitHub App lacks pull-request read permission");
   if (response.status === 404) throw new GithubMonitorError("NOT_FOUND", "Pull request was not found");

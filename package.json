@@ -1,6 +1,6 @@
 {
   "name": "taskforge",
-  "version": "0.1.75",
+  "version": "0.1.76",
   "private": true,
   "license": "MIT",
   "workspaces": [

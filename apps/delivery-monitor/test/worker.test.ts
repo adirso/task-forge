@@ -1,3 +1,4 @@
+import { applyResult, checkAccess } from "../src/taskforge.js";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { runSweep } from "../src/worker.js";
@@ -65,4 +66,61 @@ test("poll failures persist bounded retry state and recover on a later sweep", a
   await runSweep({ ...base, poll: async () => ({ state: "OPEN", observedAt: new Date().toISOString() }) });
   assert.equal((await db.load(item.runId, item.taskId, item.pullRequestUrl))?.retryCount, 0);
   assert.deepEqual(errors, ["RATE_LIMIT"]);
+});
+
+test("TaskForge failures preserve the validator and retry until the merge is applied", async t => {
+  const db = store();
+  const item = { runId: "run", taskId: "task", pullRequestUrl: "https://github.com/acme/app/pull/1",
+    status: "APPROVED", availableStatuses: ["APPROVED", "DONE", "CANCELLED"] };
+  const load = () => db.load(item.runId, item.taskId, item.pullRequestUrl);
+  const notes: string[] = [];
+  const logs: string[] = [];
+  const patches: unknown[] = [];
+  let status = 401;
+  const original = process.env;
+  process.env = { ...original, TASKFORGE_API_URL: "https://example.invalid", TASKFORGE_TOKEN: "fixture" };
+  t.after(() => { process.env = original; });
+  t.mock.method(console, "error", (line: string) => logs.push(line));
+  t.mock.method(globalThis, "fetch", async (_, init) => {
+    if (init.method === "POST") {
+      notes.push(JSON.parse(init.body).body);
+      return Response.json({});
+    }
+    if (init.method === "PATCH") patches.push(JSON.parse(init.body));
+    return Response.json({ message: "Missing task:update:branch" }, { status });
+  });
+  await assert.rejects(checkAccess(), { category: "AUTHENTICATION" });
+  status = 200;
+  await checkAccess();
+  let state = "OPEN";
+  const sweep = () => runSweep({ store: db, ownerId: "worker",
+    config: { pollIntervalMs: 60000, batchSize: 1, leaseDurationMs: 120000, maxRetries: 2 },
+    list: async () => [item], onResult: applyResult,
+    poll: async () => ({ state, etag: state + "-tag", observedAt: new Date().toISOString() }) });
+  await sweep();
+  await sweep();
+  state = "MERGED";
+  for (const [index, code] of [401, 403, 403].entries()) {
+    status = code;
+    assert.equal(await sweep(), 0);
+    const failed = (await load())!;
+    assert.equal(failed.lastError, code === 401 ? "AUTHENTICATION" : "PERMISSION");
+    assert.equal(failed.retryCount, index + 1);
+    assert.equal(failed.etag, "OPEN-tag");
+    assert.equal(failed.lastState, "OPEN");
+    assert.ok(Date.parse(failed.nextAttemptAt!) > Date.now());
+    assert.equal(await sweep(), 0);
+    await db.save({ ...failed, nextAttemptAt: new Date(0).toISOString() });
+  }
+  assert.ok(logs.some(line => line.includes("PERMISSION") && line.includes("task:update:branch")));
+  status = 200;
+  assert.equal(await sweep(), 1);
+  assert.deepEqual(patches.at(-1), { pullRequestState: "MERGED", status: "DONE" });
+  assert.equal((await load())?.retryCount, 0);
+  assert.equal((await load())?.etag, "MERGED-tag");
+  await sweep();
+  assert.deepEqual(notes.map(note => note.split(": ")[1]), [
+    "GitHub pull request observed as OPEN.", "Synchronization failed (AUTHENTICATION).",
+    "Synchronization failed (PERMISSION).", "GitHub pull request observed as MERGED.",
+  ]);
 });

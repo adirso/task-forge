@@ -21,6 +21,8 @@ GITHUB_INSTALLATION_ID=<installation-id>
 GITHUB_PRIVATE_KEY=<private-key>
 ```
 
+Grant the TaskForge token `task:read`, `task:update:status`, `task:update:notes` and `task:update:branch`.
+
 The GitHub App needs repository **Metadata: read**, **Contents: read**, and
 **Pull requests: read** only. Install it only on repositories that should be
 monitored. Do not put tokens or private keys in source control, updates, or
@@ -37,7 +39,7 @@ Run the continuous worker with `npm run dev:delivery-monitor`. To perform one
 bounded sweep (useful for a cron job or a smoke test), run
 `npm run delivery-monitor:sync`. The safe defaults are a 60-second poll
 interval, a batch of 100 tasks (maximum 500), a 120-second lease, and bounded
-exponential retries (maximum five attempts). Override them with
+exponential retries (five attempts for GitHub polling by default, with TaskForge writes retried until successful at a maximum backoff of five minutes). Override them with
 `DELIVERY_MONITOR_POLL_INTERVAL_MS`, `DELIVERY_MONITOR_BATCH_SIZE`,
 `DELIVERY_MONITOR_LEASE_DURATION_MS`, and `DELIVERY_MONITOR_MAX_RETRIES`.
 Set `DELIVERY_MONITOR_ENABLED=false` to disable polling.
