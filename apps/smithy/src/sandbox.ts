@@ -188,7 +188,7 @@ export const MAC_BROWSER_RULES: readonly string[] = [
 function macProfile(cwd: string, executable: string, policy: SandboxPolicy, extraReadPaths: string[], extraWritePaths: string[], denyWritePaths: string[]) {
   const writePaths = policy.readOnly ? (policy.privateHome ? [policy.privateHome] : []) : withRealPaths([cwd, process.env.TMPDIR ?? "/private/tmp", ...policy.writePaths, ...extraWritePaths]);
   // A recursive /Library grant would also expose the machine Keychain.
-  const libraries = policy.readOnly ? ["/Library/Frameworks", "/Library/Apple/System/Library"] : ["/Library"];
+  const libraries = policy.readOnly ? ["/Library/Frameworks", "/Library/Apple/System/Library", "/Library/Developer/CommandLineTools"] : ["/Library"];
   const readPaths = withRealPaths([cwd, "/System", "/usr", "/bin", "/sbin", ...libraries, "/private/etc", "/private/var/db/timezone", path.dirname(executable), ...writePaths, ...policy.readPaths, ...extraReadPaths]);
   const deniedWrites = withRealPaths(denyWritePaths);
   const network = policy.networkAllow.length === 0
@@ -219,7 +219,7 @@ function macProfile(cwd: string, executable: string, policy: SandboxPolicy, extr
     ...(policy.readOnly ? withRealPaths([path.join(cwd, ".git"), ...extraReadPaths]).map(entry => `(deny file-read* (subpath ${quote(entry)}))`) : []),
     // Darwin resolver IPC and system certificate evaluation, without user Keychain access.
     ...(policy.readOnly && network.length ? [
-      '(allow file-read* (literal "/private/var/run/mDNSResponder"))',
+      ...(policy.networkAllow[0] === "*" ? [] : ['(allow network-outbound (literal "/private/var/run/mDNSResponder"))']),
       '(allow mach-lookup (global-name "com.apple.trustd"))',
     ] : []),
     ...network,

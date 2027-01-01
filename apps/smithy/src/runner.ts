@@ -9,8 +9,8 @@ import { createHash } from "node:crypto";
 import { promisify } from "node:util";
 import type { ProviderConfig, ProviderLabel } from "./config.js";
 import { ApiClient } from "./api.js";
-import { executeCommand, providerEnvironment, renderCommand } from "./command.js";
-import { createLogFormatter, parseProviderUsage } from "./provider-output.js";
+import { executeCommand, providerEnvironment, providerExecutable } from "./command.js";
+import { createLogFormatter, isObject, parseEvents, parseProviderUsage } from "./provider-output.js";
 import { detectProviderLimit } from "./provider-limit.js";
 import { redact, verifySignature } from "./security.js";
 import type { JobStore } from "./store.js";
@@ -58,7 +58,10 @@ export function planningPolicy(policy: SandboxPolicy): SandboxPolicy {
 
 export async function preparePlanningLogin(cmd: string, allowed: string[], home: string, env: NodeJS.ProcessEnv, source = homedir(),
   { codexHome = process.env.CODEX_HOME, writePaths = [] }: { codexHome?: string; writePaths?: string[] } = {}) {
-  const provider = path.basename(renderCommand(cmd, "").executable);
+  const provider = path.basename(providerExecutable(cmd));
+  if (!["claude", "codex", "cursor-agent"].includes(provider)) {
+    throw new Error("Planning could not identify the provider from the command; supported: claude, codex, cursor-agent");
+  }
   // Codex refuses helper binaries anywhere below TMPDIR.
   const tmp = path.join(home, "tmp");
   mkdirSync(tmp, { recursive: true, mode: 0o700 });
@@ -230,6 +233,26 @@ const artifactData = (value: unknown) => Buffer.from(JSON.stringify(value)).toSt
 function selectModel(config: ProviderConfig, requested: string | null): { cmd: string; model: string | undefined } {
   if (requested && config.models && Object.hasOwn(config.models, requested)) return { cmd: config.models[requested]!, model: requested };
   return { cmd: config.cmd, model: config.model };
+}
+
+function planningFailure(stdout: string, stderr: string) {
+  // Command output may contain arbitrary repository text. Only inspect provider errors in JSON streams.
+  const events = stdout.split(/\r?\n/).flatMap(parseEvents);
+  const errors: string[] = [];
+  for (const event of events) {
+    if (event.type === "result" && event.is_error === true) {
+      errors.push(event.api_error_status === 401 ? "HTTP 401" : String(event.result ?? ""));
+    } else if (event.type === "turn.failed" || event.type === "error") {
+      const error = isObject(event.error) ? event.error : event;
+      errors.push(String(error.message ?? error.type ?? ""));
+    }
+  }
+  const diagnostics = errors.at(-1) || (events.length ? stderr : stderr + "\n" + stdout);
+  for (const line of diagnostics.split(/\r?\n/).reverse()) {
+    if (/\bnot logged in\b|\b401 unauthorized\b|\b(?:http(?:\/\d(?:\.\d)?)?|status(?: code)?|api error|api_error_status)[" :\s=]+401\b|\bauthentication_error\b|invalid api key|please run \/login\b/i.test(line)) return "auth";
+    if (/connection (?:failed|error)|unable to connect to api|connectionrefused|error sending request|workspace routing discovery failed|dns (?:error|failure|lookup failed)|failed to lookup address|network is unreachable|econn(?:reset|refused)|enotfound|etimedout|eai_again|(?:tls|ssl) (?:error|handshake failed)|certificate (?:verify failed|validation failed)|invalid peer certificate/i.test(line)) return "network";
+  }
+  return undefined;
 }
 
 export class SmithyRunner {
@@ -545,6 +568,7 @@ export class SmithyRunner {
       const env = providerEnvironment(process.env, planning ? undefined : {
         token: runCredential.token, apiUrl: this.apiUrl, runId, taskId: task.id, projectId: context.project.id ?? projectKey,
       }, policy.environmentAllow);
+      Object.assign(env, config.env);
       const execute = (command = cmd) => this.execute(command, prompt, cwd, undefined, (stream, chunk) => {
         if (planning) return;
         if (stream === "stdout") stdoutLog.write(chunk); else logOutput(stream, chunk);
@@ -596,9 +620,9 @@ export class SmithyRunner {
           : result.timedOut ? "Provider command exceeded the sandbox runtime limit" : (result.error?.message ?? (result.stderr || `Provider exited with code ${result.code}`));
         if (planning && !result.timedOut) {
           const violation = result.policyViolation;
-          const signals = rawReason + "\n" + result.stdout;
-          const network = /connection failed|error sending request|workspace routing discovery failed|dns (?:error|failure|lookup failed)|failed to lookup address|network is unreachable|econn(?:reset|refused)|enotfound|etimedout|eai_again|(?:tls|ssl) (?:error|handshake failed)|certificate (?:verify failed|validation failed)|invalid peer certificate/i.test(signals);
-          const auth = !network && /\bnot logged in\b|\b401 unauthorized\b|\b(?:http(?:\/\d(?:\.\d)?)?|status(?: code)?|api_error_status)[" :\s=]+401\b/i.test(signals);
+          const failure = planningFailure(result.stdout, result.stderr);
+          const network = failure === "network";
+          const auth = failure === "auth";
           // Only runner errors are trusted diagnostics. Provider stderr can contain login JSON.
           const detail = result.error?.message.split(/[\r\n{[]/, 1)[0];
           const cause = detail ? redact(detail).slice(0, 240)

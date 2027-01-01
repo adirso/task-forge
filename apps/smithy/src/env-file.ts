@@ -6,6 +6,7 @@ export interface SmithyProviderValues {
   cmd: string;
   model?: string;
   models?: Record<string, string>;
+  env?: Record<string, string>;
   healthCmd?: string;
   webhookSecret: string;
   apiToken: string;
