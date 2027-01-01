@@ -49,12 +49,21 @@ The last column is the token permission each tool needs. A token without a permi
 | --- | --- | --- |
 | `list_projects` | List the agent's projects | None |
 | `get_context` | Read a project's settings, or one task with its recent updates | None |
+| `list_phases` | List phase IDs, numbers, goals, active flags and task counts | None |
+| `create_phase` | Create an inactive phase with `project`, `goal` and optional `number` | `phase:manage` |
+| `update_phase` | Change the `goal`, `number` or both for a `phaseId` | `phase:manage` |
 | `list_tasks` | List and filter a project's tasks | None |
 | `claim_next_task` | Claim the next ready, unassigned task | `task:claim` |
 | `create_task` | Create a task | `task:create` |
 | `update_task` | Change a task's fields | `task:update:status` for the status, `task:update:branch` for branch and pull request fields, `task:update:meta` for the rest |
 | `set_dependencies` | Replace the tasks that must finish first | `task:update:meta` |
 | `post_update` | Post a note to the task's timeline | `task:update:notes` |
+
+## Planning a phase
+
+Call `create_phase` with `{"project":"TF","goal":"Ship the importer"}`. The API uses the next number after the highest existing number, falling back to the first free number if 10000 is taken. Pass the returned `phase.id` as `phaseId` to each `create_task` call. Use `list_phases` to check the counts.
+
+Only the project owner or an administrator can start a phase. No MCP tool can activate one.
 
 ## Errors
 
