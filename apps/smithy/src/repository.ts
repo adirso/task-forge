@@ -44,9 +44,9 @@ const hints = {
 
 export function gitFailure(error: { killed?: boolean; stderr?: string; code?: string | number }) {
   const message = error.stderr ?? "";
-  if (error.killed || error.code === "ETIMEDOUT" || /timed out|timeout/i.test(message)) return "TIMEOUT";
+  if (error.killed || error.code === "ETIMEDOUT" || /timed out|connection timeout|timeout was reached/i.test(message)) return "TIMEOUT";
   if (/host key verification failed|host identification has changed/i.test(message)) return "HOST_KEY";
-  if (/could not read (username|password)|authentication failed|permission denied \(publickey|invalid username|returned error: 40[13]/i.test(message)) return "AUTHENTICATION";
+  if (/could not read (username|password)|authentication failed|permission denied \([^)\r\n]*\bpublickey\b|invalid username|returned error: 40[13]/i.test(message)) return "AUTHENTICATION";
   if (/repository .*not found|returned error: 404|does not appear to be a git repository/i.test(message)) return "NOT_FOUND";
   if (/could not resolve|failed to connect|connection (refused|reset)|network is unreachable|no route to host/i.test(message)) return "NETWORK";
   return "UNKNOWN";
@@ -66,7 +66,8 @@ async function configurePush(repo: string, url: URL) {
   const host = ssh ? "github.com" : url.host;
   await git(repo, "config", "--local", "--replace-all", "credential.https://" + host + ".helper", helper);
   if (ssh) {
-    const target = "https://" + host + url.pathname + (url.pathname.endsWith(".git") ? "" : ".git");
+    const pathname = url.pathname.replace(/\/+$/, "");
+    const target = "https://" + host + pathname + (pathname.endsWith(".git") ? "" : ".git");
     await git(repo, "config", "--local", "--replace-all", "remote.origin.pushurl", target);
   }
 }

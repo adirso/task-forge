@@ -94,6 +94,13 @@ test("managed clones serialize first use, recover, refresh and preserve worktree
   assert.equal(git(ssh, "config", "remote.origin.url"), "ssh://git@github.com/owner/repo.git");
   assert.equal(git(ssh, "remote", "get-url", "--push", "origin"), "https://github.com/owner/repo.git");
   assert.equal(git(ssh, "config", "--local", "credential.https://github.com.helper"), helper);
+  for (const suffix of ["repo/", "repo.git/"]) {
+    const origin = "ssh://git@github.com/owner/" + suffix;
+    git(dir, "config", "--global", "--add", "url." + remote + ".insteadOf", origin);
+    const clone = await workspace("slash", null, origin);
+    assert.equal(git(clone, "config", "remote.origin.url"), origin);
+    assert.equal(git(clone, "config", "remote.origin.pushurl"), "https://github.com/owner/repo.git");
+  }
   assert.equal(await workspace("ssh", null, "ssh://git@github.com/owner/repo.git"), ssh);
   const feature = await workspace("third", "feature");
   assert.equal(git(feature, "branch", "--show-current"), "feature");
@@ -155,6 +162,8 @@ test("git failures use fixed categories", () => {
   for (const [stderr, category] of Object.entries({
     "could not read Username": "AUTHENTICATION",
     "Permission denied (publickey)": "AUTHENTICATION",
+    "Permission denied (keyboard-interactive,publickey)": "AUTHENTICATION",
+    "fatal: repository 'https://example.invalid/timeout-lib.git/' not found": "NOT_FOUND",
     "Host key verification failed": "HOST_KEY",
     "Repository not found": "NOT_FOUND",
     "Connection timed out": "TIMEOUT",
