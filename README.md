@@ -202,6 +202,12 @@ Leave a task's branch empty unless that branch already exists; the agent creates
 
 Once your agents run, [One Above All](docs/ONE_ABOVE_ALL.md) can hand out the work: it starts Backlog tasks in the active phase and moves them between your implementer and reviewer.
 
+## Delivery Monitor
+
+Run `npm run dev:delivery-monitor` with `TASKFORGE_API_URL` (server origin), `TASKFORGE_PROJECT_ID` and `TASKFORGE_TOKEN`. Grant the token `task:read`, `task:update:status`, `task:update:notes` and `task:update:branch`. The branch permission covers PR state updates. Startup checks project access with a read. Write permissions are checked when used.
+
+Provide `GITHUB_TOKEN` with PR read access or set `GITHUB_APP_ID`, `GITHUB_INSTALLATION_ID` and `GITHUB_PRIVATE_KEY`. See the [operator runbook](docs/DELIVERY_MONITOR_RUNBOOK.md) for database and polling settings.
+
 ## 🧾 Good to know
 
 - 💸 **Free and open source.** MIT licensed.
