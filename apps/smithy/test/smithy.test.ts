@@ -97,7 +97,7 @@ test("planning stages only the selected provider login in its private home", asy
   const source = await mkdtemp(path.join(realpathSync(tmpdir()), "login-"));
   try {
     const home = path.join(source, "private");
-    const allowed = [".claude.json", ".claude", ".codex", ".config/gh", ".gitconfig", ".ssh", ".netrc", ".git-credentials"]
+    const allowed = [".claude.json", ".claude", ".codex", ".config/gh", ".gitconfig", ".ssh", ".netrc", ".git-credentials", "Library/Keychains"]
       .map(name => path.join(source, name));
     for (const relative of [".claude.json", ".claude/settings.json", ".codex/auth.json", ".config/gh/hosts.yml", ".gitconfig"]) {
       const file = path.join(source, relative);
@@ -110,13 +110,16 @@ test("planning stages only the selected provider login in its private home", asy
       { platform: "darwin", resolveExecutable: async name => "/usr/bin/" + name });
     const profile = invocation.args.join(" ");
     assert.ok(profile.includes(home));
-    assert.doesNotMatch(profile, /SecurityServer|\.config\/gh|\.gitconfig|\.ssh|\.netrc|\.git-credentials/);
+    assert.doesNotMatch(profile, /\.config\/gh|\.gitconfig|\.ssh|\.netrc|\.git-credentials/);
     assert.doesNotMatch(profile, /mDNSResponder|"com.apple.trustd"/);
     const online = await buildSandboxInvocation("codex", [], "/work/task", { ...policy, networkAllow: ["*"], privateHome: home },
       { platform: "darwin", resolveExecutable: async name => "/usr/bin/" + name });
     const rules = online.args.join(" ");
     for (const compiled of [profile, rules]) {
-      assert.doesNotMatch(compiled, /subpath "\/Library"|Keychains/);
+      // Codex needs SecurityServer for HTTPS trust evaluation. The lookup grants no Keychain file reads.
+      assert.ok(compiled.includes('(allow mach-lookup (global-name "com.apple.SecurityServer"))'));
+      assert.ok(!compiled.includes(path.join(source, "Library/Keychains")));
+      assert.doesNotMatch(compiled, /subpath "\/Library"|\/Library\/Keychains/);
       assert.match(compiled, /subpath "\/Library\/Frameworks"/);
     }
     assert.doesNotMatch(rules, /mDNSResponder/);
@@ -125,7 +128,7 @@ test("planning stages only the selected provider login in its private home", asy
     assert.ok(restricted.args.join(" ").includes('(allow network-outbound (literal "/private/var/run/mDNSResponder"))'));
     assert.ok(rules.includes('(subpath "/Library/Developer/CommandLineTools")'));
     assert.ok(rules.includes('(allow mach-lookup (global-name "com.apple.trustd"))'));
-    assert.doesNotMatch(rules, /SecurityServer|Keychains|\.config\/gh|\.gitconfig|\.ssh|\.netrc|\.git-credentials|\.codex|\.claude/);
+    assert.doesNotMatch(rules, /\.config\/gh|\.gitconfig|\.ssh|\.netrc|\.git-credentials|\.codex|\.claude/);
     assert.deepEqual(rules.match(/allow file-write\* \(subpath "[^"]+"/g), ['allow file-write* (subpath "' + home + '"']);
     const config = { oauthAccount: { accountUuid: "fixture" }, hasCompletedOnboarding: true };
     const mcpServers = { github: { headers: { Authorization: "excluded" } } };
