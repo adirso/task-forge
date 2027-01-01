@@ -97,14 +97,14 @@ test("planning stages only the selected provider login in its private home", asy
   const source = await mkdtemp(path.join(realpathSync(tmpdir()), "login-"));
   try {
     const home = path.join(source, "private");
-    const allowed = [".claude.json", ".claude", ".codex", ".config/gh", ".gitconfig", ".ssh", ".netrc", ".git-credentials", "Library/Keychains"]
+    const allowed = [".claude.json", ".claude", ".codex", ".config/gh", ".gitconfig", ".ssh", ".netrc", ".git-credentials"]
       .map(name => path.join(source, name));
     for (const relative of [".claude.json", ".claude/settings.json", ".codex/auth.json", ".config/gh/hosts.yml", ".gitconfig"]) {
       const file = path.join(source, relative);
       await mkdir(path.dirname(file), { recursive: true });
       await writeFile(file, "fixture");
     }
-    const policy = planningPolicy({ ...DEFAULT_SANDBOX_POLICY, readPaths: allowed });
+    const policy = planningPolicy({ ...DEFAULT_SANDBOX_POLICY, readPaths: [...allowed, path.join(source, "Library/Keychains"), "/Library/Keychains"] });
     assert.deepEqual(policy.readPaths, []);
     const invocation = await buildSandboxInvocation("claude", [], "/work/task", { ...policy, privateHome: home },
       { platform: "darwin", resolveExecutable: async name => "/usr/bin/" + name });
@@ -138,7 +138,7 @@ test("planning stages only the selected provider login in its private home", asy
     const env: NodeJS.ProcessEnv = {};
     assert.match(await preparePlanningLogin("env GIT_AUTHOR_NAME=test GIT_AUTHOR_EMAIL=x@example.org claude -p {prompt}", allowed, home, env, source) ?? "", /--strict-mcp-config/);
     assert.deepEqual(JSON.parse(await readFile(path.join(home, ".claude.json"), "utf8")), config);
-    assert.equal(env.CLAUDE_CODE_OAUTH_TOKEN, "fixture");
+    assert.ok(env.CLAUDE_CODE_OAUTH_TOKEN === "fixture");
     for (const key of ["HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME"]) {
       assert.equal(env[key], home);
     }
