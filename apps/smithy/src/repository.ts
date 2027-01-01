@@ -44,7 +44,7 @@ const hints = {
 
 export function gitFailure(error: { killed?: boolean; stderr?: string; code?: string | number }) {
   const message = error.stderr ?? "";
-  if (error.killed || error.code === "ETIMEDOUT" || /timed out|connection timeout|timeout was reached/i.test(message)) return "TIMEOUT";
+  if (error.killed || error.code === "ETIMEDOUT" || /timed out|connection timeout|timeout was reached|^timeout, server .* not responding/im.test(message)) return "TIMEOUT";
   if (/host key verification failed|host identification has changed/i.test(message)) return "HOST_KEY";
   if (/could not read (username|password)|authentication failed|permission denied \([^)\r\n]*\bpublickey\b|invalid username|returned error: 40[13]/i.test(message)) return "AUTHENTICATION";
   if (/repository .*not found|returned error: 404|does not appear to be a git repository/i.test(message)) return "NOT_FOUND";
@@ -64,7 +64,14 @@ async function configurePush(repo: string, url: URL) {
     throw new Error("Invalid SMITHY_GIT_PUSH_CREDENTIAL_HELPER. Use a credential helper executable or !gh auth git-credential.");
   }
   const host = ssh ? "github.com" : url.host;
-  await git(repo, "config", "--local", "--replace-all", "credential.https://" + host + ".helper", helper);
+  const key = "credential.https://" + host + ".helper";
+  if (host === "github.com") {
+    // Reset inherited helpers so keychains cannot cache or replay expiring GitHub credentials.
+    await git(repo, "config", "--local", "--replace-all", key, "");
+    await git(repo, "config", "--local", "--add", key, helper);
+  } else {
+    await git(repo, "config", "--local", "--replace-all", key, helper);
+  }
   if (ssh) {
     const pathname = url.pathname.replace(/\/+$/, "");
     const target = "https://" + host + pathname + (pathname.endsWith(".git") ? "" : ".git");

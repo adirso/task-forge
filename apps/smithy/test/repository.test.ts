@@ -90,10 +90,19 @@ test("managed clones serialize first use, recover, refresh and preserve worktree
   assert.equal(git(first, "config", "--local", "--get-all", "credential.https://example.invalid.helper"), helper);
   assert.doesNotMatch(git(second, "config", "--local", "--list"), /pushurl/);
   git(dir, "config", "--global", "--add", "url." + remote + ".insteadOf", "ssh://git@github.com/owner/repo.git");
+  const cacheLog = path.join(dir, "cache-log");
+  git(dir, "config", "--global", "credential.helper", "");
+  git(dir, "config", "--global", "--add", "credential.helper",
+    '!f() { echo "$1" >> "' + cacheLog + '"; echo username=cached; echo password=stale; }; f');
+  const current = path.join(dir, "current");
+  await writeFile(current, '#!/bin/sh\nif test "$1" = get; then echo username=current; echo password=fresh; fi\n', { mode: 0o700 });
+  process.env.SMITHY_GIT_PUSH_CREDENTIAL_HELPER = current;
   const ssh = await workspace("ssh", null, "git@github.com:owner/repo");
   assert.equal(git(ssh, "config", "remote.origin.url"), "ssh://git@github.com/owner/repo.git");
   assert.equal(git(ssh, "remote", "get-url", "--push", "origin"), "https://github.com/owner/repo.git");
-  assert.equal(git(ssh, "config", "--local", "credential.https://github.com.helper"), helper);
+  const helpers = () => execFileSync("git", ["config", "--local", "--get-all", "credential.https://github.com.helper"],
+    { cwd: ssh, encoding: "utf8" });
+  assert.equal(helpers(), "\n" + current + "\n");
   for (const suffix of ["repo/", "repo.git/"]) {
     const origin = "ssh://git@github.com/owner/" + suffix;
     git(dir, "config", "--global", "--add", "url." + remote + ".insteadOf", origin);
@@ -102,6 +111,14 @@ test("managed clones serialize first use, recover, refresh and preserve worktree
     assert.equal(git(clone, "config", "remote.origin.pushurl"), "https://github.com/owner/repo.git");
   }
   assert.equal(await workspace("ssh", null, "ssh://git@github.com/owner/repo.git"), ssh);
+  assert.equal(helpers(), "\n" + current + "\n");
+  const filled = execFileSync("git", ["credential", "fill"], {
+    cwd: ssh, input: "protocol=https\nhost=github.com\n\n", encoding: "utf8",
+  });
+  assert.match(filled, /^username=current$/m);
+  execFileSync("git", ["credential", "approve"], { cwd: ssh, input: filled });
+  await assert.rejects(readFile(cacheLog), { code: "ENOENT" });
+  process.env.SMITHY_GIT_PUSH_CREDENTIAL_HELPER = helper;
   const feature = await workspace("third", "feature");
   assert.equal(git(feature, "branch", "--show-current"), "feature");
   const grants = await gitSandboxPaths(feature);
@@ -163,6 +180,7 @@ test("git failures use fixed categories", () => {
     "could not read Username": "AUTHENTICATION",
     "Permission denied (publickey)": "AUTHENTICATION",
     "Permission denied (keyboard-interactive,publickey)": "AUTHENTICATION",
+    "Timeout, server example.invalid not responding.": "TIMEOUT",
     "fatal: repository 'https://example.invalid/timeout-lib.git/' not found": "NOT_FOUND",
     "Host key verification failed": "HOST_KEY",
     "Repository not found": "NOT_FOUND",
