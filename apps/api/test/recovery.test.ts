@@ -505,3 +505,22 @@ test("review feedback is redacted, deduplicated across restarts and capped", asy
   assert.equal((await getGate(task.id)).repair!.latest!.status, "STOPPED");
   assert.equal((await getRuns(task.id)).filter(run => run.kind === "FIX").length, 1);
 });
+
+test("a change request during a checks fix survives the push and schedules one review fix", async () => {
+  const { task, smithy } = await authorizedTask(async () => {
+    await report(task.id, { ...evidence(sha("a"), "FAIL"), feedback });
+    await handOver(task.id, implementerId, sha("b"), "RE_REVIEW");
+    return succeed;
+  });
+  const feedback = [{ sourceId: "file", body: "Update exports", filePath: "src/index.ts", lineNumber: null }];
+  await report(task.id, evidence(sha("a"), "FAIL"));
+  await passTime();
+  assert.equal(await smithy.deliver(), 1);
+  const next = { ...evidence(sha("b"), "PASS"), feedback };
+  await report(task.id, next);
+  await report(task.id, next);
+  await expectScheduled(task.id, smithy, 5, /1 new findings/);
+  assert.equal((await getRuns(task.id)).filter(run => run.repairKind === "REVIEW").length, 1);
+  const { findings } = await call("GET", `/tasks/${task.id}/findings`);
+  assert.deepEqual(findings.map((f: any) => [f.filePath, f.lineNumber]), [["src/index.ts", null]]);
+});

@@ -60,6 +60,6 @@ GitHub references: [Merge a pull request](https://docs.github.com/en/rest/pulls/
 
 ### Review feedback
 
-The worker reads change requests on the current PR head using the GitHub reviews and collaborator permission endpoints and GraphQL review threads. Give the installation read access to pull requests and repository metadata. Only reviewers with write access qualify. Set `MERGE_WORKER_ALLOW_BOT_REVIEWS=true` on the worker for the configured TaskForge project to include bot accounts with write access.
+The worker reads change requests across PR head changes using the GitHub reviews and collaborator permission endpoints and GraphQL review threads. Give the installation read access to pull requests and repository metadata. Human reviewers need write access. Bots are ignored by default. On the worker for this project, set `MERGE_WORKER_ALLOW_BOT_REVIEWS=example-app[bot],second-app[bot]` to trust those exact GitHub App bots without collaborator permission. The legacy value `true` still requires write permission.
 
-The latest decisive review per author supplies its summary and unresolved, current line comments. The worker sends these as gate feedback. TaskForge records each source ID once per task and PR, schedules one delayed review repair for the batch and escalates further requests to a person. A new commit requires fresh approval.
+The latest decisive review per author supplies its summary and unresolved, current line and file comments. The worker sends these as gate feedback. TaskForge records each source ID once per task and PR, schedules one delayed review repair for the batch and escalates further requests to a person. A new commit requires fresh approval.

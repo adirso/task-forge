@@ -10,8 +10,10 @@ export class GithubError extends Error {
   constructor(readonly status: number) { super(`GitHub request failed (${status})`); }
 }
 
+const loginKey = (login: string) => login.toLowerCase().replace(/\[bot\]$/, "");
+
 export class GithubClient {
-  constructor(private readonly token: string | (() => Promise<string>), private readonly fetcher: typeof fetch = fetch, private readonly allowBots = false) {}
+  constructor(private readonly token: string | (() => Promise<string>), private readonly fetcher: typeof fetch = fetch, private readonly botReviews: string = "") {}
   private async request(path: string, init: RequestInit = {}, allowMissing = false): Promise<any> {
     const token = typeof this.token === "string" ? this.token : await this.token();
     const response = await this.fetcher(`https://api.github.com${path}`, { ...init, signal: AbortSignal.timeout(30_000), redirect: "error", headers: { accept: "application/vnd.github+json", authorization: `Bearer ${token}`, "content-type": "application/json", "X-GitHub-Api-Version": "2022-11-28" } });
@@ -51,12 +53,18 @@ export class GithubClient {
     const accepted = new Map<string, string>();
     const feedback: ReviewFeedback[] = [];
     for (const [login, review] of latest) {
-      if (review.state !== "CHANGES_REQUESTED" || review.commit_id !== head || !review.node_id) continue;
+      if (review.state !== "CHANGES_REQUESTED" || !review.node_id) continue;
       const bot = review.user.type === "Bot" || /\[bot\]$/i.test(login);
-      if (bot ? !this.allowBots : review.user.type !== "User") continue;
-      const access = await this.request(`${repo}/collaborators/${encodeURIComponent(login)}/permission`, {}, true);
-      if (!["admin", "maintain", "write"].includes(access?.permission)) continue;
-      accepted.set(review.node_id, login);
+      // App bots have no collaborator permission. Only explicitly trusted bots bypass it.
+      const trusted = bot && this.botReviews.split(",").some(entry =>
+        /\[bot\]$/i.test(entry.trim()) && loginKey(entry.trim()) === loginKey(login));
+      if (!trusted) {
+        if (bot ? this.botReviews !== "true" : review.user.type !== "User") continue;
+        const access = await this.request(`${repo}/collaborators/${encodeURIComponent(login)}/permission`, {}, true);
+        if (!["admin", "maintain", "write"].includes(access?.permission)) continue;
+      }
+      // Re-poll outstanding requests across pushes, including while a repair is busy.
+      accepted.set(review.node_id, loginKey(login));
       if (review.body?.trim()) feedback.push({ sourceId: review.node_id, body: review.body, filePath: null, lineNumber: null });
     }
     if (!accepted.size) return [];
@@ -79,9 +87,9 @@ export class GithubClient {
       if (result.errors?.length || pr?.headRefOid !== head) throw new Error("Cannot verify review threads for this head");
       const threads = pr.reviewThreads;
       for (const thread of threads.nodes) {
-        if (thread.isResolved !== false || thread.isOutdated !== false || !thread.line) continue;
+        if (thread.isResolved !== false || thread.isOutdated !== false) continue;
         const comment = thread.comments.nodes[0];
-        if (!comment?.author || accepted.get(comment.pullRequestReview?.id) !== comment.author.login || !comment.body?.trim()) continue;
+        if (!comment?.author?.login || accepted.get(comment.pullRequestReview?.id) !== loginKey(comment.author.login) || !comment.body?.trim()) continue;
         feedback.push({ sourceId: comment.id, body: comment.body, filePath: thread.path, lineNumber: thread.line });
       }
       if (!threads.pageInfo.hasNextPage) return feedback;

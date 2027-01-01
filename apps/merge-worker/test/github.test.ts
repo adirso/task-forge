@@ -68,21 +68,24 @@ for (const [state, expected] of [
 
 test("only current change requests from writers contribute unresolved line comments", async () => {
   const review = (login: string, type = "User") => ({ user: { login, type }, node_id: login, state: "CHANGES_REQUESTED", commit_id: head, body: login });
-  const reviews = [review("writer"), review("reader"), review("robot", "Bot"), { ...review("old"), commit_id: "old" },
+  const reviews = [{ ...review("writer"), commit_id: "previous" }, review("reader"), review("robot[bot]", "Bot"), review("other[bot]", "Bot"), { ...review("old"), commit_id: "old" },
     review("approved"), { ...review("approved"), state: "APPROVED" }, { ...review("note"), state: "COMMENTED" }];
   const thread = { isResolved: false, isOutdated: false, path: "src/a.ts", line: 8,
     comments: { nodes: [{ author: { login: "writer" }, pullRequestReview: { id: "writer" }, body: "fix", id: "inline" }] } };
   const fetcher: typeof fetch = async input => {
     const path = String(input);
     if (path.includes("/reviews?")) return Response.json(reviews);
-    if (path.endsWith("/permission")) return Response.json({ permission: path.includes("/reader/") ? "read" : "write" });
+    if (path.endsWith("/permission")) return Response.json({ permission: path.includes("%5Bbot%5D") ? "none" : path.includes("/reader/") ? "read" : "write" });
     assert.ok(path.endsWith("/graphql"));
     return Response.json({ data: { repository: { pullRequest: { headRefOid: head, reviewThreads: {
-      pageInfo: { hasNextPage: false }, nodes: [thread, { ...thread, isResolved: true }, { ...thread, isOutdated: true }]
+      pageInfo: { hasNextPage: false }, nodes: [thread,
+        { ...thread, line: null, comments: { nodes: [{ ...thread.comments.nodes[0], id: "file" }] } },
+        { ...thread, comments: { nodes: [{ author: { login: "robot" }, pullRequestReview: { id: "robot[bot]" }, body: "fix", id: "bot-line" }] } }, { ...thread, isResolved: true }, { ...thread, isOutdated: true }]
     } } } } });
   };
   const result = await new GithubClient("", fetcher).feedback(url, head);
-  assert.deepEqual(result.map(item => item.sourceId), ["writer", "inline"]);
-  assert.deepEqual(result[1], { sourceId: "inline", filePath: "src/a.ts", lineNumber: 8, body: "fix" });
-  assert.deepEqual((await new GithubClient("", fetcher, true).feedback(url, head)).map(item => item.sourceId), ["writer", "robot", "inline"]);
+  assert.deepEqual(result.map(item => item.sourceId), ["writer", "old", "inline", "file"]);
+  assert.deepEqual(result[2], { sourceId: "inline", filePath: "src/a.ts", lineNumber: 8, body: "fix" });
+  assert.deepEqual(result[3], { sourceId: "file", filePath: "src/a.ts", lineNumber: null, body: "fix" });
+  assert.deepEqual((await new GithubClient("", fetcher, "robot[bot]").feedback(url, head)).map(item => item.sourceId), ["writer", "robot[bot]", "old", "inline", "file", "bot-line"]);
 });

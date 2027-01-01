@@ -155,8 +155,8 @@ export const agentRunModelSchema = z.object({
 export type AgentRunEscalationStatus = "ESCALATED" | "FALLBACK";
 /** How often one run may meet a provider usage or rate limit before a person has to look at it. */
 export const MAX_PROVIDER_WAITS = 8;
-/** Consecutive automatic repairs of one pull request. A repair that works starts the count again. */
 export type ReviewFeedback = { sourceId: string; body: string; filePath: string | null; lineNumber: number | null };
+/** Checks and conflicts reset when solved. REVIEW is capped per PR because a push cannot confirm reviewer acceptance. */
 export const MAX_REPAIRS = { CHECKS: 1, CONFLICT: 2, REVIEW: 1 } as const;
 export type RepairKind = keyof typeof MAX_REPAIRS;
 export const agentRunDeferSchema = z.object({
