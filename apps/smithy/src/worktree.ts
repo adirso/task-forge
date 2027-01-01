@@ -1,14 +1,15 @@
 import { lstat, mkdir, realpath } from "node:fs/promises";
 import path from "node:path";
 import { spawn } from "node:child_process";
+import { redact } from "./security.js";
 
 function runGit(args: string[], cwd: string) {
   return new Promise<void>((resolve, reject) => {
     let stderr = "";
-    const child = spawn("git", args, { cwd, shell: false });
+    const child = spawn("git", args, { cwd, shell: false, env: { ...process.env, GIT_TERMINAL_PROMPT: "0", GIT_ASKPASS: "false" } });
     child.stderr.on("data", (chunk: Buffer) => { stderr += chunk.toString(); });
     child.on("error", reject);
-    child.on("close", (code) => code === 0 ? resolve() : reject(new Error(`git worktree exited with code ${code}: ${stderr.trim()}`)));
+    child.on("close", (code) => code === 0 ? resolve() : reject(new Error(`git worktree exited with code ${code}: ${redact(stderr.trim())}`)));
   });
 }
 
@@ -23,7 +24,7 @@ async function existingWorktree(root: string, target: string) {
   return target;
 }
 
-export async function prepareWorktree(repo: string, branch: string | null, taskId: string) {
+export async function prepareWorktree(repo: string, branch: string | null, taskId: string, refresh?: () => Promise<string>) {
   if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(taskId) || taskId === "." || taskId === "..") throw new Error("Task id is not safe for a Smithy worktree path");
   const root = path.join(repo, ".smithy-worktrees");
   const target = path.resolve(root, taskId);
@@ -34,8 +35,21 @@ export async function prepareWorktree(repo: string, branch: string | null, taskI
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
   }
-  try { await runGit(branch ? ["worktree", "add", target, branch] : ["worktree", "add", "--detach", target, "HEAD"], repo); } catch (error) {
+  const base = refresh ? await refresh() : "HEAD";
+  if (refresh && branch && (branch.startsWith("-") || branch === "HEAD")) throw new Error("Invalid task branch");
+  try {
+    if (refresh && branch) {
+      await runGit(["check-ref-format", "--branch", branch], repo);
+      try {
+        await runGit(["show-ref", "--verify", "--quiet", "refs/heads/" + branch], repo);
+      } catch {
+        await runGit(["branch", "--track", branch, "refs/remotes/origin/" + branch], repo);
+      }
+    }
+    await runGit(branch ? ["worktree", "add", target, branch] : ["worktree", "add", "--detach", target, base], repo);
+  } catch (error) {
     try { return await existingWorktree(root, target); } catch { /* report original error */ }
+    if (refresh) throw new Error("Cannot create Smithy worktree. Check that the task branch exists and is available.");
     throw error;
   }
   return existingWorktree(root, target);

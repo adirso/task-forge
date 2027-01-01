@@ -1,3 +1,4 @@
+import { taskWorkspace } from "./repository.js";
 import { ensurePhase, phasePrompt, verifyPhase } from "./phase.js";
 import { readFileSync, writeFileSync, lstatSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
@@ -145,7 +146,7 @@ type RunContextPack = {
     repository?: { guidanceFiles?: string[]; relevantFiles?: string[] };
   };
 };
-type ContextResponse = { project: { id?: string; key: string; availableStatuses: string[]; localRepoPath?: string | null; mergeTarget?: "main" | "phase"; agentWorkflow?: AgentWorkflow | null }; task: AgentEvent["task"] & { updates?: Array<{ body: string }>; findings?: TaskFinding[] } };
+type ContextResponse = { project: { id?: string; key: string; availableStatuses: string[]; localRepoPath?: string | null; repoUrl?: string | null; mergeTarget?: "main" | "phase"; agentWorkflow?: AgentWorkflow | null }; task: AgentEvent["task"] & { updates?: Array<{ body: string }>; findings?: TaskFinding[] } };
 type WorktreeFactory = (repo: string, branch: string | null, taskId: string) => Promise<string>;
 
 // Legacy projects have no persisted mapping. Keep their historical routing
@@ -485,9 +486,8 @@ export class SmithyRunner {
         "Return only JSON with summary (written steps and likely files), risks and acceptanceEvidence (arrays of strings describing risks and tests), requiresApproval: true, and items: [] unless subtasks are needed. Each subtask needs key, title, description, definitionOfDone and dependencyKeys.",
         redact(task.title ?? ""), redact(task.description ?? ""), redact(task.definitionOfDone ?? ""), ...memoryUpdates,
       ].join("\n\n") : [...(phase ? [phasePrompt(phase)] : []), `TaskForge task ${projectKey}-${taskNumber}: ${redact(task.title ?? "")}`, `Branch: ${task.branch?.trim() || "(no branch configured)"}`, `Canonical publication (${publicationState}): branch ${redact(publication.branch ?? task.branch ?? "(not recorded)")}; head SHA ${redact(publication.headSha ?? "(not recorded)")}; pull request ${redact(publication.pullRequestUrl ?? prTask.pullRequestUrl ?? "(not recorded)")} (${redact(publication.pullRequestState ?? prTask.pullRequestState ?? "unknown")})`, ...contextPackLines, ...(contextPack?.content.approvedPlan ? ["Approved plan: " + contextPack.content.approvedPlan] : []), redact(task.description ?? ""), `Definition of done: ${redact(task.definitionOfDone ?? "")}`, ...memoryUpdates, ...(event.operatorInput ? [`Operator input: ${redact(event.operatorInput)}`] : []), ...(claimResponse.run?.repairReason ? [`Repair needed: ${redact(claimResponse.run.repairReason)} Fix this on the existing branch. For failed checks, read the check logs first, for example with gh run view --log-failed. For merge conflicts, bring the latest target branch into this branch and resolve them. Then push a new commit.`] : []), ...(claimResponse.run?.retryCount || claimResponse.run?.movedFromAgentId ? ["A provider limit interrupted an earlier attempt of this run. Check the working tree, the branch, and the task for finished work before continuing."] : []), ...(findingLines.length ? ["Review findings:", ...findingLines] : []), this.statusPrompt(task, statuses, workflow, kind, contextEndpoint, runId), `If a decision is required, POST /api/runs/${runId}/interventions with an Idempotency-Key and {"action":"REQUEST_INPUT","controlVersion":${controlVersion},"input":"your concise question"}; stop work after TaskForge accepts it.`, "TaskForge access is available through TASKFORGE_API_URL and the short-lived TASKFORGE_TOKEN. The credential is bound to this task and run; never print, persist, or copy it.", "Report provider output through agent logs and keep human updates focused on decisions and handoffs. Do not merge changes yourself."].join("\n\n");
-      const repo = context.project.localRepoPath || config.repo;
-      if (!repo) throw new Error("Project localRepoPath is not configured and no Smithy provider fallback repo is set");
-      const cwd = planning ? repo : await this.worktree(repo, task.branch ?? event.task?.branch ?? null, task.id);
+      const cwd = await taskWorkspace(context.project, config.repo, task.branch ?? event.task?.branch ?? null,
+        task.id, planning ? runId : undefined, this.worktree);
       if (this.cancelled.has(event.id)) {
         await api.request(`/api/tasks/${task.id}/updates`, { method: "POST", body: JSON.stringify({ body: "Smithy run cancelled by operator." }) }).catch(() => undefined);
         this.store.markComplete(event.id, "CANCELLED");

@@ -502,7 +502,12 @@ export const projectCreateSchema = z.object({
   key: z.string().trim().min(2).max(8).regex(/^[A-Za-z][A-Za-z0-9]*$/).transform((value) => value.toUpperCase()),
   name: z.string().trim().min(2).max(120),
   description: z.string().trim().max(2000).default(""),
-  repoUrl: z.string().url().nullable().optional(),
+  repoUrl: z.string().url().transform(value => {
+    const url = new URL(value);
+    if (url.protocol !== "ssh:") url.username = "";
+    url.password = url.search = url.hash = "";
+    return url.href;
+  }).nullable().optional(),
   localRepoPath: z.string().trim().min(1).max(2048).nullable().optional(),
   color: z.string().regex(/^#[0-9A-Fa-f]{6}$/).default("#6554C0"),
 });
