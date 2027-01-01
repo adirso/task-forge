@@ -2,12 +2,12 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { executeCommand, providerEnvironment, renderCommand } from "../src/command.js";
 import { parseProviderUsage } from "../src/provider-output.js";
-import { SmithyRunner, planningPolicy, preparePlanningLogin, parsePlanningOutput } from "../src/runner.js";
+import { SmithyRunner, createPlanningHome, planningPolicy, preparePlanningLogin, parsePlanningOutput } from "../src/runner.js";
 import { sign, verifySignature, redact } from "../src/security.js";
 import { MemoryJobStore } from "../src/store.js";
 import { loadConfig } from "../src/config.js";
-import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, rename, rm, stat, writeFile } from "node:fs/promises";
+import { existsSync, realpathSync, statSync } from "node:fs";
+import { mkdir, mkdtemp, rename, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { execFileSync, spawnSync } from "node:child_process";
 import { homedir, tmpdir } from "node:os";
@@ -65,7 +65,7 @@ test("sandbox configuration validates allowlists and resource limits", () => {
 test("planning retains model access without publishing credentials or shared paths", () => {
   assert.throws(() => parsePlanningOutput("done"), /without submitting/);
   const policy = planningPolicy({ ...DISABLED_SANDBOX_POLICY, networkAllow: ["*"],
-    environmentAllow: ["OPENAI_API_KEY", "GH_TOKEN", "GITHUB_TOKEN", "SSH_AUTH_SOCK"],
+    environmentAllow: ["OPENAI_API_KEY", "GH_TOKEN", "GITHUB_TOKEN", "SSH_AUTH_SOCK", "CODEX_HOME", "CLAUDE_CODE_TMPDIR", "CUSTOM_CONFIG_DIR"],
     readPaths: ["/home/user"], writePaths: [process.cwd()] });
   assert.deepEqual(policy.networkAllow, ["*"]);
   assert.deepEqual(policy.environmentAllow, ["OPENAI_API_KEY"]);
@@ -74,7 +74,7 @@ test("planning retains model access without publishing credentials or shared pat
 });
 
 test("planning stages only the selected provider login in its private home", async () => {
-  const source = await mkdtemp(path.join(tmpdir(), "login-"));
+  const source = await mkdtemp(path.join(realpathSync(tmpdir()), "login-"));
   try {
     const home = path.join(source, "private");
     const allowed = [".claude.json", ".claude", ".codex", ".config/gh", ".gitconfig", ".ssh", ".netrc", ".git-credentials"]
@@ -99,14 +99,23 @@ test("planning stages only the selected provider login in its private home", asy
     const env: NodeJS.ProcessEnv = {};
     assert.match(await preparePlanningLogin("claude -p {prompt}", allowed, home, env, source) ?? "", /--strict-mcp-config/);
     assert.deepEqual(JSON.parse(await readFile(path.join(home, ".claude.json"), "utf8")), config);
-    assert.deepEqual(env, { CLAUDE_CODE_OAUTH_TOKEN: "fixture" });
+    assert.equal(env.CLAUDE_CODE_OAUTH_TOKEN, "fixture");
+    for (const key of ["HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME"]) {
+      assert.equal(env[key], home);
+    }
     for (const relative of [".claude/.credentials.json", ".claude/settings.json", ".codex/auth.json", ".config/gh/hosts.yml", ".gitconfig"]) {
       assert.equal(existsSync(path.join(home, relative)), false);
     }
     await writeFile(credentials, JSON.stringify({ claudeAiOauth: { accessToken: "fixture", expiresAt: 1 } }));
     await assert.rejects(preparePlanningLogin("claude", allowed, home, {}, source), /Renew this login/);
     const auth = { last_refresh: new Date().toISOString(), tokens: { access_token: "fixture", refresh_token: "excluded" } };
-    const file = path.join(source, ".codex/auth.json");
+    for (const key of ["TMPDIR", "TMP", "TEMP", "CLAUDE_CODE_TMPDIR"]) assert.equal(env[key], path.join(home, "tmp"));
+    assert.equal(statSync(env.TMPDIR!).mode & 0o777, 0o700);
+    const alias = path.join(source, "alias");
+    await symlink(source, alias);
+    const configured = path.join(alias, ".codex-smithy");
+    await mkdir(configured);
+    const file = path.join(configured, "auth.json");
     await writeFile(file, JSON.stringify(auth));
     const command = "codex exec --approve-for-me --json {prompt}";
     const isolated = command + " --disable apps --disable plugins";
@@ -114,16 +123,37 @@ test("planning stages only the selected provider login in its private home", asy
     const keyEnv: NodeJS.ProcessEnv = { CODEX_API_KEY: "fixture" };
     assert.equal(await preparePlanningLogin(command, [], keyHome, keyEnv, source), isolated);
     assert.equal(keyEnv.CODEX_HOME, path.join(keyHome, ".codex"));
+    assert.equal(keyEnv.TMPDIR, path.join(keyHome, "tmp"));
+    assert.ok(!keyEnv.CODEX_HOME.startsWith(keyEnv.TMPDIR + path.sep));
     assert.ok((await stat(keyEnv.CODEX_HOME)).isDirectory());
-    assert.equal(await preparePlanningLogin(command, allowed, home, {}, source), isolated);
+    assert.equal(await preparePlanningLogin(command, allowed, home, {}, source, { codexHome: configured, writePaths: [configured] }), isolated);
     const staged = JSON.parse(await readFile(path.join(home, ".codex/auth.json"), "utf8"));
     assert.deepEqual(staged.tokens, { access_token: "fixture", refresh_token: "" });
     assert.deepEqual(JSON.parse(await readFile(file, "utf8")), auth);
+    const linkedHome = path.join(source, "linked-home");
+    await symlink(configured, linkedHome);
+    await assert.rejects(preparePlanningLogin("codex", [linkedHome], keyHome, {}, source, { codexHome: linkedHome }), /real login directory/);
+    const linkedFile = path.join(source, "linked-file");
+    await mkdir(linkedFile);
+    await symlink(file, path.join(linkedFile, "auth.json"));
+    await preparePlanningLogin("codex", [linkedFile], keyHome, {}, source, { codexHome: linkedFile });
+    assert.equal(existsSync(path.join(keyHome, ".codex/auth.json")), false);
+    const expired = Buffer.from(JSON.stringify({ exp: 1 })).toString("base64url");
+    await writeFile(file, JSON.stringify({ ...auth, tokens: { access_token: "a." + expired + ".b" } }));
+    await assert.rejects(preparePlanningLogin("codex", [...allowed, file], home, {}, source, { codexHome: configured }), /Renew this login/);
     await writeFile(file, JSON.stringify({ ...auth, last_refresh: new Date(0).toISOString() }));
-    await assert.rejects(preparePlanningLogin("codex", allowed, home, {}, source), /Renew this login/);
+    await assert.rejects(preparePlanningLogin("codex", [...allowed, file], home, {}, source, { codexHome: configured }), /Renew this login/);
     await assert.rejects(preparePlanningLogin("cursor-agent", allowed, home, {}, source), /CURSOR_API_KEY.*environmentAllow/);
     await preparePlanningLogin("cursor-agent", allowed, home, { CURSOR_API_KEY: "fixture" }, source);
   } finally { await rm(source, { recursive: true, force: true }); }
+});
+
+test("planning rejects roots under system temp or the repository before creating them", () => {
+  for (const base of [tmpdir(), process.cwd()]) {
+    const root = path.join(base, "invalid-plan-" + process.pid);
+    assert.throws(() => createPlanningHome(process.cwd(), root), /SMITHY_PLANNING_ROOT/);
+    assert.equal(existsSync(root), false);
+  }
 });
 
 test("planning reads tracked files but blocks repository and Git writes", async t => {
@@ -131,7 +161,15 @@ test("planning reads tracked files but blocks repository and Git writes", async 
   const policy = planningPolicy({ ...DISABLED_SANDBOX_POLICY, maxProcesses: 512, networkAllow: ["*"], writePaths: [process.cwd()] });
   const cwd = await mkdtemp(path.join(process.cwd(), ".planning-"));
   const git = (...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
-  const run = (cmd: string) => executeCommand(cmd, "", cwd, 5000, undefined, undefined, undefined, policy);
+  const home = createPlanningHome(cwd);
+  t.after(() => rm(home, { recursive: true, force: true }));
+  policy.privateHome = home;
+  const env = providerEnvironment({ ...process.env, CLAUDE_CODE_TMPDIR: cwd, CODEX_HOME: cwd }, undefined,
+    ["CLAUDE_CODE_TMPDIR", "CODEX_HOME"]);
+  await preparePlanningLogin("codex", [], home, env, homedir(), { codexHome: cwd });
+  assert.equal(env.CLAUDE_CODE_TMPDIR, path.join(home, "tmp"));
+  assert.equal(env.CODEX_HOME, path.join(home, ".codex"));
+  const run = (cmd: string) => executeCommand(cmd, "", cwd, 5000, undefined, undefined, env, policy);
   try {
     git("init", "-q");
     await writeFile(path.join(cwd, "tracked"), "original");
@@ -144,6 +182,8 @@ test("planning reads tracked files but blocks repository and Git writes", async 
     }
     assert.equal(read.code, 0, reason);
     assert.equal(read.stdout, "original");
+    const write = await run(`/usr/bin/touch "${env.CODEX_HOME}/helper" "${env.CLAUDE_CODE_TMPDIR}/temp"`);
+    assert.equal(write.code, 0, write.stderr);
     const version = await run("git --version");
     assert.equal(version.code, 0, version.stderr);
     for (const cmd of ['/bin/sh -c "echo changed > tracked"', "git update-ref refs/heads/blocked " + git("rev-parse", "HEAD")]) {
@@ -883,7 +923,10 @@ test("replacing a planning event preserves the active delivery owner", async () 
   assert.equal((await send("duplicate")).activeEventId, "delivery");
 });
 
-test("planning uses no worktree or TaskForge credentials and submits only an approval request", async () => {
+for (const fail of [false, true]) test(`planning isolates and removes the home after ${fail ? "failure" : "success"}`, async t => {
+  const repo = await mkdtemp(path.join(tmpdir(), "repo-"));
+  t.after(() => rm(repo, { recursive: true, force: true }));
+  let home = "";
   const calls: Array<{ path: string; body: string }> = [];
   const api = { request: async (path: string, init?: RequestInit) => {
     calls.push({ path, body: String(init?.body ?? "") });
@@ -892,19 +935,33 @@ test("planning uses no worktree or TaskForge credentials and submits only an app
     if (path.includes("/api/context")) return { project: { key: "TAS", availableStatuses: ["TODO"] }, task: event.task };
     return {};
   } };
-  const runner = new SmithyRunner({ claude: provider }, () => api as never, async (_, prompt, cwd, _timeout, _log, _signal, env, policy) => {
-    assert.equal(cwd, provider.repo);
+  const runner = new SmithyRunner({ claude: { ...provider, repo } }, () => api as never, async (_, prompt, cwd, _timeout, _log, _signal, env, policy) => {
+    assert.equal(cwd, repo);
     assert.equal(env?.TASKFORGE_TOKEN, undefined);
     assert.equal(policy?.readOnly, true);
     assert.ok(policy.privateHome && existsSync(policy.privateHome));
+    home = policy.privateHome;
+    assert.equal(statSync(home).mode & 0o777, 0o700);
+    assert.ok(!home.startsWith(realpathSync(tmpdir()) + path.sep));
+    assert.deepEqual(policy.writePaths, []);
+    assert.equal(env?.CLAUDE_CODE_TMPDIR, path.join(home, "tmp"));
     assert.equal(env?.HOME, policy.privateHome);
-    assert.equal(env?.TMPDIR, policy.privateHome);
+    assert.equal(env?.TMPDIR, path.join(home, "tmp"));
     assert.doesNotMatch(prompt, /handoff|pull request|screenshot/i);
+    if (fail) return { code: null, stdout: "", stderr: "", policyViolation: "output" as const,
+      error: new Error("Provider output exceeded the 1024-byte sandbox limit token=excluded") };
     return { code: 0, stdout: JSON.stringify({ summary: "Inspect tests", requiresApproval: false }), stderr: "" };
   }, () => 1_700_000_000_000, undefined, async () => { throw new Error("unexpected worktree"); });
   const body = JSON.stringify({ ...event, runId: "plan-run", runKind: "PLAN" });
   await runner.handle("claude", { "x-taskforge-signature": `t=1700000000,v1=${sign(secret, 1700000000, body)}` }, body);
   await new Promise(resolve => setImmediate(resolve));
+  assert.ok(home && !existsSync(home));
+  if (fail) {
+    const failure = calls.find(call => call.path.endsWith("/complete"))!.body;
+    assert.match(failure, /output.*1024-byte sandbox limit.*Check the sandbox output limit/);
+    assert.doesNotMatch(JSON.stringify(calls), /excluded/);
+    return assert.equal(calls.some(call => call.path.endsWith("/plans")), false);
+  }
   assert.deepEqual(JSON.parse(calls.find(call => call.path.endsWith("/plans"))!.body), { sourceRunId: "plan-run", summary: "Inspect tests", requiresApproval: true });
   assert.equal(calls.some(call => /handoff|artifacts/.test(call.path)), false);
 });
