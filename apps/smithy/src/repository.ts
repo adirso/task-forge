@@ -20,12 +20,23 @@ export function repositoryUrl(input: string) {
   return url.href;
 }
 
+async function sshCommand(cwd: string) {
+  if (process.env.GIT_SSH_COMMAND) return process.env.GIT_SSH_COMMAND;
+  try {
+    const { stdout } = await promisify(execFile)("git", ["config", "--get", "core.sshCommand"], { cwd, timeout: 5000 });
+    return stdout.trimEnd();
+  } catch (error) {
+    if ((error as { code?: number }).code !== 1) throw error;
+    return "ssh";
+  }
+}
+
 async function git(cwd: string, ...args: string[]) {
   try {
     await promisify(execFile)("git", args, {
       cwd, timeout: 120_000, killSignal: "SIGKILL",
       env: { ...process.env, GIT_TERMINAL_PROMPT: "0", GIT_ASKPASS: "false", GCM_INTERACTIVE: "never",
-        GIT_SSH_COMMAND: "ssh -o BatchMode=yes -o StrictHostKeyChecking=yes" },
+        GIT_SSH_COMMAND: await sshCommand(cwd) + " -o BatchMode=yes -o StrictHostKeyChecking=yes" },
     });
   } catch {
     // Remote helpers can echo credentials, even when the supplied URL was clean.
@@ -82,4 +93,9 @@ export async function taskWorkspace(project: Project, fallback: string | undefin
       return "refs/smithy/default";
     });
   });
+}
+
+export async function removePlanningWorktree(cwd: string) {
+  const repo = path.dirname(path.dirname(cwd));
+  await locked(repo, () => git(repo, "worktree", "remove", "--", cwd));
 }

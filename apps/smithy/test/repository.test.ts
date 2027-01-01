@@ -7,7 +7,7 @@ import test from "node:test";
 import { projectUpdateSchema } from "@taskforge/contracts";
 import { buildSandboxInvocation, DEFAULT_SANDBOX_POLICY } from "../src/sandbox.js";
 import { gitSandboxPaths } from "../src/command.js";
-import { repositoryUrl, taskWorkspace } from "../src/repository.js";
+import { removePlanningWorktree, repositoryUrl, taskWorkspace } from "../src/repository.js";
 import { prepareWorktree } from "../src/worktree.js";
 import { redact } from "../src/security.js";
 
@@ -60,6 +60,9 @@ test("managed clones serialize first use, recover, refresh and preserve worktree
   git(remote, "commit", "-qm", "initial", "--allow-empty");
   const [first, plan] = await Promise.all([workspace("first"), workspace("first", null, url, "run")]);
   assert.notEqual(first, plan);
+  await removePlanningWorktree(plan);
+  await assert.rejects(readdir(plan), { code: "ENOENT" });
+  assert.doesNotMatch(git(repo, "worktree", "list"), /plan-run/);
   assert.equal(git(first, "rev-parse", "--path-format=absolute", "--git-common-dir"), await realpath(path.join(repo, ".git")));
   assert.deepEqual((await readdir(root)).sort(), [path.basename(repo), lock]);
   git(remote, "switch", "-qc", "next");
@@ -91,4 +94,34 @@ test("managed clones serialize first use, recover, refresh and preserve worktree
   assert.equal(await workspace("first"), first);
   assert.equal(await readFile(path.join(first, "draft"), "utf8"), "unfinished");
   await assert.rejects(workspace("offline"), /fetch failed/);
+});
+
+test("redaction preserves ordinary links and surrounding syntax", () => {
+  for (const text of ["https://host/pr/1#issuecomment-9", "https://host/path?id=42&tab=b",
+    "[spec](https://x.io/a?node=1)", '{"url":"https://x.io/a?a=1","next":42}']) {
+    assert.equal(redact(text), text);
+  }
+});
+
+test("managed git honors configured SSH commands and disables prompts", async t => {
+  const dir = await mkdtemp(path.join(tmpdir(), "ssh-"));
+  const original = { ...process.env };
+  t.after(async () => {
+    for (const key of ["GIT_CONFIG_GLOBAL", "GIT_SSH_COMMAND"]) {
+      if (original[key] === undefined) delete process.env[key];
+      else process.env[key] = original[key];
+    }
+    await rm(dir, { recursive: true, force: true });
+  });
+  delete process.env.GIT_SSH_COMMAND;
+  process.env.GIT_CONFIG_GLOBAL = path.join(dir, "gitconfig");
+  await writeFile(path.join(dir, "wrapper"), 'echo "$@" >> "$0.log"\nexit 1\n');
+  const wrapper = 'sh "' + path.join(dir, "wrapper") + '" ';
+  execFileSync("git", ["config", "--global", "core.sshCommand", wrapper + "configured"]);
+  for (const source of ["configured", "environment"]) {
+    if (source === "environment") process.env.GIT_SSH_COMMAND = wrapper + source;
+    await assert.rejects(taskWorkspace({ key: "A", repoUrl: "ssh://git@example.invalid/repo" },
+      undefined, null, "task", undefined, prepareWorktree, dir), /clone failed/);
+    assert.match(await readFile(path.join(dir, "wrapper.log"), "utf8"), new RegExp(source + " -o BatchMode=yes"));
+  }
 });

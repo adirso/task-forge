@@ -1,4 +1,4 @@
-import { taskWorkspace } from "./repository.js";
+import { removePlanningWorktree, taskWorkspace } from "./repository.js";
 import { ensurePhase, phasePrompt, verifyPhase } from "./phase.js";
 import { readFileSync, writeFileSync, lstatSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
@@ -380,6 +380,7 @@ export class SmithyRunner {
     let leaseLost = false;
     let controlSuperseded = false;
     let logSequence = 0;
+    let managedPlan: string | undefined;
     let logQueue = Promise.resolve();
     try {
       const projectKey = event.task?.projectKey;
@@ -488,6 +489,7 @@ export class SmithyRunner {
       ].join("\n\n") : [...(phase ? [phasePrompt(phase)] : []), `TaskForge task ${projectKey}-${taskNumber}: ${redact(task.title ?? "")}`, `Branch: ${task.branch?.trim() || "(no branch configured)"}`, `Canonical publication (${publicationState}): branch ${redact(publication.branch ?? task.branch ?? "(not recorded)")}; head SHA ${redact(publication.headSha ?? "(not recorded)")}; pull request ${redact(publication.pullRequestUrl ?? prTask.pullRequestUrl ?? "(not recorded)")} (${redact(publication.pullRequestState ?? prTask.pullRequestState ?? "unknown")})`, ...contextPackLines, ...(contextPack?.content.approvedPlan ? ["Approved plan: " + contextPack.content.approvedPlan] : []), redact(task.description ?? ""), `Definition of done: ${redact(task.definitionOfDone ?? "")}`, ...memoryUpdates, ...(event.operatorInput ? [`Operator input: ${redact(event.operatorInput)}`] : []), ...(claimResponse.run?.repairReason ? [`Repair needed: ${redact(claimResponse.run.repairReason)} Fix this on the existing branch. For failed checks, read the check logs first, for example with gh run view --log-failed. For merge conflicts, bring the latest target branch into this branch and resolve them. Then push a new commit.`] : []), ...(claimResponse.run?.retryCount || claimResponse.run?.movedFromAgentId ? ["A provider limit interrupted an earlier attempt of this run. Check the working tree, the branch, and the task for finished work before continuing."] : []), ...(findingLines.length ? ["Review findings:", ...findingLines] : []), this.statusPrompt(task, statuses, workflow, kind, contextEndpoint, runId), `If a decision is required, POST /api/runs/${runId}/interventions with an Idempotency-Key and {"action":"REQUEST_INPUT","controlVersion":${controlVersion},"input":"your concise question"}; stop work after TaskForge accepts it.`, "TaskForge access is available through TASKFORGE_API_URL and the short-lived TASKFORGE_TOKEN. The credential is bound to this task and run; never print, persist, or copy it.", "Report provider output through agent logs and keep human updates focused on decisions and handoffs. Do not merge changes yourself."].join("\n\n");
       const cwd = await taskWorkspace(context.project, config.repo, task.branch ?? event.task?.branch ?? null,
         task.id, planning ? runId : undefined, this.worktree);
+      if (planning && !context.project.localRepoPath && context.project.repoUrl) managedPlan = cwd;
       if (this.cancelled.has(event.id)) {
         await api.request(`/api/tasks/${task.id}/updates`, { method: "POST", body: JSON.stringify({ body: "Smithy run cancelled by operator." }) }).catch(() => undefined);
         this.store.markComplete(event.id, "CANCELLED");
@@ -644,6 +646,9 @@ export class SmithyRunner {
       this.cancelled.delete(event.id);
       if (this.activeByTask.get(taskId) === event.id) this.activeByTask.delete(taskId);
       if (heartbeat) clearInterval(heartbeat);
+      if (managedPlan) await removePlanningWorktree(managedPlan).catch(() => {
+        console.warn("Smithy could not remove the managed planning worktree");
+      });
     }
     void job;
   }
