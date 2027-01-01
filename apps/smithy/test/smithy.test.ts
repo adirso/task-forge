@@ -73,6 +73,24 @@ test("planning retains model access without publishing credentials or shared pat
   assert.deepEqual(policy.writePaths, []);
 });
 
+test("planning rejects unknown programs and env options before staging", async () => {
+  for (const cmd of ["other claude", "env NAME=x other codex", "env NAME=x"]) {
+    await assert.rejects(preparePlanningLogin(cmd, [], "", {}), /Planning could not identify the provider.*claude, codex, cursor-agent/);
+  }
+  for (const cmd of ["env -i claude", "env -u HOME codex"]) {
+    await assert.rejects(preparePlanningLogin(cmd, [], "", {}), /Unsupported env option/);
+  }
+});
+
+test("provider env accepts only Git identity strings", () => {
+  const load = (env: unknown) => loadConfig({ SMITHY_PROVIDERS: JSON.stringify({ claude: { ...provider, env } }) }).providers.claude!.env;
+  const identity = { GIT_AUTHOR_NAME: "Test Agent", GIT_COMMITTER_EMAIL: "agent@example.org" };
+  assert.deepEqual(load(identity), identity);
+  for (const env of [null, [], { HOME: "x" }, { GIT_CONFIG: "x" }, { GIT_AUTHOR_NAME: 1 }, { GIT_AUTHOR_EMAIL: "x\ny" }]) {
+    assert.throws(() => load(env), /claude.env/);
+  }
+});
+
 test("planning stages only the selected provider login in its private home", async () => {
   const source = await mkdtemp(path.join(realpathSync(tmpdir()), "login-"));
   try {
@@ -97,7 +115,7 @@ test("planning stages only the selected provider login in its private home", asy
     const credentials = path.join(source, ".claude/.credentials.json");
     await writeFile(credentials, JSON.stringify({ claudeAiOauth: { accessToken: "fixture", refreshToken: "excluded" } }));
     const env: NodeJS.ProcessEnv = {};
-    assert.match(await preparePlanningLogin("claude -p {prompt}", allowed, home, env, source) ?? "", /--strict-mcp-config/);
+    assert.match(await preparePlanningLogin("env GIT_AUTHOR_NAME=test GIT_AUTHOR_EMAIL=x@example.org claude -p {prompt}", allowed, home, env, source) ?? "", /--strict-mcp-config/);
     assert.deepEqual(JSON.parse(await readFile(path.join(home, ".claude.json"), "utf8")), config);
     assert.equal(env.CLAUDE_CODE_OAUTH_TOKEN, "fixture");
     for (const key of ["HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME"]) {
@@ -117,7 +135,7 @@ test("planning stages only the selected provider login in its private home", asy
     await mkdir(configured);
     const file = path.join(configured, "auth.json");
     await writeFile(file, JSON.stringify(auth));
-    const command = "codex exec --approve-for-me --json {prompt}";
+    const command = "/usr/bin/env GIT_AUTHOR_NAME=test /opt/bin/codex exec --approve-for-me --json {prompt}";
     const isolated = command + " --disable apps --disable plugins";
     const keyHome = path.join(source, "api-key");
     const keyEnv: NodeJS.ProcessEnv = { CODEX_API_KEY: "fixture" };
@@ -274,6 +292,7 @@ test("provider preflight is optional, provider-neutral, and redacts diagnostics"
   const providers = Object.fromEntries(labels.map((label) => [label, { cmd: `${label} {prompt}`, webhookSecret: "secret", apiToken: "tf_private" } ]));
   const commands: string[] = [];
   const execute = async (command: string) => { commands.push(command); return { code: 0, stdout: `${command} version 1`, stderr: "" }; };
+  providers.claude!.cmd = "env GIT_AUTHOR_NAME=test claude -p {prompt}";
   const healthy = await runProviderPreflight(providers, execute as never);
   assert.deepEqual(healthy.map((result) => result.status), ["OK", "OK", "OK", "OK"]);
   assert.deepEqual(commands, ["claude --version", "codex --version", "cursor --version", "custom --version"]);
@@ -923,7 +942,7 @@ test("replacing a planning event preserves the active delivery owner", async () 
   assert.equal((await send("duplicate")).activeEventId, "delivery");
 });
 
-for (const fail of [false, true]) test(`planning isolates and removes the home after ${fail ? "failure" : "success"}`, async t => {
+for (const fail of [false, "auth", "limit"]) test(`planning isolates and removes the home after ${fail || "success"}`, async t => {
   const repo = await mkdtemp(path.join(tmpdir(), "repo-"));
   t.after(() => rm(repo, { recursive: true, force: true }));
   let home = "";
@@ -935,7 +954,8 @@ for (const fail of [false, true]) test(`planning isolates and removes the home a
     if (path.includes("/api/context")) return { project: { key: "TAS", availableStatuses: ["TODO"] }, task: event.task };
     return {};
   } };
-  const runner = new SmithyRunner({ claude: { ...provider, repo } }, () => api as never, async (_, prompt, cwd, _timeout, _log, _signal, env, policy) => {
+  const runner = new SmithyRunner({ claude: { ...provider, repo, env: { GIT_AUTHOR_NAME: "Test Agent" } } }, () => api as never, async (_, prompt, cwd, _timeout, _log, _signal, env, policy) => {
+    assert.equal(env?.GIT_AUTHOR_NAME, "Test Agent");
     assert.equal(cwd, repo);
     assert.equal(env?.TASKFORGE_TOKEN, undefined);
     assert.equal(policy?.readOnly, true);
@@ -948,6 +968,7 @@ for (const fail of [false, true]) test(`planning isolates and removes the home a
     assert.equal(env?.HOME, policy.privateHome);
     assert.equal(env?.TMPDIR, path.join(home, "tmp"));
     assert.doesNotMatch(prompt, /handoff|pull request|screenshot/i);
+    if (fail === "auth") return { code: 1, stdout: "Not logged in · Please run /login excluded", stderr: "" };
     if (fail) return { code: null, stdout: "", stderr: "", policyViolation: "output" as const,
       error: new Error("Provider output exceeded the 1024-byte sandbox limit token=excluded") };
     return { code: 0, stdout: JSON.stringify({ summary: "Inspect tests", requiresApproval: false }), stderr: "" };
@@ -958,7 +979,7 @@ for (const fail of [false, true]) test(`planning isolates and removes the home a
   assert.ok(home && !existsSync(home));
   if (fail) {
     const failure = calls.find(call => call.path.endsWith("/complete"))!.body;
-    assert.match(failure, /output.*1024-byte sandbox limit.*Check the sandbox output limit/);
+    assert.match(failure, fail === "auth" ? /Authentication failed.*renew the login/ : /output.*1024-byte sandbox limit.*Check the sandbox output limit/);
     assert.doesNotMatch(JSON.stringify(calls), /excluded/);
     return assert.equal(calls.some(call => call.path.endsWith("/plans")), false);
   }

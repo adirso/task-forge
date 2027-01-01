@@ -16,6 +16,18 @@ export function renderCommand(template: string, prompt: string) {
   return { executable: tokens[0], args: tokens.slice(1) };
 }
 
+/** Keep the original invocation intact. Flags that can reset the login environment are unsupported. */
+export function providerExecutable(template: string) {
+  const { executable, args } = renderCommand(template, "");
+  if (path.basename(executable) !== "env") return executable;
+  let index = 0;
+  if (args[index] === "--") index++;
+  while (/^[A-Za-z_][A-Za-z0-9_]*=/.test(args[index] ?? "")) index++;
+  const program = args[index];
+  if (program?.startsWith("-")) throw new Error("Unsupported env option in provider command. Use env NAME=value followed by the provider.");
+  return program && !program.includes("=") ? program : "";
+}
+
 export type PolicyViolation = "sandbox" | "cpu" | "memory" | "process" | "output";
 export interface CommandResult { code: number | null; stdout: string; stderr: string; error?: Error; timedOut?: boolean; cancelled?: boolean; policyViolation?: PolicyViolation; }
 export type CommandOutput = (stream: "stdout" | "stderr", chunk: string) => void;
