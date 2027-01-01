@@ -142,3 +142,27 @@ test("TaskForge failures preserve the validator and retry until the merge is app
     "Synchronization failed (PERMISSION).", "GitHub pull request observed as MERGED.",
   ]);
 });
+
+test("a sweep during backoff refreshes only observedAt without polling", async () => {
+  const db = store();
+  const item = { runId: "run", taskId: "task", pullRequestUrl: "https://github.com/acme/app/pull/1" };
+  const started = Date.now();
+  const checkpoint = {
+    ...item, cursor: "cursor", etag: "tag", lastState: "OPEN",
+    observedAt: new Date(started - 180_000).toISOString(), retryCount: 10,
+    nextAttemptAt: new Date(started + 120_000).toISOString(), lastError: "PERMISSION",
+  };
+  await db.save({ ...checkpoint });
+  let polls = 0;
+  const processed = await runSweep({
+    store: db, ownerId: "worker",
+    config: { pollIntervalMs: 60_000, batchSize: 1, leaseDurationMs: 120_000, maxRetries: 5 },
+    list: async () => [item],
+    poll: async () => { polls++; throw new Error("unexpected poll"); },
+  });
+  assert.equal(processed, 0);
+  assert.equal(polls, 0);
+  const saved = await db.load(item.runId, item.taskId, item.pullRequestUrl);
+  assert.ok(saved?.observedAt && Date.parse(saved.observedAt) >= started);
+  assert.deepEqual(saved, { ...checkpoint, observedAt: saved.observedAt });
+});

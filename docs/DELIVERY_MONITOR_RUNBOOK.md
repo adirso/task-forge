@@ -43,8 +43,9 @@ these with `DELIVERY_MONITOR_POLL_INTERVAL_MS`, `DELIVERY_MONITOR_BATCH_SIZE`,
 and `DELIVERY_MONITOR_LEASE_DURATION_MS`. Failed GitHub polls and TaskForge
 writes retry indefinitely with exponential backoff capped at five minutes.
 `DELIVERY_MONITOR_MAX_RETRIES` is accepted for compatibility and no longer
-stops retries. Failed attempts refresh the sweep time while preserving the
-last successful PR state and ETag.
+stops retries. Failed attempts and sweeps skipped during backoff refresh
+the sweep time while preserving the last successful PR state and ETag.
+Skipped sweeps leave the retry count and next attempt time unchanged.
 Set `DELIVERY_MONITOR_ENABLED=false` to disable polling.
 
 Checkpoints are keyed by run, task, and pull-request URL. They retain the last

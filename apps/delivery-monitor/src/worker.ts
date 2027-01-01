@@ -17,7 +17,12 @@ export async function runSweep(options: MonitorWorkerOptions): Promise<number> {
     let checkpoint: MonitorCheckpoint | null = null;
     try {
       checkpoint = await store.load(item.runId, item.taskId, item.pullRequestUrl);
-      if (checkpoint?.nextAttemptAt && Date.parse(checkpoint.nextAttemptAt) > Date.now()) continue;
+      if (checkpoint?.nextAttemptAt && Date.parse(checkpoint.nextAttemptAt) > Date.now()) {
+        try {
+          await store.save({ ...checkpoint, observedAt: now.toISOString() });
+        } catch { options.onError?.("CHECKPOINT"); }
+        continue;
+      }
       options.onAudit?.("SYNC_STARTED", item);
       const result = await options.poll(item, checkpoint);
       if (result.errorCategory) throw Object.assign(new Error("Poll failed"), { category: result.errorCategory });
