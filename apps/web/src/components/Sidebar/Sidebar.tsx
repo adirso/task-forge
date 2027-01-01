@@ -4,6 +4,9 @@ import { Avatar } from "../Avatar";
 import type { SidebarProps } from "./types";
 import styles from "./Sidebar.module.css";
 
+/** The root package version, set by vite.config.ts when the web app is built. */
+declare const __APP_VERSION__: string;
+
 export function Sidebar({ projects, archivedProjects, showArchived, onToggleArchived, currentId, user, unreadCount, inboxCount, inboxActive, settingsActive, dashboardActive, onSearch, onNotifications, onInbox, onSettings, onSelect, onCreate, onLogout, onReorder, onHome, className, onNavigate, drawer }: SidebarProps) {
   const closeButton = useRef<HTMLButtonElement>(null);
   const open = drawer?.open;
@@ -16,7 +19,7 @@ export function Sidebar({ projects, archivedProjects, showArchived, onToggleArch
   }
   return (
     <aside className={`sidebar ${styles.root}${className ? ` ${className}` : ""}${open ? " mobile-open" : ""}`} aria-label={drawer ? "Mobile navigation" : undefined} inert={drawer && !open} aria-hidden={drawer && !open ? true : undefined}>
-      <div className="brand-lockup"><span className="brand-mark"><Layers3 /></span>TaskForge{drawer && <button ref={closeButton} type="button" className="mobile-sidebar-close" aria-label="Close navigation menu" onClick={drawer.onClose}><X /></button>}</div>
+      <div className="brand-lockup"><span className="brand-mark"><Layers3 /></span><span className={styles.brandName}>TaskForge<small className={styles.version} data-testid="app-version">v{__APP_VERSION__}</small></span>{drawer && <button ref={closeButton} type="button" className="mobile-sidebar-close" aria-label="Close navigation menu" onClick={drawer.onClose}><X /></button>}</div>
       <nav className="main-nav">
         <button className={dashboardActive ? "active" : ""} onClick={() => { onHome(); onNavigate?.(); }}><LayoutDashboard /><span>Home</span></button>
         <button className={inboxActive ? "active" : ""} onClick={() => { onInbox(); onNavigate?.(); }} aria-label={`Needs you${inboxCount ? `, ${inboxCount} waiting` : ""}`}><Inbox /><span>Needs you</span>{inboxCount > 0 && <i>{inboxCount > 99 ? "99+" : inboxCount}</i>}</button>

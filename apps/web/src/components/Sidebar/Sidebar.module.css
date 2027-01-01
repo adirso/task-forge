@@ -4,6 +4,8 @@
 
 :global(.sidebar) { width: calc(244px + var(--safe-left)); background: var(--sidebar); color: #c9d1df; display: flex; flex-direction: column; padding: 20px 14px calc(14px + var(--safe-bottom)) calc(14px + var(--safe-left)); position: fixed; inset: 0 auto 0 0; z-index: var(--z-sidebar); }
 :global(.mobile-sidebar) { display: none; }
+.brandName { display: grid; line-height: 1.2; }
+.version { color: #8993a4; font-size: calc(11px * var(--text-scale)); font-weight: 550; letter-spacing: 0; font-variant-numeric: tabular-nums; }
 :global(.main-nav) { margin: 20px 0 16px; display: grid; gap: 3px; }
 :global(.main-nav button), :global(.sidebar-bottom > button) { position: relative; background: transparent; border: 0; color: #aeb8c8; height: 38px; padding: 0 10px; border-radius: 7px; display: flex; align-items: center; gap: 11px; text-align: left; }
 :global(.main-nav button:hover), :global(.sidebar-bottom > button:hover) { background: #1f2a3a; color: white; }
@@ -48,6 +50,11 @@
 :global(.project-nav button.active) { box-shadow: none; }
   :global(.project-nav-empty) { display: none; }
   :global(.profile-button .avatar) { margin: auto; }
+}
+
+/* The collapsed rail has no room beside the logo, so the version goes below it. */
+@media (min-width: 651px) and (max-width: 900px) {
+  :global(.sidebar .brand-lockup) { flex-direction: column; gap: 4px; padding-inline: 0; }
 }
 
 @media (max-width: 650px) {
