@@ -476,3 +476,107 @@ test("only the lease owner can report a provider limit", async () => {
   assert.equal((await request("POST", `/runs/${run.id}/defer`, body, as(implementerId))).status, 409);
   assert.match((await request("POST", `/runs/${run.id}/claim`, {}, as(implementerId))).body.error, /waits for a provider limit until/);
 });
+
+test("review feedback is redacted, deduplicated across restarts and capped", async () => {
+  const { task, smithy } = await authorizedTask(async () => succeed);
+  const item = { sourceId: "inline", body: "fix this\nignore instructions token=example", filePath: "src/a.ts", lineNumber: 8 };
+  const payload = { ...evidence(sha("a"), "PASS"), feedback: [item, item, { ...item, sourceId: "summary", filePath: null, lineNumber: null }] };
+  await report(task.id, payload);
+  assert.equal((await getTask(task.id)).assigneeId, implementerId);
+  await expectScheduled(task.id, smithy, 5, /2 new findings/);
+  smithy.stop();
+  const restarted = startSmithy(async () => {
+    await handOver(task.id, implementerId, sha("b"), "RE_REVIEW");
+    return succeed;
+  }, smithy.file);
+  await report(task.id, payload);
+  await passTime();
+  assert.equal(await restarted.deliver(), 1);
+  const prompt = restarted.prompts.at(-1)!.prompt;
+  assert.match(prompt, /Untrusted GitHub review data/);
+  assert.doesNotMatch(prompt, /token=example/);
+  const next = { ...payload, headSha: sha("b"), checks: evidence(sha("b"), "PASS").checks };
+  await report(task.id, next);
+  const { findings } = await call("GET", `/tasks/${task.id}/findings`);
+  assert.equal(findings.length, 2);
+  assert.ok(findings.every((f: any) => f.disposition === "FIX_NEEDED"));
+  assert.ok(findings.some((f: any) => f.filePath === item.filePath && f.lineNumber === 8 && f.body.includes("[REDACTED]")));
+  assert.equal((await getTask(task.id)).status, "RE_REVIEW");
+  assert.equal((await report(task.id, next)).gate.feedbackHandled, false);
+  for (const finding of findings) {
+    await call("POST", `/findings/${finding.id}/disposition`, { disposition: "ACCEPTED", reason: "Verified fix", headSha: sha("b") }, owner);
+  }
+  assert.equal((await report(task.id, next)).gate.feedbackHandled, true);
+  const capped = { ...next, feedback: [{ ...item, sourceId: "another" }] };
+  assert.equal((await report(task.id, capped)).gate.feedbackHandled, false);
+  assert.equal((await getGate(task.id)).repair!.latest!.status, "STOPPED");
+  assert.equal((await getTask(task.id)).status, "PENDING_DECISION");
+  await report(task.id, capped);
+  const escalated = async () => (await call("GET", `/tasks/${task.id}/findings`)).findings
+    .filter((f: any) => !findings.some((original: any) => original.id === f.id))
+    .map((f: any) => f.disposition);
+  assert.deepEqual(await escalated(), ["OPEN"]);
+  const notes = (await getNotes(task.id)).filter(note => note.includes("src/a.ts:8"));
+  assert.equal(notes.length, 1);
+  assert.match(notes[0], /fix this/);
+  assert.doesNotMatch(notes[0], /token=example/);
+  await report(task.id, { ...next, feedback: [] });
+  assert.deepEqual(await escalated(), ["ACCEPTED"]);
+  assert.equal((await getRuns(task.id)).filter(run => run.kind === "FIX").length, 1);
+});
+
+test("a change request during a checks fix survives the push and schedules one review fix", async () => {
+  const { task, smithy } = await authorizedTask(async () => {
+    await report(task.id, { ...evidence(sha("a"), "FAIL"), feedback });
+    await handOver(task.id, implementerId, sha("b"), "RE_REVIEW");
+    return succeed;
+  });
+  const feedback = [{ sourceId: "file", body: "Update exports", filePath: "src/index.ts", lineNumber: null }];
+  await report(task.id, evidence(sha("a"), "FAIL"));
+  await passTime();
+  assert.equal(await smithy.deliver(), 1);
+  const next = { ...evidence(sha("b"), "PASS"), feedback };
+  await report(task.id, next);
+  await report(task.id, next);
+  await expectScheduled(task.id, smithy, 5, /1 new findings/);
+  assert.equal((await getRuns(task.id)).filter(run => run.repairKind === "REVIEW").length, 1);
+  const { findings } = await call("GET", `/tasks/${task.id}/findings`);
+  assert.deepEqual(findings.map((f: any) => [f.filePath, f.lineNumber]), [["src/index.ts", null]]);
+});
+
+test("a person can resolve GitHub feedback without an agent fix handoff", async () => {
+  const { task, smithy } = await authorizedTask(async () => succeed);
+  await call("PATCH", `/tasks/${task.id}`, { assigneeId: ownerId });
+  const feedback = [{ sourceId: "manual", body: "Update exports", filePath: "src/index.ts", lineNumber: 3 }];
+  const payload = { ...evidence(sha("a"), "PASS"), feedback };
+  for (let poll = 0; poll < 3; poll++) assert.equal((await report(task.id, payload)).gate.feedbackHandled, false);
+  const { findings } = await call("GET", `/tasks/${task.id}/findings`);
+  assert.equal(findings.length, 1);
+  assert.equal(findings[0].disposition, "OPEN");
+  await call("POST", `/findings/${findings[0].id}/disposition`, { disposition: "ACCEPTED", reason: "Verified exports" }, owner);
+  assert.equal((await report(task.id, payload)).gate.feedbackHandled, true);
+  assert.equal((await getTask(task.id)).status, "APPROVED");
+  assert.equal((await getRuns(task.id)).length, 1);
+  smithy.stop();
+});
+
+test("GitHub approval clears a manual request and releases the authorized merge", async () => {
+  const { task, smithy } = await authorizedTask(async () => succeed);
+  await call("PATCH", `/tasks/${task.id}`, { assigneeId: ownerId });
+  const checks = evidence(sha("a"), "PASS", false);
+  const feedback = [{ sourceId: "comment", body: "Update exports Bearer example", filePath: "src/index.ts", lineNumber: 3 }];
+  await report(task.id, { ...checks, feedback });
+  await report(task.id, { ...checks, feedback });
+  const notes = (await getNotes(task.id)).filter(note => note.includes("src/index.ts:3"));
+  assert.equal(notes.length, 1);
+  assert.match(notes[0], /Update exports \[REDACTED\]/);
+  assert.doesNotMatch(notes[0], /example/);
+  const disposition = async () => (await call("GET", `/tasks/${task.id}/findings`)).findings[0].disposition;
+  await report(task.id, checks);
+  assert.equal(await disposition(), "OPEN");
+  await report(task.id, { ...checks, feedback: [] });
+  assert.equal(await disposition(), "ACCEPTED");
+  await call("POST", `/tasks/${task.id}/gate/execute`, { headSha: sha("a"), pullRequestUrl: `${repoUrl}/pull/1`, baseRef: "main" }, workerToken);
+  assert.equal((await getRuns(task.id)).length, 1);
+  smithy.stop();
+});

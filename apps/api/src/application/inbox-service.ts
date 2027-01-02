@@ -1,3 +1,4 @@
+import { reviewRisk } from "./review-risk.js";
 import type { InboxItem, InboxItemType } from "@taskforge/contracts";
 import type { RequestContext } from "./context.js";
 import type { UnitOfWork } from "./repositories.js";
@@ -25,14 +26,33 @@ export class InboxApplicationService {
       // Only owners and administrators may answer, approve, merge, or retry.
       const managed = new Set(kind === "HUMAN" ? projects.filter((project) => role === "ADMIN" || project.ownerId === userId).map((project) => project.id) : []);
       const waiting = await repositories.inbox.listWaiting(projects.map((project) => project.id));
-      const tasks = waiting
+      const tasks = [];
+      for (const entry of waiting) {
+        if (entry.type === "MERGE_DECISION" && managed.has(entry.projectId)) {
+          const policy = projects.find(project => project.id === entry.projectId)?.reviewPolicy;
+          if (policy?.protectedPaths?.length) {
+            const gate = await repositories.gates.findByTask(entry.taskId);
+            const task = await repositories.tasks.findById(entry.taskId);
+            const risk = reviewRisk(policy, gate, task?.pullRequestUrl ?? null);
+            if (risk.matched.length && (risk.humanPending || gate?.approvedHeadSha || task?.status === "APPROVED")) {
+              if (risk.humanPending && gate?.delivery?.firstSeenAt) entry.waitingSince = gate.delivery.firstSeenAt;
+              entry.detail = "Protected files • " + risk.matched.join(", ");
+              tasks.push({ ...entry, reason: risk.humanPending ? "Protected files need your approval" : REASONS[entry.type], id: entry.type + ":" + entry.sourceId });
+              continue;
+            }
+            if (!gate?.approvedHeadSha && task?.status !== "APPROVED") continue;
+          }
+        }
+        tasks.push({ ...entry, reason: REASONS[entry.type], id: [entry.type, entry.sourceId, entry.controlVersion].filter(part => part !== null).join(":") });
+      }
+      const visible = tasks
         .filter((entry) => managed.has(entry.projectId) || (entry.type === "PENDING_DECISION" && entry.assigneeId === userId))
         .sort((left, right) => ORDER.indexOf(left.type) - ORDER.indexOf(right.type) || left.waitingSince.localeCompare(right.waitingSince))
-        .map(({ sourceId, assigneeId: _assigneeId, ...entry }) => ({ ...entry, id: [entry.type, sourceId, entry.controlVersion].filter((part) => part !== null).join(":"), reason: REASONS[entry.type] }));
+        .map(({ sourceId, assigneeId, ...entry }) => entry);
       const phases = (await repositories.inbox.listFinishedPhases([...managed]))
         .sort((left, right) => left.waitingSince.localeCompare(right.waitingSince))
         .map(({ workVersion, ...entry }) => ({ ...entry, id: [entry.type, entry.phase.id, workVersion].join(":"), reason: REASONS[entry.type] }));
-      return [...tasks, ...phases];
+      return [...visible, ...phases];
     });
   }
 }

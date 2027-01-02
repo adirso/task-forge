@@ -94,7 +94,7 @@ export async function assembleContextPack(repositories: RepositorySet, run: Agen
   const omittedUpdates = Math.max(0, updates.length - includedUpdates);
   const safeFindings = [...findings].sort((a, b) => a.updatedAt.localeCompare(b.updatedAt) || a.id.localeCompare(b.id));
   const relevantFiles = [...new Set(safeFindings.map((finding) => safeRelativePath(finding.filePath)).filter((value): value is string => Boolean(value)))].sort();
-  const lessons = matchingLessons(await repositories.lessons.decisions(project.id), task.type, run.kind, relevantFiles);
+  const lessons = matchingLessons(await repositories.lessons.decisions(project.id), task.type, run.kind, [...relevantFiles, ...task.expectedFiles ?? []]);
   const approved = ["IMPLEMENTATION", "FIX"].includes(run.kind)
     ? (await repositories.plans.listForTask(run.taskId)).find(plan => plan.status === "APPROVED") : undefined;
   const content: AgentContextPackContent = {

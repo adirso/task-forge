@@ -2,7 +2,7 @@
 
 One Above All is an optional service that runs a project's active phase for you. It starts Backlog tasks, hands them between your implementer and reviewer, and asks you when something needs a decision. Back to the [README](../README.md).
 
-It follows fixed rules. It uses no AI, runs no provider commands, and needs no provider credentials: your agents still do the work through [Smithy](../README.md#-connect-your-agents) or another runner.
+It follows fixed rules. It uses no AI, runs no provider commands, and needs no provider credentials: your agents still do the work through [Smithy](SMITHY.md) or another runner.
 
 ## Set it up
 

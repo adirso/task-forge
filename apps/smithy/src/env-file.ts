@@ -4,6 +4,7 @@ import path from "node:path";
 
 export interface SmithyProviderValues {
   cmd: string;
+  inactivityMs?: number;
   model?: string;
   models?: Record<string, string>;
   env?: Record<string, string>;

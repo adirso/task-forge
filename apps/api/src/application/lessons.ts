@@ -59,7 +59,7 @@ export class LessonService {
     return this.work.run(async r => {
       const { ownerId } = await projectAccess(r, context, project);
       const actor = context.actor;
-      const canManage = actor.kind === "HUMAN" && actor.tokenScopes === null && (actor.role === "ADMIN" || actor.userId === ownerId);
+      const canManage = actor.kind === "HUMAN" && actor.session === true && actor.tokenScopes === null && (actor.role === "ADMIN" || actor.userId === ownerId);
       if (change) {
         if (!canManage) throw new ForbiddenError("Only signed-in human project owners and administrators can decide lessons");
         const lesson = (await listLessons(r.lessons, project)).find(item => item.id === change.id);

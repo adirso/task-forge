@@ -8,6 +8,7 @@ import { INTEGRATION_FORBIDDEN_MESSAGE, integrationMayAccess, integrationRespons
 import { parseTokenScopes, tokenWriteRefusal } from "./token-access.js";
 
 type AuthRow = {
+  session?: boolean;
   id: string;
   name: string;
   email: string | null;
@@ -134,7 +135,7 @@ export function installAuth(app: FastifyInstance) {
       try {
         const payload = jwt.verify(token, config.jwtSecret) as jwt.JwtPayload;
         const row = await db.prepare("SELECT id, name, email, kind, role FROM users WHERE id = ? AND session_version = ? AND deactivated_at IS NULL").get(payload.sub, Number(payload.sv ?? 0)) as Omit<AuthRow, "tokenScopes"> | undefined;
-        if (row) user = { ...row, tokenScopes: null, runCredential: null };
+        if (row) user = { ...row, session: true, tokenScopes: null, runCredential: null };
       } catch {
         user = undefined;
       }

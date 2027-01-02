@@ -105,3 +105,34 @@ test("token permissions are enforced", async () => {
   }
   assert.ok(!output().includes(token));
 });
+
+test("agents plan inactive phases and add tasks without starting a phase", async () => {
+  const { call } = await connect(["phase:manage", "task:create"]);
+  const project = "MCP";
+  const { phase } = (await call("create_phase", { project, goal: "Plan" })).json();
+  assert.equal(phase.number, 2);
+  assert.equal(phase.isActive, false);
+  const phaseId = phase.id;
+  const updated = (await call("update_phase", { phaseId, goal: "Deliver", number: 4 })).json().phase;
+  assert.equal(updated.isActive, false);
+  assert.equal((await call("create_task", { project, title: "Ship", phaseId })).json().task.phaseId, phaseId);
+  const { phases } = (await call("list_phases", { project })).json();
+  const planned = phases.find((item: { id: string }) => item.id === phaseId);
+  assert.equal(planned.taskCount, 1);
+  assert.equal(planned.nonDoneTaskCount, 1);
+  assert.equal(planned.goal, "Deliver");
+  assert.equal(planned.number, 4);
+  assert.equal(planned.isActive, false);
+  assert.equal((await call("create_phase", { project, goal: "Last", number: 10000 })).json().phase.number, 10000);
+  assert.equal((await call("create_phase", { project, goal: "Fill gap" })).json().phase.number, 2);
+
+  const limited = await connect(["task:create"]);
+  assert.equal((await limited.call("list_phases", { project })).failed, false);
+  for (const result of [
+    await limited.call("create_phase", { project, goal: "Denied" }),
+    await limited.call("update_phase", { phaseId, goal: "Denied" }),
+  ]) {
+    assert.equal(result.failed, true);
+    assert.match(result.text, /403.*phase:manage/);
+  }
+});

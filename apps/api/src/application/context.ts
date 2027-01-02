@@ -12,6 +12,7 @@ export type { TokenScope };
 
 /** The only actor information an application service should need from HTTP auth. */
 export interface ActorContext {
+  session?: boolean;
   userId: string;
   name?: string;
   kind: UserKind;

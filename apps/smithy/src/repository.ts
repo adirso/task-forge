@@ -113,6 +113,16 @@ async function locked<T>(repo: string, work: () => Promise<T>) {
   }
 }
 
+function managedRepository(project: Project, url: string, root: string) {
+  const key = createHash("sha256").update(JSON.stringify([project.id ?? project.key, url])).digest("hex");
+  return path.resolve(root, key);
+}
+
+export function checkoutRepository(project: Project, fallback?: string) {
+  if (project.localRepoPath || !project.repoUrl) return project.localRepoPath || fallback;
+  return managedRepository(project, repositoryUrl(project.repoUrl), process.env.SMITHY_CLONE_ROOT || "./data/clones");
+}
+
 export async function taskWorkspace(project: Project, fallback: string | undefined, branch: string | null,
   taskId: string, planRun: string | undefined, worktree: typeof prepareWorktree,
   root = process.env.SMITHY_CLONE_ROOT || "./data/clones") {
@@ -123,8 +133,7 @@ export async function taskWorkspace(project: Project, fallback: string | undefin
   }
 
   const url = repositoryUrl(project.repoUrl);
-  const key = createHash("sha256").update(JSON.stringify([project.id ?? project.key, url])).digest("hex");
-  const repo = path.resolve(root, key);
+  const repo = managedRepository(project, url, root);
   await mkdir(root, { recursive: true, mode: 0o700 });
   return locked(repo, async () => {
     const existing = await stat(repo).catch((error) => {

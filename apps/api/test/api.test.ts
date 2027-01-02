@@ -2053,11 +2053,12 @@ test("planning preserves assignment and cycles and carries an approved written p
   const run = await claim(empty.id);
   assert.ok(Date.parse(run.timeoutAt) > Date.now());
   const token = (await app.inject({ method: "POST", url: "/api/runs/" + run.id + "/credential", headers: agent })).json().credential.token;
-  const proposal = await app.inject({ method: "POST", url: url + "/plans", headers: { authorization: "Bearer " + token, "idempotency-key": "written" }, payload: { sourceRunId: run.id, summary: "Inspect the queue and add tests" } });
+  const proposal = await app.inject({ method: "POST", url: url + "/plans", headers: { authorization: "Bearer " + token, "idempotency-key": "written" }, payload: { sourceRunId: run.id, expectedFiles: ["./queue/", "../unsafe", null, "./src/a.ts", ...Array(100).fill("extra")], summary: "Inspect the queue and add tests" } });
   assert.equal(proposal.statusCode, 201, proposal.body);
   assert.equal((await finish(run)).status, "SUCCEEDED");
   const approved = await app.inject({ method: "POST", url: url + "/plans/" + proposal.json().plan.id + "/decision", headers: human, payload: { action: "APPROVE" } });
   assert.deepEqual(approved.json().plan.createdTaskIds, {});
+  assert.deepEqual((await app.inject({ method: "GET", url, headers: human })).json().task.expectedFiles, ["queue", "src/a.ts", ...Array(98).fill("extra")]);
   const history = (await app.inject({ method: "GET", url: url + "/runs", headers: human })).json();
   assert.equal(history.cycle.count, 0);
   assert.equal(history.runs.length, 1);
@@ -2097,6 +2098,16 @@ test("agent plans are versioned, reviewable, acyclic, and idempotently create ex
   assert.equal(duplicate.statusCode, 200, duplicate.body);
   assert.equal(duplicate.json().duplicate, true);
   assert.equal(duplicate.json().plan.id, proposed.json().plan.id);
+  for (const expectedFiles of [[], ["../outside"], null]) {
+    for (const payload of [
+      { ...firstProposal, expectedFiles },
+      { ...firstProposal, items: firstProposal.items.map(item => ({ ...item, expectedFiles })) },
+    ]) {
+      const replay = await app.inject({ method: "POST", url: `/api/tasks/${sourceTaskId}/plans`, headers: { authorization: `Bearer ${runToken}`, "idempotency-key": "plan-callback-1" }, payload });
+      assert.equal(replay.statusCode, 200, replay.body);
+      assert.equal(replay.json().plan.id, proposed.json().plan.id);
+    }
+  }
   const mismatchedDuplicate = await app.inject({ method: "POST", url: `/api/tasks/${sourceTaskId}/plans`, headers: { authorization: `Bearer ${runToken}`, "idempotency-key": "plan-callback-1" }, payload: { ...firstProposal, summary: "Different proposal" } });
   assert.equal(mismatchedDuplicate.statusCode, 409, mismatchedDuplicate.body);
   assert.match(mismatchedDuplicate.body, /different plan proposal/);
@@ -2108,7 +2119,7 @@ test("agent plans are versioned, reviewable, acyclic, and idempotently create ex
 
   const secondProposal = { sourceRunId: runId, summary: "Revised proposal", requiresApproval: true, risks: [], acceptanceEvidence: ["Graph is executable"], items: [
     { key: "schema", title: "Create planning schema", type: "INFRA", priority: "HIGH", estimatePoints: 2, dependencyKeys: [] },
-    { key: "api", title: "Expose planning API", type: "FEATURE", priority: "MEDIUM", estimatePoints: 3, dependencyKeys: ["schema"] },
+    { key: "api", title: "Expose planning API", expectedFiles: ["/bad", "./api/routes.ts"], type: "FEATURE", priority: "MEDIUM", estimatePoints: 3, dependencyKeys: ["schema"] },
   ] };
   const revised = await app.inject({ method: "POST", url: `/api/tasks/${sourceTaskId}/plans`, headers: { authorization: `Bearer ${runToken}`, "idempotency-key": "plan-callback-2" }, payload: secondProposal });
   assert.equal(revised.statusCode, 201, revised.body);
@@ -2129,6 +2140,7 @@ test("agent plans are versioned, reviewable, acyclic, and idempotently create ex
   const apiTaskId = approved.json().plan.createdTaskIds.api as string;
   const apiTask = await app.inject({ method: "GET", url: `/api/tasks/${apiTaskId}`, headers: { authorization: `Bearer ${jwtToken}` } });
   assert.equal(apiTask.json().task.parentId, sourceTaskId);
+  assert.deepEqual(apiTask.json().task.expectedFiles, ["api/routes.ts"]);
   assert.equal(apiTask.json().task.phaseId, phaseId);
   assert.equal(apiTask.json().task.dependencies[0].dependsOnTaskId, approved.json().plan.createdTaskIds.schema);
   const duplicateApproval = await app.inject({ method: "POST", url: `/api/tasks/${sourceTaskId}/plans/${revised.json().plan.id}/decision`, headers: { authorization: `Bearer ${jwtToken}` }, payload: { action: "APPROVE" } });
@@ -2429,6 +2441,102 @@ test("inbox lists approved work until its merge is decided", async () => {
   assert.deepEqual(await f.inbox(f.ownerToken), []);
 });
 
+test("risk policy lets manual and externally merged tasks close but agents cannot unlink a PR", async () => {
+  const f = await inboxFixture("RISKD");
+  await f.call(f.ownerToken, "PATCH", `/projects/${f.project.id}`, { reviewPolicy: {
+    requireIndependentReview: false, requiredReviewerCount: 1, allowedReviewerAgentIds: [], maxChangedFiles: 1,
+  } });
+  const manual = await f.createTask("Manual", { status: "APPROVED" });
+  await f.call(f.ownerToken, "PATCH", `/tasks/${manual.id}`, { status: "DONE" });
+  const pullRequestUrl = "https://github.com/example/repo/pull/194";
+  const merged = await f.createTask("External", { pullRequestUrl, pullRequestState: "MERGED" });
+  await f.call(f.ownerToken, "PATCH", `/tasks/${merged.id}`, { status: "DONE" });
+  const open = await f.createTask("Open", { pullRequestUrl, pullRequestState: "OPEN" });
+  await assert.rejects(f.call(f.inboxAgentToken, "PATCH", `/tasks/${open.id}`, { pullRequestUrl: null }), /Only a person/);
+  const completion = { status: "DONE", pullRequestState: "MERGED" };
+  await assert.rejects(f.call(f.inboxAgentToken, "PATCH", `/tasks/${open.id}`, completion), /verified GitHub/);
+  const monitor = (await f.call(f.adminToken, "POST", `/users/${f.inboxAgentId}/tokens`, {
+    name: "Monitor", permissions: ["task:update:branch", "task:update:status", "task:delivery:confirm"],
+  })).token;
+  await f.call(monitor, "PATCH", `/tasks/${open.id}`, completion);
+});
+
+test("protected paths persist and surface in the owner inbox before agent review", async () => {
+  const f = await inboxFixture("RISK");
+  const named = randomUUID();
+  const now = new Date().toISOString();
+  await db.prepare("INSERT INTO users (id, email, name, kind, role, created_at) VALUES (?, ?, ?, 'AGENT', 'MEMBER', ?)").run(named, "risk-named@example.com", "Named reviewer", now);
+  await db.prepare("INSERT INTO project_members (project_id, user_id, role, created_at) VALUES (?, ?, 'MEMBER', ?)").run(f.project.id, named, now);
+  const second = (await f.call(f.adminToken, "POST", `/users/${named}/tokens`, {
+    name: "Named reviewer", permissions: ["task:read", "task:gate:approve"],
+  })).token;
+  const reviewPolicy = {
+    requireIndependentReview: false, requiredReviewerCount: 1, allowedReviewerAgentIds: [],
+    protectedPaths: [{ pattern: "**/auth/**", reviewerAgentId: named, additionalReviewers: 1, requireHuman: true }],
+  };
+  await f.call(f.ownerToken, "PATCH", `/projects/${f.project.id}`, { reviewPolicy });
+  const pullRequestUrl = "https://github.com/example/repo/pull/193";
+  const task = await f.createTask("Review login", { status: "IN_REVIEW", pullRequestUrl, pullRequestState: "OPEN" });
+  const token = async (name: string, permissions: string[]) =>
+    (await f.call(f.adminToken, "POST", `/users/${f.inboxAgentId}/tokens`, { name, permissions })).token;
+  const worker = await token("Merge worker", ["task:read", "task:gate:evidence", "task:gate:execute"]);
+  const approver = await token("Gate approver", ["task:read", "task:gate:approve"]);
+  const { approveReviewedGate } = await import("../../smithy/src/gate.js");
+  const api = (credential: string) => ({ request: async (url: string, init?: RequestInit) =>
+    f.call(credential, init?.method === "POST" ? "POST" : "GET", url.slice(4), init?.body ? JSON.parse(String(init.body)) : undefined) });
+  const headSha = "a".repeat(40);
+  const path = `/tasks/${task.id}/gate`;
+  const record = (file: string) => f.call(worker, "PUT", path, { headSha, pullRequestUrl, baseRef: "main",
+    diff: { paths: [file], files: 1, lines: 10 }, requiredChecks: ["ci"], checks: [{ name: "ci", status: "PASS", headSha }] });
+  const review = async () => {
+    await f.call(f.inboxAgentToken, "PATCH", `/tasks/${task.id}`, { status: "APPROVED" });
+    assert.equal(await approveReviewedGate(api(approver), task.id, headSha, headSha, "APPROVED"), true);
+    return (await f.call(worker, "GET", path)).gate;
+  };
+  assert.equal((await f.call(worker, "GET", path)).requiresDiff, true);
+  await record("README.md");
+  assert.equal((await review()).approvedHeadSha, headSha);
+  await f.call(f.ownerToken, "PATCH", `/tasks/${task.id}`, { status: "IN_REVIEW" });
+  await record("Auth/login.ts");
+  const [item] = await f.inbox(f.ownerToken);
+  assert.ok(item?.detail?.includes("Auth/login.ts"));
+  await record("Auth/login.ts");
+  assert.equal((await f.inbox(f.ownerToken))[0]?.waitingSince, item.waitingSince);
+  const pending = await review();
+  assert.deepEqual(pending.risk.matched, ["Auth/login.ts"]);
+  assert.equal(pending.approvedHeadSha, null);
+  assert.deepEqual(pending.approvals, []);
+  await record("Auth/login.ts");
+  const partial = (await f.call(f.ownerToken, "POST", path + "/approve", { headSha })).gate;
+  assert.equal(partial.approvedHeadSha, null);
+  assert.equal(partial.approvals.length, 1);
+  await assert.rejects(f.call(f.ownerToken, "POST", path + "/merge", { headSha }), /approval/);
+  assert.equal(await approveReviewedGate(api(second), task.id, headSha, headSha, "APPROVED"), true);
+  assert.equal((await f.call(worker, "GET", path)).gate.approvedHeadSha, headSha);
+  await f.call(f.ownerToken, "POST", path + "/merge", { headSha });
+
+  // A verified target update keeps every approval only while the protected diff stays the same.
+  const update = async (previous: string, next: string, file: string) => {
+    const target = "f".repeat(40);
+    const body = (sha: string, paths: string[]) => ({ headSha: sha, pullRequestUrl, baseRef: "main", diff: { paths, files: 1, lines: 10 },
+      requiredChecks: ["ci"], checks: [{ name: "ci", status: "PASS", headSha: sha }] });
+    const queued = (await f.call(worker, "PUT", path, { ...body(previous, ["Auth/login.ts"]), queue: { position: 1, reason: "target update", updateTarget: target } })).gate;
+    assert.equal(queued.mergedHeadSha, previous);
+    return (await f.call(worker, "PUT", path, { ...body(next, [file]), verifiedUpdate: { previous, target } })).gate;
+  };
+  const same = "b".repeat(40), altered = "c".repeat(40);
+  const carried = await update(headSha, same, "Auth/login.ts");
+  assert.equal(carried.mergedHeadSha, same);
+  assert.equal(carried.approvals.length, 2);
+  assert.ok(carried.delivery.humanApprovedBy);
+  await f.call(worker, "POST", path + "/execute", { headSha: same, pullRequestUrl, baseRef: "main" });
+  const reset = await update(same, altered, "Auth/session.ts");
+  assert.equal(reset.mergedHeadSha, null);
+  assert.equal(reset.approvedHeadSha, null);
+  assert.deepEqual(reset.approvals, []);
+  assert.equal(reset.delivery.humanApprovedBy, undefined);
+});
+
 test("cancelling a task revokes its pending merge until a person authorizes it again", async () => {
   const f = await inboxFixture("GATEC");
   const pullRequestUrl = "https://github.com/example/repo/pull/134";
@@ -2447,6 +2555,27 @@ test("cancelling a task revokes its pending merge until a person authorizes it a
     await f.call(f.ownerToken, "POST", `/tasks/${task.id}/gate/merge`, { headSha });
     return task;
   };
+  const refreshed = await authorizeDuringRerun("Target-only merge");
+  const path = `/tasks/${refreshed.id}/gate`;
+  const lease = (holder: string, release = false) => f.call(worker, "POST", path + "/lease", { ...binding, holder, release });
+  const first = crypto.randomUUID(), second = crypto.randomUUID();
+  assert.equal((await lease(first)).acquired, true);
+  assert.equal((await lease(second)).acquired, false);
+  await lease(first, true);
+  assert.equal((await lease(second)).acquired, true);
+  await lease(second, true);
+  const target = "1".repeat(40), next = "2".repeat(40);
+  await f.call(worker, "PUT", path, { ...evidence(headSha, "PASS"), queue: { position: 1, reason: "target update", updateTarget: target } });
+  const carried = (await f.call(worker, "PUT", path, { ...evidence(next, "PENDING"), verifiedUpdate: { previous: headSha, target } })).gate;
+  assert.equal(carried.mergedHeadSha, next);
+  assert.equal(carried.approvals.length, 1);
+  assert.match((await send(worker, path + "/execute", { ...binding, headSha: next })).body, /not passing/);
+  await f.call(worker, "PUT", path, evidence(next, "PASS"));
+  await f.call(worker, "POST", path + "/execute", { ...binding, headSha: next });
+  const edited = (await f.call(worker, "PUT", path, evidence("3".repeat(40), "PASS"))).gate;
+  assert.equal(edited.mergedHeadSha, null);
+  assert.equal(edited.approvals.length, 0);
+
   const task = await authorizeDuringRerun("Cancelled while CI reruns");
   await f.call(f.ownerToken, "PATCH", `/tasks/${task.id}`, { status: "CANCELLED" });
   const cancelled = (await f.call(f.ownerToken, "GET", `/tasks/${task.id}/gate`)).gate;
@@ -3487,4 +3616,41 @@ test("recordings upload up to the 5 MB limit and stay private to the project", a
   assert.equal((await app.inject({ method: "GET", url: artifact.downloadUrl })).statusCode, 401);
   const tooBig = await f.send(f.ownerToken, "POST", `/runs/${f.run.id}/artifacts`, { type: "SCREENSHOT", name: "Big", headSha: f.headSha, mediaType: "video/mp4", data: Buffer.alloc(bytes.length + 1).toString("base64"), metadata: { stage: "AFTER" } });
   assert.equal(tooBig.statusCode, 400, tooBig.body);
+});
+
+for (const recovery of ["success", "failed read", "human retry"]) test(`verified update preserves UI proof and authorization after ${recovery}`, async () => {
+  const f = await proofFixture("PRF" + recovery.slice(0, 4).toUpperCase());
+  await f.changedFiles(["apps/web/src/App.tsx"]);
+  await f.capture("BEFORE");
+  await f.capture("AFTER");
+  const path = `/tasks/${f.task.id}/gate`;
+  const { token } = await f.call(f.adminToken, "POST", `/users/${f.inboxAgentId}/tokens`, { name: "Worker", permissions: ["task:read", "task:gate:evidence", "task:gate:execute"] });
+  const binding = { pullRequestUrl: "https://github.com/example/repo/pull/9", baseRef: "main" };
+  const evidence = (headSha: string) => ({ ...binding, headSha, requiredChecks: ["Quality"], checks: [{ name: "Quality", status: "PASS", headSha }] });
+  await f.call(token, "PUT", path, evidence(f.headSha));
+  const approval = await f.approve();
+  assert.equal(approval.statusCode, 200, approval.body);
+  await f.call(f.ownerToken, "POST", path + "/merge", { headSha: f.headSha });
+  const target = "b".repeat(40), headSha = "c".repeat(40);
+  for (const position of [2, 1]) {
+    await f.call(token, "PUT", path, { ...evidence(f.headSha), queue: { position, reason: "checks", updateTarget: target, checksSince: 1 } });
+  }
+  assert.equal((await f.notes()).filter(note => note.startsWith("Merge queue")).length, 1);
+  if (recovery !== "success") {
+    await f.call(token, "POST", path + "/result", { ...binding, headSha: f.headSha, status: "FAILED", error: "GITHUB_ERROR" });
+    if (recovery === "human retry") {
+      const retry = await f.call(f.ownerToken, "POST", path + "/merge", { headSha: f.headSha });
+      assert.equal(retry.gate.delivery.queue.updateTarget, target);
+      assert.equal(retry.gate.delivery.queue.checksSince, undefined);
+    }
+  }
+  const carried = await f.call(token, "PUT", path, { ...evidence(headSha), verifiedUpdate: { previous: f.headSha, target } });
+  assert.equal(carried.gate.delivery.status, "WAITING");
+  assert.equal(carried.gate.delivery.error, null);
+  assert.equal(carried.gate.mergedHeadSha, headSha);
+  await f.call(token, "POST", path + "/execute", { ...binding, headSha });
+  await f.call(token, "POST", path + "/result", { ...binding, headSha, status: "FAILED" });
+  const { gate } = await f.call(f.ownerToken, "POST", path + "/merge", { headSha });
+  assert.equal(gate.delivery.status, "WAITING");
+  assert.equal(gate.delivery.reviewedHead, f.headSha);
 });

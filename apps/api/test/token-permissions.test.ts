@@ -170,3 +170,24 @@ test("a token whose saved permission list is damaged can only read", async () =>
     assert.deepEqual(listed.permissions, [], "the token list must not call it unrestricted");
   }
 });
+
+test("project lessons collect findings, failed checks and failed runs and require a human session", async () => {
+  const project = (await ok(jwt, "POST", "/projects", { key: "LRN", name: "Lessons" })).project.id;
+  const url = "/projects/" + project;
+  const now = new Date().toISOString();
+  for (const title of ["First", "Second"]) {
+    const task = (await ok(jwt, "POST", url + "/tasks", { title })).task.id;
+    await db.prepare("INSERT INTO task_findings (id, task_id, author_id, severity, title, body, disposition, created_at, updated_at) VALUES (?, ?, ?, 'P1', 'Missing guard', '', 'OPEN', ?, ?)").run(randomUUID(), task, ownerId, now, now);
+    await db.prepare("INSERT INTO agent_runs (id, task_id, project_id, requested_by_id, kind, status, last_error, created_at, updated_at, completed_at) VALUES (?, ?, ?, ?, 'FIX', 'FAILED', 'Build timeout', ?, ?, ?)").run(randomUUID(), task, project, ownerId, now, now, now);
+    await db.prepare("INSERT INTO task_gate_evidence (task_id, head_sha, required_checks, checks_json, updated_at) VALUES (?, ?, ?, ?, ?)").run(task, "a".repeat(40), "[]", JSON.stringify([{ name: "Lint", status: "FAIL" }]), now);
+  }
+  const { lessons } = await ok(jwt, "GET", url + "/lessons");
+  assert.deepEqual(lessons.map((lesson: { text: string }) => lesson.text).sort(), ["Build timeout", "Lint", "Missing guard"]);
+  const endpoint = url + "/lessons/" + lessons[0].id;
+  const decision = { text: "Run checks", status: "APPROVED", taskType: null, path: null, role: null };
+  assert.equal((await call(await issue(ownerId, null), "PATCH", endpoint, decision)).statusCode, 403);
+  await ok(jwt, "PATCH", endpoint, decision);
+  await ok(jwt, "PATCH", endpoint, { ...decision, status: "REJECTED" });
+  assert.equal((await call(jwt, "PATCH", endpoint, decision)).statusCode, 404);
+  assert.deepEqual((await ok(jwt, "GET", "/projects/" + projectId + "/lessons")).lessons, []);
+});
