@@ -68,14 +68,16 @@ export class TaskApplicationService implements TaskService {
       if ("status" in input) assertTokenScope(context, "task:update:status");
       if (hasField(this.BRANCH_FIELDS)) assertTokenScope(context, "task:update:branch");
       if (hasField(this.META_FIELDS)) assertTokenScope(context, "task:update:meta");
+      const changesStatus = input.status !== undefined && input.status !== existing.status;
+      const changesPhase = input.phaseId !== undefined && input.phaseId !== existing.phaseId;
+      if (context.actor.kind === "AGENT" && (changesStatus || changesPhase) &&
+          (existing.status === "BACKLOG" || existing.status === "REFINING") && await repositories.tasks.isImported(taskId)) {
+        throw new ForbiddenError("A person must review the imported issue before changing its status or phase");
+      }
       if (input.status) {
         const project = await repositories.projects.findById(existing.projectId);
         if (!project) throw new NotFoundError("Project");
         this.assertStatusAvailable(project.availableStatuses, input.status);
-        if (context.actor.kind === "AGENT" && input.status !== existing.status &&
-            (existing.status === "BACKLOG" || existing.status === "REFINING") && await repositories.tasks.isImported(taskId)) {
-          throw new ForbiddenError("A person must review the imported issue before moving it out of intake");
-        }
         if (context.actor.kind === "AGENT" && input.status === TASK_CLAIM_TARGET_STATUS && TASK_CLAIM_SOURCE_STATUSES.includes(existing.status as (typeof TASK_CLAIM_SOURCE_STATUSES)[number])) {
           const resolutionStatuses = project.dependencyResolutionStatuses ?? DEFAULT_DEPENDENCY_RESOLUTION_STATUSES;
           const blockers = (await repositories.dependencies.listForTask(existing.id)).filter((dependency) => !resolutionStatuses.includes(dependency.status as (typeof resolutionStatuses)[number]));

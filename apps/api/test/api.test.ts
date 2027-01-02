@@ -294,6 +294,27 @@ test("GitHub intake verifies the latest label actor and keeps one external task 
   assert.deepEqual((await poll(enabled)).json(), { imported: 1, commentFailures: [7] });
   assert.deepEqual((await poll(enabled)).json(), { imported: 0 });
   assert.equal(missingReads, 1);
+
+  // A phase edit alone would make the report eligible for One Above All.
+  failure = 0;
+  const f = await managedFixture("MGTINTK");
+  const projectPath = "/projects/" + f.project.id;
+  process.env.ISSUE_INTAKE_CONFIG = JSON.stringify({ ...config, projectId: f.project.id });
+  const result = await f.call(f.adminToken, "POST", projectPath + "/issue-imports");
+  assert.equal(result.imported, 1);
+  const report = (await f.call(f.ownerToken, "GET", projectPath + "/tasks")).tasks
+    .find((item: { status: string }) => item.status === "BACKLOG");
+  const phaseId = (await f.call(f.ownerToken, "GET", projectPath + "/phases")).phases[0].id;
+  const { token } = await f.call(f.adminToken, "POST", "/users/" + f.implementer.id + "/tokens",
+    { name: "Phase editor", permissions: ["task:update:meta"] });
+  const edit = await app.inject({ method: "PATCH", url: "/api/tasks/" + report.id,
+    headers: { authorization: "Bearer " + token }, payload: { phaseId } });
+  assert.equal(edit.statusCode, 403, edit.body);
+  assert.match(edit.json().error, /person must review/);
+  await f.refuses(report.id, /not in the active phase/);
+  assert.deepEqual(await f.deliveries(report.id), []);
+  await f.patchTask(report.id, { phaseId });
+  assert.equal((await f.dispatch(report.id)).statusCode, 200);
 });
 
 test("agent capability profiles drive deterministic, auditable, capacity-safe routing", async (context) => {
