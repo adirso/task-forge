@@ -104,6 +104,10 @@ test("planning stages only the selected provider login in its private home", asy
       await mkdir(path.dirname(file), { recursive: true });
       await writeFile(file, "fixture");
     }
+    const filteredHome = path.join(source, "filtered");
+    const filteredEnv = { CODEX_API_KEY: "fixture" };
+    await preparePlanningLogin("codex", [], filteredHome, filteredEnv, source, { filtered: true });
+    await assert.rejects(readFile(path.join(filteredHome, ".codex/auth.json")), { code: "ENOENT" });
     const policy = planningPolicy({ ...DEFAULT_SANDBOX_POLICY, readPaths: [...allowed, path.join(source, "Library/Keychains"), "/Library/Keychains"] });
     assert.deepEqual(policy.readPaths, []);
     const invocation = await buildSandboxInvocation("claude", [], "/work/task", { ...policy, privateHome: home },
@@ -124,8 +128,9 @@ test("planning stages only the selected provider login in its private home", asy
     }
     assert.doesNotMatch(rules, /mDNSResponder/);
     const restricted = await buildSandboxInvocation("codex", [], "/work/task", { ...policy, networkAllow: ["example.org:443"], privateHome: home },
-      { platform: "darwin", resolveExecutable: async name => "/usr/bin/" + name });
-    assert.ok(restricted.args.join(" ").includes('(allow network-outbound (literal "/private/var/run/mDNSResponder"))'));
+      { platform: "darwin", proxy: { port: 40123 }, resolveExecutable: async name => "/usr/bin/" + name });
+    assert.doesNotMatch(restricted.args.join(" "), /mDNSResponder|dnssd/);
+    assert.match(restricted.args.join(" "), /localhost:40123/);
     assert.ok(rules.includes('(subpath "/Library/Developer/CommandLineTools")'));
     assert.ok(rules.includes('(allow mach-lookup (global-name "com.apple.trustd"))'));
     assert.doesNotMatch(rules, /\.config\/gh|\.gitconfig|\.ssh|\.netrc|\.git-credentials|\.codex|\.claude/);
@@ -1407,14 +1412,14 @@ test("the macOS sandbox lets a command start but not read outside its grants", {
   } finally { await rm(cwd, { recursive: true, force: true }); }
 });
 
-const BASE_MAC_PROFILE = '(version 1) (deny default) (allow process-exec) (allow process-fork) (allow signal (target self)) (allow sysctl-read) (allow mach-lookup (global-name "com.apple.cfprefsd.agent")) (allow mach-lookup (global-name "com.apple.SecurityServer")) (allow mach-lookup (global-name "com.apple.trustd.agent")) (allow mach-lookup (global-name "com.apple.system.logger")) (allow mach-lookup (global-name "com.apple.system.opendirectoryd.libinfo")) (allow mach-lookup (global-name "com.apple.dnssd.service")) (allow file-read-metadata) (allow file-read* (literal "/")) (allow file-read* (literal "/dev/null") (literal "/dev/zero") (literal "/dev/random") (literal "/dev/urandom") (literal "/dev/tty") (literal "/dev/autofs_nowait") (literal "/dev/dtracehelper")) (allow file-write* (literal "/dev/null") (literal "/dev/zero") (literal "/dev/tty") (literal "/dev/dtracehelper")) (allow file-read* (subpath "/usr") (subpath "/bin") (subpath "/sbin") (subpath "/System") (subpath "/Library") (subpath "/work/tmp") (subpath "/opt/auth") (subpath "/work/task") (subpath "/private/etc") (subpath "/usr/local/bin") (subpath "/private/var/db/timezone")) (allow file-write* (subpath "/work/tmp") (subpath "/work/task")) (deny file-write* (literal "/repo/.git/hooks") (subpath "/repo/.git/hooks")) (allow network-outbound (remote tcp "github.com:443"))';
+const BASE_MAC_PROFILE = '(version 1) (deny default) (allow process-exec) (allow process-fork) (allow signal (target self)) (allow sysctl-read) (allow mach-lookup (global-name "com.apple.cfprefsd.agent")) (allow mach-lookup (global-name "com.apple.SecurityServer")) (allow mach-lookup (global-name "com.apple.trustd.agent")) (allow mach-lookup (global-name "com.apple.system.logger")) (allow mach-lookup (global-name "com.apple.system.opendirectoryd.libinfo")) (allow file-read-metadata) (allow file-read* (literal "/")) (allow file-read* (literal "/dev/null") (literal "/dev/zero") (literal "/dev/random") (literal "/dev/urandom") (literal "/dev/tty") (literal "/dev/autofs_nowait") (literal "/dev/dtracehelper")) (allow file-write* (literal "/dev/null") (literal "/dev/zero") (literal "/dev/tty") (literal "/dev/dtracehelper")) (allow file-read* (subpath "/usr") (subpath "/bin") (subpath "/sbin") (subpath "/System") (subpath "/Library") (subpath "/work/tmp") (subpath "/opt/auth") (subpath "/work/task") (subpath "/private/etc") (subpath "/usr/local/bin") (subpath "/private/var/db/timezone")) (allow file-write* (subpath "/work/tmp") (subpath "/work/task")) (deny file-write* (literal "/repo/.git/hooks") (subpath "/repo/.git/hooks")) (allow network-outbound (remote tcp "localhost:40123"))';
 
 test("the browser setting changes the macOS profile only when it is on", async () => {
   const temporary = process.env.TMPDIR;
   process.env.TMPDIR = "/work/tmp";
   try {
     const profile = async (browser: boolean) => {
-      const { args } = await buildSandboxInvocation("provider", [], "/work/task", { ...DEFAULT_SANDBOX_POLICY, networkAllow: ["github.com:443"], readPaths: ["/opt/auth"], browser }, { platform: "darwin", denyWritePaths: ["/repo/.git/hooks"], resolveExecutable: async (name) => `/usr/local/bin/${name}` });
+      const { args } = await buildSandboxInvocation("provider", [], "/work/task", { ...DEFAULT_SANDBOX_POLICY, networkAllow: ["github.com:443"], readPaths: ["/opt/auth"], browser }, { platform: "darwin", proxy: { port: 40123 }, denyWritePaths: ["/repo/.git/hooks"], resolveExecutable: async (name) => `/usr/local/bin/${name}` });
       // Linux hosts resolve /bin and /sbin to /usr/bin and /usr/sbin and list both.
       return args[args.indexOf("-p") + 1]!.replace(' (subpath "/usr/bin")', "").replace(' (subpath "/usr/sbin")', "");
     };

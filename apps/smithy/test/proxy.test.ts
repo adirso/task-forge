@@ -96,7 +96,7 @@ test("proxy handlers pin upstream credentials and log only blocked hostnames", a
   t.mock.method(http, "createServer", (listener: () => void) => server.on("request", listener));
   t.mock.method(server, "listen", () => queueMicrotask(() => server.emit("listening")));
   const sent: (http.RequestOptions & { headers: http.OutgoingHttpHeaders })[] = [];
-  t.mock.method(http, "request", (options: http.RequestOptions) => {
+  t.mock.method(http, "request", (options: typeof sent[number]) => {
     sent.push(options);
     return { on() {}, destroy() {} };
   });

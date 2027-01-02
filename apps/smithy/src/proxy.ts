@@ -55,6 +55,11 @@ export async function startProxy(rules: string[], env: NodeJS.ProcessEnv, blocke
   service(permits("api.anthropic.com", 443) ? "https://api.anthropic.com" : undefined, "ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL", "x-api-key");
   service(permits("api.openai.com", 443) ? "https://api.openai.com" : undefined, "OPENAI_API_KEY", "OPENAI_BASE_URL", "authorization");
 
+  service(permits("api.openai.com", 443) ? "https://api.openai.com" : undefined, "CODEX_API_KEY", "OPENAI_BASE_URL", "authorization");
+  for (const name of ["ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN"]) {
+    service(permits("api.anthropic.com", 443) ? "https://api.anthropic.com" : undefined, name, "ANTHROPIC_BASE_URL", "authorization");
+  }
+
   const server = http.createServer((req, res) => {
     const raw = req.url ?? "";
     const headers = { ...req.headers };
@@ -65,7 +70,7 @@ export async function startProxy(rules: string[], env: NodeJS.ProcessEnv, blocke
     let transport: typeof http.request = http.request;
     const bearer = headers.authorization?.match(/^Bearer (.+)$/)?.[1];
     const endpoint = services.get(bearer ?? String(headers["x-api-key"]));
-    if (endpoint && raw.startsWith("/") && !raw.startsWith("//")) {
+    if (endpoint && req.method !== "TRACE" && raw.startsWith("/") && !raw.startsWith("//")) {
       const { origin, key, header } = endpoint;
       host = origin.hostname;
       port = Number(origin.port || (origin.protocol === "https:" ? 443 : 80));

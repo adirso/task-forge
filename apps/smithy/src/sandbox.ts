@@ -201,7 +201,7 @@ function macProfile(proxy: ProxyEndpoint | undefined, cwd: string, executable: s
     "(allow process-fork)",
     "(allow signal (target self))",
     "(allow sysctl-read)",
-    // Providers need preferences, trust, identity, logging, and DNS services;
+    // Providers need preferences, trust, identity and logging services;
     // avoid the unrestricted mach-lookup capability.
     ...["com.apple.cfprefsd.agent", "com.apple.SecurityServer", "com.apple.trustd.agent", "com.apple.system.logger", "com.apple.system.opendirectoryd.libinfo", ...(policy.networkAllow[0] === "*" ? ["com.apple.dnssd.service"] : [])]
       .map((service) => `(allow mach-lookup (global-name ${quote(service)}))`),
@@ -214,7 +214,7 @@ function macProfile(proxy: ProxyEndpoint | undefined, cwd: string, executable: s
     ...(writePaths.length ? [`(allow file-write* ${writePaths.map((entry) => `(subpath ${quote(entry)})`).join(" ")})`] : []),
     ...deniedWrites.map((entry) => `(deny file-write* (literal ${quote(entry)}) (subpath ${quote(entry)}))`),
     ...(policy.readOnly ? withRealPaths([path.join(cwd, ".git"), ...extraReadPaths]).map(entry => `(deny file-read* (subpath ${quote(entry)}))`) : []),
-    // Darwin resolver IPC and system certificate evaluation, without user Keychain access.
+    // System certificate evaluation, without user Keychain access.
     ...(policy.readOnly && network.length ? [
       '(allow mach-lookup (global-name "com.apple.trustd"))',
     ] : []),
