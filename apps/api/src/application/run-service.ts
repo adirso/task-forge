@@ -110,7 +110,13 @@ export class AgentRunApplicationService {
       if (run.kind !== "PLAN" && agent?.cooldownUntil && agent.cooldownUntil > now && task.assigneeId === userId && ["PENDING", "FAILED"].includes(run.status)) {
         return { parked: await parkRun(r, project, task, run, { agentId: userId, until: agent.cooldownUntil, reason: agent.cooldownReason ?? "The provider's limit is not over yet.", attempted: false }, now, this.newId) };
       }
-      const claimed = await r.runs.claim(runId, userId, now, new Date(Date.parse(now) + Math.max(5_000, Math.min(15 * 60_000, leaseMs))).toISOString());
+      // A retry or reassignment replaces both labels. Preserve the previous attempt in the same conditional write.
+      const prior = [...run.priorContributors ?? []];
+      if (run.executedById && ["IMPLEMENTATION", "FIX"].includes(run.kind)) {
+        prior.push({ agentId: run.executedById, provider: run.provider ?? null });
+      }
+      const expires = new Date(Date.parse(now) + Math.max(5_000, Math.min(15 * 60_000, leaseMs))).toISOString();
+      const claimed = await r.runs.claim(runId, userId, now, expires, run.controlVersion, prior);
       if (!claimed) throw new ValidationError("Agent run is already leased or no longer runnable");
       const targetBase = await mergeBase(r, project, task, run.kind === "IMPLEMENTATION" || run.kind === "FIX");
       return { run: { ...(await r.runs.findById(runId))!, targetBase } };
@@ -154,7 +160,7 @@ export class AgentRunApplicationService {
   async heartbeat(context: RequestContext, runId: string, controlVersion: number, leaseMs = 60_000) { return this.unitOfWork.run(async (r) => { await r.runs.expire(this.now()); const run = await r.runs.findById(runId); if (!run) throw new NotFoundError("Agent run"); await this.authorize(r, context, run.projectId); const now = this.now(); const ok = await r.runs.heartbeat(runId, context.actor.userId, controlVersion, now, new Date(Date.parse(now) + Math.max(5_000, Math.min(15 * 60_000, leaseMs))).toISOString()); if (!ok) { const current = await r.runs.findById(runId); if (current && (current.controlVersion !== controlVersion || current.controlState !== "ACTIVE")) throw new ConflictError("Agent run control decision superseded this worker"); throw new ValidationError("Agent run lease is stale"); } return r.runs.findById(runId); }); }
 
   /** The lease owner reports which model it is running; a different model than requested is a visible fallback. */
-  async recordModel(context: RequestContext, runId: string, input: { model: string | null; controlVersion: number }) {
+  async recordModel(context: RequestContext, runId: string, input: { provider?: string; model: string | null; controlVersion: number }) {
     return this.unitOfWork.run(async (r) => {
       const run = await r.runs.findById(runId);
       if (!run) throw new NotFoundError("Agent run");
@@ -165,7 +171,7 @@ export class AgentRunApplicationService {
       const missed = run.escalationStatus === "ESCALATED" && run.requestedModel && model !== run.requestedModel
         ? `Requested model ${run.requestedModel} is not available on the runner, so ${model ?? "its default model"} was used.`
         : null;
-      const ok = await r.runs.recordModel(runId, context.actor.userId, input.controlVersion, { model, escalationStatus: missed ? "FALLBACK" : run.escalationStatus ?? null, escalationReason: missed ? `${run.escalationReason ?? ""} ${missed}`.trim() : run.escalationReason ?? null }, now);
+      const ok = await r.runs.recordModel(runId, context.actor.userId, input.controlVersion, { provider: input.provider ? redact(input.provider) : null, model, escalationStatus: missed ? "FALLBACK" : run.escalationStatus ?? null, escalationReason: missed ? `${run.escalationReason ?? ""} ${missed}`.trim() : run.escalationReason ?? null }, now);
       if (!ok) throw new ConflictError("Agent run control decision superseded this worker");
       if (missed) {
         await postTaskNote(r, context, run.taskId, `Fix run fell back to a different model. ${missed}`, now, this.newId);

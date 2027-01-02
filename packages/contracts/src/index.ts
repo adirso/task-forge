@@ -48,6 +48,7 @@ export const trustedDiffSchema = z.object({
 export type TrustedDiff = z.infer<typeof trustedDiffSchema>;
 
 export const projectReviewPolicySchema = z.object({
+  differentProvider: z.enum(["off", "prefer", "require"]).optional(),
   maxChangedFiles: z.number().int().positive().optional(),
   maxChangedLines: z.number().int().positive().optional(),
   protectedPaths: z.array(z.object({
@@ -76,6 +77,7 @@ export const projectReviewPolicySchema = z.object({
 });
 export type ProjectReviewPolicy = z.infer<typeof projectReviewPolicySchema>;
 export const DEFAULT_PROJECT_REVIEW_POLICY: ProjectReviewPolicy = {
+  differentProvider: "off",
   requireIndependentReview: true,
   requiredReviewerCount: 1,
   allowedReviewerAgentIds: [],
@@ -115,7 +117,7 @@ export type RunLimitDecision = z.infer<typeof runLimitDecisionSchema>;
 export type TaskManagementAction = z.infer<typeof taskManagementActionSchema>;
 export type ManagementRole = "IMPLEMENTER" | "REVIEWER";
 /** The hand-over a task is waiting for, already resolved to an agent. */
-export interface ManagementStep { role: ManagementRole; kind: "IMPLEMENTATION" | "REVIEW" | "FIX" | "RE_REVIEW"; agentId: string }
+export interface ManagementStep { holdReason?: string; role: ManagementRole; kind: "IMPLEMENTATION" | "REVIEW" | "FIX" | "RE_REVIEW"; agentId: string }
 export interface ManagementDispatch { role: ManagementRole; agentId: string; dispatchedAt: string }
 /** Why a task needs more agent runs than its limit allows. */
 export interface RunLimitRequest { runCount: number; runLimit: number; fixRounds: number; nextKind: ManagementStep["kind"]; findings: string[] }
@@ -176,6 +178,7 @@ export interface ManagementStatus {
   holds: Array<{ taskId: string; hold: ManagementHold }>;
 }
 export const agentRunModelSchema = z.object({
+  provider: z.string().trim().min(1).max(120).optional(),
   model: z.string().trim().min(1).max(120).nullable(),
   controlVersion: z.number().int().nonnegative(),
 });
@@ -1310,7 +1313,7 @@ export interface TaskGate {
   approvedHeadSha: string | null; approvedById: string | null; approvedAt: string | null;
   mergedHeadSha: string | null; mergedById: string | null; mergedAt: string | null; updatedAt: string;
   risk?: { matched: string[]; required: number; named: string[]; humanPending: boolean; blocked?: string };
-  delivery?: { queue?: { position: number; reason: string; updateTarget?: string; submitted?: boolean; checksSince?: number }; reviewedHead?: string; diff?: TrustedDiff; firstSeenAt?: string; pendingReviewers?: string[]; humanApprovedBy?: string; pullRequestUrl: string; baseRef: string; status: "WAITING" | "FAILED" | "MERGED"; error: string | null; confirmedAt: string | null } | null;
+  delivery?: { queue?: { position: number; reason: string; updateTarget?: string; submitted?: boolean; checksSince?: number }; reviewedHead?: string; diff?: TrustedDiff; firstSeenAt?: string; pendingReviewers?: string[]; pendingProviders?: Record<string, string | null>; humanApprovedBy?: string; pullRequestUrl: string; baseRef: string; status: "WAITING" | "FAILED" | "MERGED"; error: string | null; confirmedAt: string | null } | null;
   repair?: GateRepair | null;
 }
 /** Automatic repairs of this pull request after failed checks or merge conflicts. */

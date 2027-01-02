@@ -232,6 +232,36 @@ const evidence = (headSha: string, status: "PASS" | "FAIL" | "PENDING", mergeCon
 const report = (taskId: string, body: object) => call("PUT", `/tasks/${taskId}/gate`, body, workerToken);
 const sha = (digit: string) => digit.repeat(40);
 
+test("strict review after a cooldown move before the first claim accepts a different provider", async () => {
+  const task = await createTask({ [helperId]: ready }, {
+    reviewPolicy: { requireIndependentReview: true, requiredReviewerCount: 1, allowedReviewerAgentIds: [reviewerId], differentProvider: "require" },
+  });
+  const path = `/tasks/${task.id}`;
+  const claim = async (id: string, agent: string, provider: string) => {
+    const { run } = await call("POST", `/runs/${id}/claim`, { leaseMs: 60_000 }, as(agent));
+    await call("PUT", `/runs/${id}/model`, { provider, model: "one", controlVersion: run.controlVersion }, as(agent));
+    return run.controlVersion;
+  };
+  const seed = await newTask(task.projectId);
+  await call("PATCH", `/tasks/${seed.id}`, { assigneeId: reviewerId });
+  const previous = (await call("POST", `/tasks/${seed.id}/runs`, { kind: "IMPLEMENTATION" })).run;
+  const previousVersion = await claim(previous.id, reviewerId, "East");
+  await call("POST", `/runs/${previous.id}/complete`, { status: "SUCCEEDED", controlVersion: previousVersion }, as(reviewerId));
+
+  const { run } = await call("POST", path + "/runs", { kind: "IMPLEMENTATION" });
+  await db.prepare("UPDATE users SET cooldown_until = ? WHERE id = ?").run(new Date(Date.now() + 60_000).toISOString(), implementerId);
+  assert.equal((await request("POST", `/runs/${run.id}/claim`, { leaseMs: 60_000 }, as(implementerId))).status, 409);
+  const runVersion = await claim(run.id, helperId, "South");
+  await handOver(task.id, helperId, sha("a"), "READY_FOR_REVIEW");
+  await call("POST", `/runs/${run.id}/complete`, { status: "SUCCEEDED", controlVersion: runVersion }, as(helperId));
+  assert.equal((await getTask(task.id)).assigneeId, reviewerId);
+  await report(task.id, evidence(sha("a"), "PASS", false));
+  const review = (await call("POST", path + "/runs", { kind: "REVIEW" })).run;
+  await claim(review.id, reviewerId, "East");
+  await call("POST", path + "/gate/approve", { headSha: sha("a") }, reviewerGateToken);
+  assert.equal((await getGate(task.id)).approvedHeadSha, sha("a"));
+});
+
 test("a limited run moves to another eligible agent, and nobody reviews their own work", async () => {
   // The reviewer has free capacity too, but taking over the code would make it review itself.
   const task = await createTask({ [helperId]: ready, [reviewerId]: ready }, { reviewPolicy: { requireIndependentReview: true, requiredReviewerCount: 1, allowedReviewerAgentIds: [reviewerId] } });

@@ -196,6 +196,7 @@ export interface WebhookDeliveryRepository {
   purgeDelivered(before: string, limit: number): Promise<number>;
 }
 export interface AgentRunRepository {
+  latestProvider(projectId: string, agentId: string): Promise<string | null>;
   create(input: AgentRunEntity): Promise<AgentRunEntity>;
   findById(id: string): Promise<AgentRunEntity | null>;
   listForTask(taskId: string): Promise<AgentRunEntity[]>;
@@ -204,16 +205,16 @@ export interface AgentRunRepository {
   findCycleGrant(requestId: string): Promise<AgentCycleGrantEntity | null>;
   grantCycle(input: AgentCycleGrantEntity): Promise<{ grant: AgentCycleGrantEntity; created: boolean }>;
   expire(now: string): Promise<number>;
-  claim(id: string, owner: string, now: string, leaseExpiresAt: string): Promise<boolean>;
+  claim(id: string, owner: string, now: string, leaseExpiresAt: string, controlVersion: number, prior: NonNullable<AgentRunEntity["priorContributors"]>): Promise<boolean>;
   heartbeat(id: string, owner: string, controlVersion: number, now: string, leaseExpiresAt: string): Promise<boolean>;
   complete(id: string, owner: string, controlVersion: number, status: "SUCCEEDED" | "FAILED" | "CANCELLED", now: string, error?: string | null): Promise<boolean>;
   cancel(id: string, now: string, error?: string | null): Promise<boolean>;
-  recordModel(id: string, owner: string, controlVersion: number, input: Pick<AgentRunEntity, "model" | "escalationStatus" | "escalationReason">, now: string): Promise<boolean>;
+  recordModel(id: string, owner: string, controlVersion: number, input: Pick<AgentRunEntity, "provider" | "model" | "escalationStatus" | "escalationReason">, now: string): Promise<boolean>;
   findIntervention(requestId: string): Promise<AgentRunInterventionEntity | null>;
   /** Active runs waiting for a provider limit or an automatic repair, the earliest first. */
   listWaiting(): Promise<AgentRunEntity[]>;
   /** Ends any wait, unless the update starts one. */
-  applyIntervention(id: string, expectedVersion: number, update: Partial<Pick<AgentRunEntity, "timeoutAt" | "status" | "controlState" | "assignedAgentId" | "inputRequest" | "inputResponse" | "inputRequestedAt" | "inputAnsweredAt" | "takeoverById" | "maxAttempts" | "lastError" | "completedAt" | "retryAt" | "retryReason" | "retryCount" | "movedFromAgentId">>, now: string): Promise<boolean>;
+  applyIntervention(id: string, expectedVersion: number, update: Partial<Pick<AgentRunEntity, "timeoutAt" | "status" | "controlState" | "assignedAgentId" | "inputRequest" | "inputResponse" | "inputRequestedAt" | "inputAnsweredAt" | "takeoverById" | "maxAttempts" | "lastError" | "completedAt" | "retryAt" | "retryReason" | "retryCount" | "movedFromProvider" | "movedFromAgentId">>, now: string): Promise<boolean>;
   recordIntervention(input: AgentRunInterventionEntity): Promise<void>;
 }
 export interface AgentContextPackRepository {
@@ -262,7 +263,7 @@ export interface TaskGateRepository {
   findByTask(taskId: string): Promise<TaskGateEntity | null>;
   save(input: TaskGateEntity): Promise<TaskGateEntity>;
   invalidateApprovals(taskId: string): Promise<void>;
-  approve(taskId: string, headSha: string, actorId: string, policy: { requiredReviewerCount: number; excludedReviewerId: string | null; named?: string[]; allowedReviewerIds: string[] }, now: string): Promise<TaskGateEntity | null>;
+  approve(taskId: string, headSha: string, actorId: string, policy: { requiredReviewerCount: number; excludedReviewerId: string | null; named?: string[]; allowedReviewerIds: string[]; provider?: string | null }, now: string): Promise<TaskGateEntity | null>;
   merge(taskId: string, headSha: string, actorId: string, now: string): Promise<TaskGateEntity | null>;
   /** Clears an authorization GitHub has not confirmed as merged. Returns the head it covered, or null when there was none. */
   revokeMergeAuthorization(taskId: string, now: string): Promise<string | null>;

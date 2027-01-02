@@ -1,3 +1,4 @@
+import { chooseReviewer, providerFallback, providerHold, providerPolicyEnabled } from "./review-provider.js";
 import { randomUUID } from "node:crypto";
 import type { AgentWorkflow, ManagementAgent, ManagementHold, ManagementSnapshot, ManagementStatus, ManagementStep, ProjectManagementPolicy, RunLimitDecision, RunLimitRequest, TaskManagementAction } from "@taskforge/contracts";
 import { assertAgentBudgetAllows } from "./agent-usage-service.js";
@@ -92,7 +93,7 @@ export class ManagementApplicationService {
         workflow: project.agentWorkflow,
         activePhase: phase ? { id: phase.id, number: phase.number } : null,
         agents: [...agents.values()],
-        tasks: items.map((item) => {
+        tasks: await Promise.all(items.map(async (item) => {
           const { task, runs, runLimit, dispatch } = item;
           const latest = runs[0];
           return {
@@ -102,12 +103,12 @@ export class ManagementApplicationService {
             }),
             id: task.id, number: task.number, title: task.title, status: task.status, priority: task.priority, position: task.position,
             assigneeId: task.assigneeId, assigneeKind: task.assignee?.kind ?? null, active: isActive(project, item), blockedBy: blockers(task), runCount: runs.length, runLimit,
-            next: nextStep(project, item, canWork),
+            next: (await this.routeReview(r, project, item, agents, nextStep(project, item, canWork))).step,
             dispatch: dispatch ? { role: dispatch.role, agentId: dispatch.agentId, dispatchedAt: dispatch.dispatchedAt } : null,
             hold: item.hold && isOpen(item.hold) ? toHold(item.hold) : null,
             latestRun: latest ? { id: latest.id, kind: latest.kind, status: latest.status, controlState: latest.controlState, agentId: latest.executedById ?? latest.assignedAgentId, attemptCount: latest.attemptCount, maxAttempts: latest.maxAttempts, createdAt: latest.createdAt, updatedAt: latest.updatedAt, completedAt: latest.completedAt, retryAt: latest.retryAt ?? null } : null,
           };
-        }),
+        })),
       };
     });
   }
@@ -239,12 +240,27 @@ export class ManagementApplicationService {
     return { taskId: item.task.id, runId };
   }
 
+  private async routeReview(r: RepositorySet, project: ManagedProject, item: ManagedTaskEntity, agents: Map<string, ManagementAgent>, step: ManagementStep | null) {
+    if (step?.role !== "REVIEWER" || !providerPolicyEnabled(project.reviewPolicy)) return { step, fallback: false };
+    const waiting = (agent: ManagementAgent) => Number(Boolean(agent.unavailableReason)
+      || (agent.maxConcurrency !== null && agent.busyTasks >= agent.maxConcurrency));
+    const candidates = [...agents.values()].filter(agent => agent.id !== project.managementPolicy.managerAgentId && agent.id !== project.managementPolicy.implementerAgentId
+      && (!unclaimedRun(item)?.assignedAgentId || agent.id === step.agentId))
+      .sort((a, b) => waiting(a) - waiting(b) || Number(b.id === step.agentId) - Number(a.id === step.agentId) || a.busyTasks - b.busyTasks || a.id.localeCompare(b.id));
+    const choice = await chooseReviewer(r, project.id, project.reviewPolicy, item.runs, candidates.map(agent => agent.id));
+    if (!choice) return { step: { ...step, holdReason: providerHold }, fallback: false };
+    return { step: { ...step, agentId: choice.id }, fallback: choice.fallback };
+  }
+
   private async dispatch(r: RepositorySet, context: RequestContext, project: ManagedProject, items: ManagedTaskEntity[], item: ManagedTaskEntity) {
     const { task: existing } = item;
     if (item.dispatch) throw new ConflictError("This step was already handed over");
     const agents = await this.agents(r, project, items);
     const step = nextStep(project, item, (id) => agents.get(id)?.unavailableReason === null);
     if (!step) throw new ConflictError(hasOpenRun(item) ? "This task still has an open agent run" : "This task is not waiting for a hand-over");
+    const route = await this.routeReview(r, project, item, agents, step);
+    if (route.step?.holdReason) return this.hold(r, context, item, { kind: "STUCK", reason: route.step.holdReason, request: null });
+    if (route.step) step.agentId = route.step.agentId;
     const agent = agents.get(step.agentId);
     if (!agent || agent.unavailableReason) throw new ConflictError(`${agent?.name ?? "The agent"} cannot take this task because ${agent?.unavailableReason ?? "it was removed"}`);
     if (agent.maxConcurrency !== null && agent.busyTasks >= agent.maxConcurrency) throw new ConflictError(`${agent.name} is at capacity`);
@@ -261,6 +277,7 @@ export class ManagementApplicationService {
     await assertAgentBudgetAllows(r, existing);
 
     const now = this.now();
+    if (route.fallback) await postTaskNote(r, context, existing.id, providerFallback, now, this.newId);
     const status = starting ? implementationQueue : existing.status;
     const task = await r.tasks.update(existing.id, { status, assigneeId: step.agentId });
     // Runners start on the waiting statuses by themselves. In any other one they need a run to claim.
@@ -287,6 +304,11 @@ export class ManagementApplicationService {
   private async agents(r: RepositorySet, project: ManagedProject, items: ManagedTaskEntity[]) {
     const { implementerAgentId, reviewerAgentId } = project.managementPolicy;
     const ids = [...new Set([implementerAgentId, reviewerAgentId, ...items.flatMap((item) => item.runs.map((run) => run.executedById))].filter((id): id is string => Boolean(id)))];
+    if (providerPolicyEnabled(project.reviewPolicy)) {
+      for (const member of await r.memberships.list(project.id)) {
+        if (member.kind === "AGENT" && !ids.includes(member.id)) ids.push(member.id);
+      }
+    }
     const busy = await r.management.busyTaskCounts(ids);
     const agents = new Map<string, ManagementAgent>();
     for (const id of ids) {

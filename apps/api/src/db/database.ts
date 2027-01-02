@@ -1127,6 +1127,27 @@ export const migrations: readonly Migration[] = [
       )${dialect === "mysql" ? " ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci" : ""}`, []);
     },
   },
+  {
+    version: "0057_review_provider",
+    async up(db, dialect) {
+      for (const table of ["agent_runs", "task_gate_approvals"]) {
+        if (!(await hasColumn(db, dialect, table, "provider"))) {
+          await db.run(`ALTER TABLE ${table} ADD COLUMN provider VARCHAR(120) NULL`, []);
+        }
+      }
+    },
+  },
+  {
+    version: "0058_moved_run_provider",
+    async up(db, dialect) {
+      if (!(await hasColumn(db, dialect, "agent_runs", "prior_contributors"))) {
+        await db.run("ALTER TABLE agent_runs ADD COLUMN prior_contributors TEXT NULL", []);
+      }
+      if (!(await hasColumn(db, dialect, "agent_runs", "moved_from_provider"))) {
+        await db.run("ALTER TABLE agent_runs ADD COLUMN moved_from_provider VARCHAR(120) NULL", []);
+      }
+    },
+  },
 ];
 
 async function validateMigrationLedger(adapter: Adapter, registry: readonly Migration[]) {

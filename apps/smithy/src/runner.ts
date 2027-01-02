@@ -488,8 +488,8 @@ export class SmithyRunner {
       if (!Number.isInteger(controlVersion) || controlVersion! < 1) throw new Error("TaskForge claim did not return a valid run control version");
       const requestedModel = claimResponse.run?.requestedModel ?? null;
       const { cmd, model } = selectModel(config, requestedModel);
-      if (requestedModel || model) {
-        const report = api.request(`/api/runs/${runId}/model`, { method: "PUT", body: JSON.stringify({ model: model ?? null, controlVersion }) });
+      {
+        const report = api.request(`/api/runs/${runId}/model`, { method: "PUT", body: JSON.stringify({ provider: job.provider, model: model ?? null, controlVersion }) });
         // Reporting is only essential when TaskForge asked for a model; older APIs do not have the endpoint.
         await (requestedModel ? report : report.catch(() => undefined));
       }

@@ -160,7 +160,7 @@ test("human can log in and create a project", async () => {
   assert.equal(project.json().project.members[0].projectRole, "OWNER");
   assert.equal(project.json().project.mergeTarget, "main");
   assert.deepEqual(project.json().project.dependencyResolutionStatuses, ["DONE", "CANCELLED"]);
-  assert.deepEqual(project.json().project.reviewPolicy, { requireIndependentReview: true, requiredReviewerCount: 1, allowedReviewerAgentIds: [] });
+  assert.deepEqual(project.json().project.reviewPolicy, { differentProvider: "off", requireIndependentReview: true, requiredReviewerCount: 1, allowedReviewerAgentIds: [] });
   const phaseTarget = await app.inject({ method: "PATCH", url: `/api/projects/${projectId}`, headers: { authorization: `Bearer ${jwtToken}` }, payload: { mergeTarget: "phase" } });
   assert.equal(phaseTarget.statusCode, 200, phaseTarget.body);
   assert.equal(phaseTarget.json().project.mergeTarget, "phase");
@@ -3259,6 +3259,143 @@ async function managedFixture(label: string, options: { maxActiveTasks?: number;
   const patchTask = async (id: string, payload: object) => (await f.call(f.ownerToken, "PATCH", `/tasks/${id}`, payload)).task;
   return { ...f, project, managerId, managerToken, implementer, snapshot, find, act, dispatch, refuses, deliveries, finishRun, patchTask };
 }
+
+test("unmanaged reviews dispatch busy agents and notify the owner about offline agents", async () => {
+  const f = await managedFixture("PROVWAIT");
+  const report = async (agent: typeof f.reviewer, provider: string) => {
+    const { id } = await f.createTask("Delivery", { status: "IN_PROGRESS", assigneeId: agent.id });
+    const { run } = await f.call(f.ownerToken, "POST", `/tasks/${id}/runs`, { kind: "IMPLEMENTATION" });
+    const { controlVersion } = (await f.call(agent.token, "POST", `/runs/${run.id}/claim`, { leaseMs: 60_000 })).run;
+    await f.call(agent.token, "PUT", `/runs/${run.id}/model`, { provider, model: "one", controlVersion });
+    await f.call(agent.token, "POST", `/runs/${run.id}/complete`, { status: "SUCCEEDED", controlVersion });
+    return id;
+  };
+  const profile = (health: string) => f.call(f.adminToken, "PATCH", `/users/${f.reviewer.id}/capabilities`, {
+    provider: "custom", model: "model", repositories: ["*"], skills: [], taskTypes: ["FEATURE"],
+    maxConcurrency: 1, availability: "AVAILABLE", health,
+  });
+  await report(f.reviewer, "South");
+  for (const differentProvider of ["prefer", "require"]) {
+    await f.call(f.ownerToken, "PATCH", `/projects/${f.project.id}`, {
+      managementPolicy: null, reviewPolicy: { ...f.project.reviewPolicy, differentProvider, allowedReviewerAgentIds: [f.reviewer.id] },
+    });
+    await profile("HEALTHY");
+    for (const explicit of [false, true]) {
+      const id = await report(f.implementer, "North");
+      const task = await f.patchTask(id, { status: "READY_FOR_REVIEW", ...(explicit ? { assigneeId: f.reviewer.id } : {}) });
+      assert.equal(task.assigneeId, f.reviewer.id);
+      assert.deepEqual((await f.deliveries(id)).filter(d => d.agentId === f.reviewer.id).map(d => d.event).sort(),
+        ["task.assigned", "task.status_changed"]);
+    }
+    await profile("OFFLINE");
+    const id = await report(f.implementer, "North");
+    assert.equal((await f.patchTask(id, { status: "READY_FOR_REVIEW" })).assigneeId, f.project.ownerId);
+    assert.match((await f.call(f.ownerToken, "GET", `/tasks/${id}/updates`)).updates[0].body, /unavailable/);
+    assert.equal((await f.deliveries(id)).some(d => d.agentId === f.reviewer.id), false);
+    assert.ok(await db.prepare("SELECT id FROM notifications WHERE task_id = ? AND user_id = ? AND title LIKE 'Review is waiting%'").get(id, f.project.ownerId));
+  }
+});
+
+test("strict review excludes every provider after manual run reassignments", async () => {
+  const f = await escalationFixture("REPROV", null);
+  const path = `/tasks/${f.task.id}`;
+  const headSha = "b".repeat(40);
+  const claim = async (id: string, token: string, provider: string) => {
+    const { controlVersion } = (await f.call(token, "POST", `/runs/${id}/claim`, { leaseMs: 60_000 })).run;
+    await f.call(token, "PUT", `/runs/${id}/model`, { provider, model: "one", controlVersion });
+    return controlVersion;
+  };
+  await f.call(f.ownerToken, "PATCH", `/projects/${f.project.id}`, {
+    reviewPolicy: { ...f.project.reviewPolicy, differentProvider: "require", allowedReviewerAgentIds: [f.reviewer.id] },
+  });
+  const { run } = await f.call(f.ownerToken, "POST", path + "/runs", { kind: "IMPLEMENTATION" });
+  const reassign = (agentId: string, controlVersion: number) => f.call(f.ownerToken, "POST", `/runs/${run.id}/interventions`,
+    { action: "REASSIGN", agentId, controlVersion }, randomUUID());
+  await reassign(f.strong.id, await claim(run.id, f.inboxAgentToken, "North"));
+  await reassign(f.inboxAgentId, await claim(run.id, f.strong.token, "South"));
+  const controlVersion = await claim(run.id, f.inboxAgentToken, "East");
+  await f.call(f.inboxAgentToken, "PUT", `/runs/${run.id}/handoff`, { branch: "agent/reprov", headSha, branchPublished: true,
+    pullRequestUrl: "https://github.com/example/repo/pull/9", pullRequestTitle: "Reassigned", pullRequestState: "OPEN", status: "PUBLISHED", controlVersion });
+  await f.call(f.inboxAgentToken, "POST", `/runs/${run.id}/complete`, { status: "SUCCEEDED", controlVersion });
+  await f.call(f.ownerToken, "PUT", path + "/gate", { headSha, requiredChecks: ["CI"], checks: [{ name: "CI", status: "PASS", headSha }] });
+  await f.call(f.ownerToken, "PATCH", path, { status: "READY_FOR_REVIEW", assigneeId: f.reviewer.id });
+  const { token } = await f.call(f.adminToken, "POST", `/users/${f.reviewer.id}/tokens`, { name: "Gate", permissions: ["task:gate:approve"] });
+  for (const provider of ["North", "South"]) {
+    const review = (await f.call(f.ownerToken, "POST", path + "/runs", { kind: "REVIEW" })).run;
+    const version = await claim(review.id, f.reviewer.token, provider);
+    await assert.rejects(f.call(token, "POST", path + "/gate/approve", { headSha }), /different provider/);
+    await f.call(f.reviewer.token, "POST", `/runs/${review.id}/complete`, { status: "SUCCEEDED", controlVersion: version });
+    await assert.rejects(f.call(f.ownerToken, "POST", path + "/route", { overrideAgentId: f.reviewer.id }), /review policy/);
+  }
+});
+
+test("managed reviews use reported providers, record fallback and hold for a person", async () => {
+  const f = await managedFixture("PROVDR", { maxActiveTasks: 10 });
+  const configure = (differentProvider: string) => f.call(f.ownerToken, "PATCH", `/projects/${f.project.id}`, {
+    reviewPolicy: { ...f.project.reviewPolicy, differentProvider },
+  });
+  const report = async (agent: typeof f.implementer, provider: string) => {
+    const { id } = await f.createTask("Provider routing", { status: "IN_PROGRESS", assigneeId: agent.id });
+    const { run } = await f.call(f.ownerToken, "POST", `/tasks/${id}/runs`, { kind: "IMPLEMENTATION" });
+    const { controlVersion } = (await f.call(agent.token, "POST", `/runs/${run.id}/claim`, { leaseMs: 60_000 })).run;
+    await f.call(agent.token, "PUT", `/runs/${run.id}/model`, { provider, model: "one", controlVersion });
+    await f.call(agent.token, "POST", `/runs/${run.id}/complete`, { status: "SUCCEEDED", controlVersion });
+    return id;
+  };
+  await configure("require");
+  for (const method of ["assign", "route"]) {
+    const id = await report(f.implementer, "North");
+    await f.patchTask(id, { status: "READY_FOR_REVIEW" });
+    if (method === "assign") await f.patchTask(id, { assigneeId: f.reviewer.id });
+    else await f.call(f.ownerToken, "POST", `/tasks/${id}/route`, { overrideAgentId: f.reviewer.id });
+    assert.equal((await f.call(f.ownerToken, "GET", `/tasks/${id}`)).task.assigneeId, f.reviewer.id);
+  }
+  await report(f.reviewer, "north");
+  const waiting = await report(f.implementer, "North");
+  await f.patchTask(waiting, { status: "READY_FOR_REVIEW" });
+  assert.match((await f.find(waiting)).next.holdReason, /different provider/);
+  await assert.rejects(f.patchTask(waiting, { assigneeId: f.reviewer.id }), /does not meet the project review policy/);
+  assert.equal((await f.dispatch(waiting)).statusCode, 200);
+  const inbox = (await f.call(f.ownerToken, "GET", "/inbox")).items;
+  assert.ok(inbox.some((item: { taskId: string; type: string }) => item.taskId === waiting && item.type === "TASK_STUCK"));
+
+  await configure("prefer");
+  const fallback = await report(f.implementer, "North");
+  await f.patchTask(fallback, { status: "RE_REVIEW" });
+  assert.equal((await f.dispatch(fallback)).json().result.step.agentId, f.reviewer.id);
+  assert.match((await f.call(f.ownerToken, "GET", `/tasks/${fallback}/updates`)).updates[0].body, /fallback/);
+
+  await configure("require");
+  await report(f.strong, "South");
+  const routed = await report(f.implementer, "North");
+  await f.patchTask(routed, { status: "READY_FOR_REVIEW" });
+  assert.equal((await f.find(routed)).next.agentId, f.strong.id);
+  assert.equal((await f.dispatch(routed)).json().result.step.agentId, f.strong.id);
+
+  const profile = (health: string, maxConcurrency = 1) => f.call(f.adminToken, "PATCH", `/users/${f.strong.id}/capabilities`, {
+    provider: "custom", model: "model", repositories: ["*"], skills: [], taskTypes: ["FEATURE"],
+    maxConcurrency, availability: "AVAILABLE", health,
+  });
+  for (const mode of ["prefer", "require"]) {
+    await configure(mode);
+    const queued = await report(f.implementer, "North");
+    await f.patchTask(queued, { status: "READY_FOR_REVIEW" });
+    await profile("HEALTHY");
+    await f.refuses(queued, /at capacity/);
+    await profile("OFFLINE");
+    const next = (await f.find(queued)).next;
+    assert.equal(next.agentId, f.strong.id);
+    assert.ok(!next.holdReason);
+    await f.refuses(queued, /offline/);
+    assert.equal((await f.find(queued)).hold, null);
+
+    const named = await report(f.implementer, "North");
+    await f.patchTask(named, { status: "READY_FOR_REVIEW", assigneeId: f.strong.id });
+    await f.refuses(named, /offline/);
+    await profile("HEALTHY", 10);
+    assert.equal((await f.dispatch(named)).json().result.step.agentId, f.strong.id);
+  }
+});
 
 test("One Above All ignores planning in run counts and step selection", async () => {
   const f = await managedFixture("MGTPLAN");

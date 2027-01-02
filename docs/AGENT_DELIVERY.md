@@ -22,6 +22,15 @@ These rules cover agent tokens and run credentials. People can still move tasks 
 
 New projects require independent agent review by default. Project owners can configure the required reviewer count and optionally restrict approval to selected agent members in project settings. Task gates bind the implementation run, implementing agent, reviewer approvals, and CI evidence to one head SHA; a new head invalidates the approvals. The implementing agent cannot approve that head, and the current policy is checked again before a project owner or administrator authorizes a merge.
 
+Set **Different AI provider** in project settings or send `reviewPolicy.differentProvider` with the other review settings. Omission and `off` preserve the existing identity rules. Both enabled modes require an independent agent and respect the reviewer allow-list.
+
+- `prefer` tries a different provider first and posts a task update when it falls back to an independent agent with the same or an unknown provider.
+- `require` refuses approval if either label is missing or the labels match. Managed tasks appear in **Needs you** when nobody qualifies. Unmanaged tasks go to the project owner for a decision, using `PENDING_DECISION` when enabled.
+
+The runner sends `provider` alongside `model` and `controlVersion` to `PUT /api/runs/:id/model` after claiming a run. Provider comparisons ignore whitespace at the ends and letter case. A different model on the same provider does not qualify. Routing predicts the reviewer’s provider from their latest non-planning run in this project. Approval checks the active review run against every recorded implementation and fix, including all prior attempts after retries, provider moves or manual reassignments. TaskForge saves the reviewer’s provider with the approval. Merge authorization and execution both apply the current policy to that saved evidence. A missing contributor label blocks strict approval, including on older moves without provider history. Managed reviews wait for a qualified busy or offline agent. Unmanaged tasks send the usual webhooks to busy reviewers. If the reviewer is unavailable, the owner receives the task and a notification to retry routing or choose another reviewer.
+
+For a first review under `require`, the project owner or an administrator can assign an independent allowed agent directly on the review handoff or use `POST /api/tasks/:id/route` with `overrideAgentId`. If the task is pending a decision, return it to the review handoff status in the same assignment. The runner must report a different provider before approval. An approval without provider evidence needs a fresh review after switching to `require`.
+
 Authorizing a merge and merging are separate steps. `POST /api/tasks/:taskId/gate/merge` records who authorized which head SHA, on the gate and in activity as `task.merge_authorized`. It does not contact GitHub or change the task's pull-request state. After the pull request is merged on GitHub, [Delivery Monitor](DELIVERY_MONITOR_RUNBOOK.md) confirms it and sets the state to `MERGED`.
 
 ## Task dependencies

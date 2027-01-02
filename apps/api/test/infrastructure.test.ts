@@ -153,13 +153,16 @@ test("agent-run repository enforces expiry, task-scoped claims, and lease-indepe
   };
   const runs = createRepositories(database).runs;
   await runs.expire("2026-08-24T10:00:00.000Z");
-  await runs.claim("run-1", "runner-1", "2026-08-24T10:00:00.000Z", "2026-08-24T10:01:00.000Z");
+  const prior = [{ agentId: "author", provider: "North" }];
+  await runs.claim("run-1", "runner-1", "2026-08-24T10:00:00.000Z", "2026-08-24T10:01:00.000Z", 2, prior);
   await runs.cancel("run-1", "2026-08-24T10:00:00.000Z", "operator stop");
   const runQueries = queries.filter(({ operation }) => operation === "run");
   const expiry = runQueries[0];
   assert.match(expiry?.sql ?? "", /status IN \('PENDING', 'RUNNING'\)/);
   const claim = queries.find(({ sql }) => sql.includes("attempt_count < max_attempts"));
   assert.match(claim?.sql ?? "", /status IN \('PENDING', 'FAILED'\)/);
+  assert.equal(claim?.params[0], JSON.stringify(prior));
+  assert.match(claim?.sql ?? "", /AND control_version = \?/);
   assert.match(claim?.sql ?? "", /executed_by_id = \?/);
   const cancel = queries.find(({ sql }) => sql.includes("status = 'CANCELLED'"));
   assert.match(cancel?.sql ?? "", /WHERE id = \? AND status IN \('PENDING', 'RUNNING', 'FAILED'\)/);
