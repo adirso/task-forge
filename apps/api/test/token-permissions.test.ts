@@ -170,3 +170,61 @@ test("a token whose saved permission list is damaged can only read", async () =>
     assert.deepEqual(listed.permissions, [], "the token list must not call it unrestricted");
   }
 });
+
+test("project lessons collect findings, failed checks and failed runs and require a human session", async () => {
+  const project = (await ok(jwt, "POST", "/projects", { key: "LRN", name: "Lessons" })).project.id;
+  const url = "/projects/" + project;
+  const now = new Date().toISOString();
+  for (const title of ["First", "Second"]) {
+    const task = (await ok(jwt, "POST", url + "/tasks", { title })).task.id;
+    await db.prepare("INSERT INTO task_findings (id, task_id, author_id, severity, title, body, disposition, created_at, updated_at) VALUES (?, ?, ?, 'P1', 'Missing guard', '', 'OPEN', ?, ?)").run(randomUUID(), task, ownerId, now, now);
+    await db.prepare("INSERT INTO task_findings (id, task_id, author_id, severity, title, body, disposition, created_at, updated_at) VALUES (?, ?, ?, 'P1', 'False alarm', '', 'REJECTED', ?, ?)").run(randomUUID(), task, ownerId, now, now);
+    await db.prepare("INSERT INTO agent_runs (id, task_id, project_id, requested_by_id, kind, status, last_error, created_at, updated_at, completed_at) VALUES (?, ?, ?, ?, 'FIX', 'FAILED', 'Build timeout', ?, ?, ?)").run(randomUUID(), task, project, ownerId, now, now, now);
+    await db.prepare("INSERT INTO task_gate_evidence (task_id, head_sha, required_checks, checks_json, updated_at) VALUES (?, ?, ?, ?, ?)").run(task, "a".repeat(40), "[]", JSON.stringify([{ name: "Lint", status: "FAIL" }]), now);
+  }
+  const { lessons } = await ok(jwt, "GET", url + "/lessons");
+  assert.deepEqual(lessons.map((lesson: { text: string }) => lesson.text).sort(), ["Build timeout", "Lint", "Missing guard"]);
+  const endpoint = url + "/lessons/" + lessons[0].id;
+  const decision = { text: "Run checks", status: "APPROVED", taskType: null, path: null, role: null };
+  assert.equal((await call(await issue(ownerId, null), "PATCH", endpoint, decision)).statusCode, 403);
+  for (const path of ["src/", "apps/web/src/[id]/page.tsx"]) {
+    const result = await ok(jwt, "PATCH", endpoint, { ...decision, path });
+    assert.equal(result.lessons.find((item: { id: string }) => item.id === lessons[0].id).path, path.replace(/\/$/, ""));
+  }
+  const run = await db.prepare("SELECT id, task_id FROM agent_runs WHERE project_id = ? LIMIT 1").get(project);
+  assert.ok(run);
+  await db.prepare("INSERT INTO agent_context_packs (id, run_id, task_id, project_id, version, fingerprint, content, refresh_reason, created_by_id, created_at) VALUES (?, ?, ?, ?, 1, ?, ?, 'INITIAL', ?, ?)")
+    .run(randomUUID(), run.id, run.task_id, project, "b".repeat(64), JSON.stringify({ lessons: [{ id: lessons[0].id, text: decision.text }] }), ownerId, now);
+  const reviewed = await ok(jwt, "PATCH", endpoint, decision);
+  assert.equal(reviewed.lessons.find((item: { id: string }) => item.id === lessons[0].id).uses, 1);
+  await ok(jwt, "PATCH", endpoint, { ...decision, status: "REJECTED" });
+  assert.equal((await call(jwt, "PATCH", endpoint, decision)).statusCode, 404);
+  assert.deepEqual((await ok(jwt, "GET", "/projects/" + projectId + "/lessons")).lessons, []);
+});
+
+test("gate saves only advance lesson failure time for new failures or new heads", async () => {
+  const { createRepositories } = await import("../src/infrastructure/repositories.js");
+  const { gates, lessons } = createRepositories(db);
+  const project = (await ok(jwt, "POST", "/projects", { key: "GAT", name: "Gate history" })).project.id;
+  const taskId = (await ok(jwt, "POST", "/projects/" + project + "/tasks", { title: "Check" })).task.id;
+  async function save(head: string, day: number, status: "FAIL" | "PASS" = "FAIL") {
+    const headSha = head.repeat(40);
+    await gates.save({
+      taskId, headSha, checks: [{ name: "Lint", status, headSha }], requiredChecks: [], requiredArtifactTypes: [],
+      implementationRunId: null, implementationAgentId: null, approvals: [], approvedHeadSha: null,
+      approvedById: null, approvedAt: null, mergedHeadSha: null, mergedById: null, mergedAt: null,
+      updatedAt: date(day),
+    });
+  }
+  const date = (day: number) => new Date(Date.UTC(2026, 0, day)).toISOString();
+  const latest = async () => (await lessons.signals(project)).map(signal => signal.at).sort().at(-1);
+  await save("a", 1);
+  await save("a", 2);
+  assert.equal(await latest(), date(1));
+  await save("b", 3);
+  assert.equal(await latest(), date(3));
+  await save("b", 4, "PASS");
+  assert.equal(await latest(), date(3));
+  await save("b", 5);
+  assert.equal(await latest(), date(5));
+});

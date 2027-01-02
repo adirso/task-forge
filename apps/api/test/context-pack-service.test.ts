@@ -1,3 +1,5 @@
+import { LessonService, cleanLesson } from "../src/application/lessons.js";
+import { assembleContextPack } from "../src/application/context-pack-service.js";
 import { mergeBase } from "../src/application/merge-target.js";
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -45,6 +47,7 @@ function fixture() {
       { id: "finding-unsafe", taskId: task.id, runId: null, authorId: "reviewer", severity: "P2", title: "Unsafe path", body: "Review", filePath: "../private.env", lineNumber: null, disposition: "OPEN", dispositionById: null, dispositionReason: null, decisionOwnerId: null, dueAt: null, createdAt: now, updatedAt: now },
     ] },
     runs: { findById: async (id: string) => id === run.id ? run : null, listForTask: async () => [run] },
+    lessons: { decisions: async () => [] },
     contextPacks: {
       findCurrent: async (runId: string) => packs.filter((pack) => pack.runId === runId).at(-1) ?? null,
       listForRun: async (runId: string) => packs.filter((pack) => pack.runId === runId).slice().reverse(),
@@ -129,4 +132,59 @@ test("phase context predicts the branch recorded at claim without changing store
   phase.isActive = false;
   assert.equal(await mergeBase(repositories, phaseProject, task, true), null);
   assert.equal(await mergeBase(repositories, project, task, true), "main");
+});
+
+test("repeated causes require human review and only reach scoped new packs", async () => {
+  const { repositories } = fixture();
+  const service = new LessonService({ run: work => work(repositories) });
+  const owner = { actor: { userId: project.ownerId, kind: "HUMAN", session: true, role: "MEMBER", tokenScopes: null } } as const;
+  const signals = ["one", "one"].map(task => ({ task, summary: "Missing test!", at: now }));
+  const rows: Awaited<ReturnType<typeof repositories.lessons.decisions>> = [];
+  repositories.lessons = {
+    signals: async () => signals,
+    decisions: async () => rows,
+    decide: async (_, id, decision, actor, at) => {
+      assert.equal(actor, project.ownerId);
+      rows.splice(0, 1, { id, decision, at });
+    },
+    usage: async () => [{ run: run.id, task: "two", at: "2025-01-01", ids: [rows[0].id] }],
+  };
+  const list = async () => (await service.review(owner, project.id)).lessons;
+  assert.deepEqual(await list(), []);
+  signals.push({ task: "two", summary: "missing TEST.", at: now });
+  const suggestions = await list();
+  assert.equal(suggestions.length, 1);
+  assert.equal(suggestions[0].status, "SUGGESTED");
+  const pack = () => assembleContextPack(repositories, run);
+  assert.equal((await pack()).lessons, undefined);
+  const id = suggestions[0].id;
+  const decision = { text: "Add tests token=hidden", status: "APPROVED", taskType: "FEATURE", role: "IMPLEMENTATION", path: "src" } as const;
+  for (const actor of [{ ...owner.actor, kind: "AGENT" as const }, { ...owner.actor, session: false }]) {
+    await assert.rejects(service.review({ actor }, project.id, { id, decision }), /human/);
+  }
+  await service.review(owner, project.id, { id, decision });
+  assert.deepEqual((await pack()).lessons, [{ id, text: "Add tests [REDACTED]" }]);
+  assert.equal((await list())[0].uses, 1);
+  assert.equal((await list())[0].returns, 1);
+  assert.equal((await assembleContextPack(repositories, { ...run, kind: "FIX" })).lessons, undefined);
+  rows[0].decision = { ...decision, path: "other" };
+  assert.equal((await pack()).lessons, undefined);
+  repositories.tasks.findById = async () => ({ ...task, expectedFiles: ["other/file.ts"] });
+  assert.equal((await pack()).lessons?.length, 1);
+  repositories.tasks.findById = async () => ({ ...task, type: "BUG", expectedFiles: ["other/file.ts"] });
+  assert.equal((await pack()).lessons, undefined);
+  await service.review(owner, project.id, { id, decision: { ...decision, status: "REJECTED" } });
+  signals.push({ ...signals[0], task: "three" });
+  assert.deepEqual((await list()).map(item => item.status), ["REJECTED"]);
+  await assert.rejects(service.review(owner, project.id, { id, decision }));
+  assert.equal(cleanLesson("a".repeat(500)).length, 300);
+  rows.splice(0, 1, ...Array.from({ length: 6 }, (_, n) => ({ id: String(n).repeat(64), at: now, decision })));
+  repositories.tasks.findById = async () => task;
+  assert.equal((await pack()).lessons?.length, 5);
+});
+
+test("lessons redact standalone AWS credentials and JWTs", () => {
+  const key = "AKIA" + "X".repeat(16);
+  const jwt = ["eyJheader", "payload", "signature"].join(".");
+  assert.equal(cleanLesson(key + " " + jwt), "[REDACTED] [REDACTED]");
 });

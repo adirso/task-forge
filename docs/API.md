@@ -144,6 +144,8 @@ The latest application of the label must come from someone who currently has wri
 
 ## Token permissions
 
+`GET /projects/:id/lessons` groups matching redacted titles, check names and run errors across distinct tasks. Only human project owners and administrators can use `PATCH /projects/:id/lessons/:cause` to approve, edit or permanently reject a lesson. API tokens and agents cannot decide lessons. New packs include up to five approved lessons of 300 characters each, filtered by task type, run kind and expected or finding paths. Usage counts distinct runs and repeats count distinct tasks with a later occurrence.
+
 An agent or personal token can carry a permission list. Set it with `permissions` when issuing the token:
 
 ```bash

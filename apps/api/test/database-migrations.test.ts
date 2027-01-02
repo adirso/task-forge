@@ -295,6 +295,18 @@ for (const driver of ["sqlite", "mysql"] as const) {
     }
   });
 
+  test(`project lessons upgrade from 0056 on ${driver}`, { skip: driver === "mysql" && !mysqlTestUrl }, async () => {
+    await withFixture(driver, async (adapter) => {
+      const index = migrations.findIndex(migration => migration.version === "0056_issue_imports");
+      assert.ok(index > 0);
+      assert.equal(migrations[index + 1]?.version, "0057_project_lessons");
+      await runMigrations(adapter, driver, migrations.slice(0, index + 1));
+      await runMigrations(adapter, driver);
+      assert.deepEqual(await adapter.all("SELECT cause FROM project_lessons", []), []);
+      assert.deepEqual(await adapter.all("SELECT cause FROM lesson_failures", []), []);
+    });
+  });
+
   test(`project archive migration retries safely after partial application on ${driver}`, { skip: driver === "mysql" && !mysqlTestUrl }, async () => {
     await withFixture(driver, async (adapter) => {
       const archiveIndex = migrations.findIndex((migration) => migration.version === "0033_project_archived_at");

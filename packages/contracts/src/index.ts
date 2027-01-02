@@ -437,8 +437,21 @@ export const agentPlanDecisionSchema = z.object({
 
 export const AGENT_CONTEXT_PACK_SCHEMA_VERSION = 1 as const;
 const contextPackTextSchema = z.string().max(10_000);
+export const lessonDecisionSchema = z.object({
+  status: z.enum(["APPROVED", "REJECTED"]),
+  text: z.string().trim().min(1).max(300),
+  taskType: taskTypeSchema.nullable(),
+  role: agentRunKindSchema.nullable(),
+  path: expectedFileSchema.pipe(z.string().max(160)).nullable(),
+});
+export type LessonDecision = z.infer<typeof lessonDecisionSchema>;
+export type ProjectLesson = Omit<LessonDecision, "status"> & {
+  id: string; status: LessonDecision["status"] | "SUGGESTED"; tasks: number; uses: number; returns: number; advice: string;
+};
+
 export const agentContextPackContentSchema = z.object({
   approvedPlan: z.string().optional(),
+  lessons: z.array(z.object({ id: z.string().length(64), text: z.string().max(300) })).max(5).optional(),
   schemaVersion: z.literal(AGENT_CONTEXT_PACK_SCHEMA_VERSION),
   task: z.object({
     id: z.string(), projectKey: z.string(), number: z.number().int().positive(), title: contextPackTextSchema,

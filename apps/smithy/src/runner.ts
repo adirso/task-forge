@@ -188,6 +188,7 @@ type RunContextPack = {
     history?: { decisions?: Array<{ body?: string }>; recentUpdates?: Array<{ body?: string }>; findings?: TaskFinding[]; summary?: { omittedSummary?: string | null } };
     dependencies?: Array<{ projectKey?: string; number?: number; title?: string; status?: string; isBlocking?: boolean }>;
     attachments?: Array<{ fileName?: string; mimeType?: string; size?: number; downloadUrl?: string }>;
+    lessons?: Array<{ text: string }>;
     repository?: { guidanceFiles?: string[]; relevantFiles?: string[] };
   };
 };
@@ -550,6 +551,7 @@ export class SmithyRunner {
         ...(contextPack.content.dependencies?.length ? ["Dependencies:", ...contextPack.content.dependencies.map((dependency) => `- ${redact(dependency.projectKey ?? "")}-${dependency.number ?? "?"}: ${redact(dependency.title ?? "")} (${redact(dependency.status ?? "unknown")}${dependency.isBlocking ? ", blocking" : ""})`)] : []),
         ...(contextPack.content.attachments?.length ? ["Attachments:", ...contextPack.content.attachments.map((attachment) => `- ${redact(attachment.fileName ?? "attachment")} (${redact(attachment.mimeType ?? "unknown")}, ${attachment.size ?? 0} bytes): ${redact(attachment.downloadUrl ?? "")}`)] : []),
         ...(contextPack.content.repository?.guidanceFiles?.length ? [`Repository guidance: ${contextPack.content.repository.guidanceFiles.map(redact).join(", ")}`] : []),
+        ...(contextPack.content.lessons ?? []).slice(0, 5).map(({ text }) => `Project lesson: ${redact(text).slice(0, 300)}`),
         ...(contextPack.content.repository?.relevantFiles?.length ? [`Relevant files: ${contextPack.content.repository.relevantFiles.map(redact).join(", ")}`] : []),
       ] : ["Durable context pack metadata was not returned; continue with the canonical task context and report the compatibility gap."];
       const publishing = kind === "IMPLEMENTATION" || kind === "FIX";

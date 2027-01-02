@@ -365,6 +365,12 @@ export interface RepositorySet {
   tokens: ApiTokenRepository;
   search: SearchRepository;
   runs: AgentRunRepository;
+  lessons: {
+    decisions(project: string): Promise<Array<{ id: string; decision: import("@taskforge/contracts").LessonDecision; at: string }>>;
+    signals(project: string): Promise<Array<{ task: string; summary: string; at: string }>>;
+    usage(project: string): Promise<Array<{ run: string; task: string; at: string; ids: string[] }>>;
+    decide(project: string, id: string, decision: import("@taskforge/contracts").LessonDecision, actor: string, at: string): Promise<void>;
+  };
   contextPacks: AgentContextPackRepository;
   gates: TaskGateRepository;
   findings: TaskFindingRepository;
