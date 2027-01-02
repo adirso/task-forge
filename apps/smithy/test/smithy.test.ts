@@ -276,13 +276,13 @@ test("planning mounts the repository read-only and excludes Git write grants whi
 test("sandbox command compilation is backend-neutral and fails closed", async () => {
   const policy = { ...DEFAULT_SANDBOX_POLICY, networkAllow: ["github.com:443"], readPaths: ["/opt/provider-auth"], writePaths: ["/tmp/provider-cache"] };
   const mac = await buildSandboxInvocation("provider", ["run"], "/work/task", policy, {
-    platform: "darwin",
+    platform: "darwin", proxy: { port: 40123 },
     extraReadPaths: ["/repo/.git"], extraWritePaths: ["/repo/.git/objects"], denyWritePaths: ["/repo/.git/hooks", "/repo/.git/config"],
     resolveExecutable: async (name) => name === "provider" ? "/usr/bin/provider" : name === "sandbox-exec" ? "/usr/bin/sandbox-exec" : null,
   });
   assert.equal(mac.executable, "/bin/sh");
   assert.equal(mac.backend, "sandbox-exec");
-  assert.match(mac.args.join(" "), /github\.com:443/);
+  assert.match(mac.args.join(" "), /localhost:40123/);
   assert.match(mac.args.join(" "), /\/work\/task/);
   assert.match(mac.args.join(" "), /ulimit|smithy-limits/);
   assert.doesNotMatch(mac.args.join(" "), /\(allow process\*\)/);
@@ -308,7 +308,7 @@ test("sandbox command compilation is backend-neutral and fails closed", async ()
   await assert.rejects(buildSandboxInvocation("provider", [], "/work/task", policy, {
     platform: "linux", pathExists: async () => true,
     resolveExecutable: async (name) => ({ provider: "/usr/bin/provider", bwrap: "/usr/bin/bwrap", prlimit: "/usr/bin/prlimit" })[name] ?? null,
-  }), /cannot enforce a host-level network allowlist/);
+  }), /running proxy/);
   await assert.rejects(buildSandboxInvocation("provider", [], "/work/task", policy, {
     platform: "darwin", resolveExecutable: async (name) => name === "provider" ? "/usr/bin/provider" : null,
   }), /not installed/);

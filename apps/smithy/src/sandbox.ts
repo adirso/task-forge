@@ -1,3 +1,4 @@
+import { validRule, type ProxyEndpoint } from "./proxy.js";
 import { constants } from "node:fs";
 import { access, realpath } from "node:fs/promises";
 import { realpathSync } from "node:fs";
@@ -100,11 +101,7 @@ export function parseSandboxPolicy(raw: string | undefined, home = process.env.H
   const writePaths = strings(value.writePaths, DEFAULT_SANDBOX_POLICY.writePaths, "writePaths").map((entry) => policyPath(entry, home, "writePaths"));
   const networkAllow = strings(value.networkAllow, DEFAULT_SANDBOX_POLICY.networkAllow, "networkAllow");
   if (networkAllow.includes("*") && networkAllow.length !== 1) throw new SandboxPolicyError("configuration", "networkAllow wildcard must be the only entry");
-  if (networkAllow.some((entry) => {
-    if (entry === "*") return false;
-    const match = entry.match(/^(?:[A-Za-z0-9*.-]+|\[[0-9A-Fa-f:]+\]):(\*|\d{1,5})$/);
-    return !match || match[1] !== "*" && (Number(match[1]) < 1 || Number(match[1]) > 65_535);
-  })) throw new SandboxPolicyError("configuration", "networkAllow entries must be valid host:port or [IPv6]:port patterns");
+  if (networkAllow.some(entry => entry !== "*" && !validRule(entry))) throw new SandboxPolicyError("configuration", "networkAllow requires exact DNS host:port entries or known presets");
   const environmentAllow = strings(value.environmentAllow, DEFAULT_SANDBOX_POLICY.environmentAllow, "environmentAllow");
   if (environmentAllow.some((entry) => !/^[A-Z_][A-Z0-9_]*$/.test(entry))) throw new SandboxPolicyError("configuration", "environmentAllow entries must be uppercase environment variable names");
   if (environmentAllow.some((entry) => /^SMITHY_|^TASKFORGE_|WEBHOOK/i.test(entry))) throw new SandboxPolicyError("configuration", "Smithy, TaskForge, and webhook variables cannot be inherited by provider processes");
@@ -138,6 +135,7 @@ export interface SandboxInvocation {
 }
 
 type InvocationOptions = {
+  proxy?: ProxyEndpoint;
   platform?: NodeJS.Platform;
   env?: NodeJS.ProcessEnv;
   extraReadPaths?: string[];
@@ -185,7 +183,7 @@ export const MAC_BROWSER_RULES: readonly string[] = [
   '(allow iokit-open (iokit-user-client-class "RootDomainUserClient"))',
 ];
 
-function macProfile(cwd: string, executable: string, policy: SandboxPolicy, extraReadPaths: string[], extraWritePaths: string[], denyWritePaths: string[]) {
+function macProfile(proxy: ProxyEndpoint | undefined, cwd: string, executable: string, policy: SandboxPolicy, extraReadPaths: string[], extraWritePaths: string[], denyWritePaths: string[]) {
   const writePaths = policy.readOnly ? (policy.privateHome ? [policy.privateHome] : []) : withRealPaths([cwd, process.env.TMPDIR ?? "/private/tmp", ...policy.writePaths, ...extraWritePaths]);
   // A recursive /Library grant would also expose the machine Keychain.
   const libraries = policy.readOnly ? ["/Library/Frameworks", "/Library/Apple/System/Library", "/Library/Developer/CommandLineTools"] : ["/Library"];
@@ -195,7 +193,7 @@ function macProfile(cwd: string, executable: string, policy: SandboxPolicy, extr
     ? []
     : policy.networkAllow[0] === "*"
       ? ["(allow network-outbound)"]
-      : policy.networkAllow.map((entry) => `(allow network-outbound (remote tcp ${quote(entry)}))`);
+      : [ `(allow network-outbound (remote tcp "localhost:${proxy!.port}"))` ];
   return [
     "(version 1)",
     "(deny default)",
@@ -205,7 +203,7 @@ function macProfile(cwd: string, executable: string, policy: SandboxPolicy, extr
     "(allow sysctl-read)",
     // Providers need preferences, trust, identity, logging, and DNS services;
     // avoid the unrestricted mach-lookup capability.
-    ...["com.apple.cfprefsd.agent", "com.apple.SecurityServer", "com.apple.trustd.agent", "com.apple.system.logger", "com.apple.system.opendirectoryd.libinfo", "com.apple.dnssd.service"]
+    ...["com.apple.cfprefsd.agent", "com.apple.SecurityServer", "com.apple.trustd.agent", "com.apple.system.logger", "com.apple.system.opendirectoryd.libinfo", ...(policy.networkAllow[0] === "*" ? ["com.apple.dnssd.service"] : [])]
       .map((service) => `(allow mach-lookup (global-name ${quote(service)}))`),
     "(allow file-read-metadata)",
     // macOS aborts every process that cannot read the root directory entry; this exposes only its listing.
@@ -218,7 +216,6 @@ function macProfile(cwd: string, executable: string, policy: SandboxPolicy, extr
     ...(policy.readOnly ? withRealPaths([path.join(cwd, ".git"), ...extraReadPaths]).map(entry => `(deny file-read* (subpath ${quote(entry)}))`) : []),
     // Darwin resolver IPC and system certificate evaluation, without user Keychain access.
     ...(policy.readOnly && network.length ? [
-      ...(policy.networkAllow[0] === "*" ? [] : ['(allow network-outbound (literal "/private/var/run/mDNSResponder"))']),
       '(allow mach-lookup (global-name "com.apple.trustd"))',
     ] : []),
     ...network,
@@ -243,8 +240,13 @@ export async function buildSandboxInvocation(executable: string, args: string[],
   const extraWritePaths = options.extraWritePaths ?? [];
   const denyWritePaths = options.denyWritePaths ?? [];
 
+  const filtered = policy.networkAllow.length > 0 && policy.networkAllow[0] !== "*";
+  const proxy = options.proxy;
+  if (filtered && (!proxy || !Number.isInteger(proxy.port) || proxy.port < 1 || proxy.port > 65535)) {
+    throw new SandboxPolicyError("network", "A running proxy is required for hostname filtering");
+  }
   if (backend === "sandbox-exec") {
-    const profile = macProfile(cwd, providerExecutable, policy, extraReadPaths, extraWritePaths, denyWritePaths);
+    const profile = macProfile(options.proxy, cwd, providerExecutable, policy, extraReadPaths, extraWritePaths, denyWritePaths);
     // Darwin cannot reliably lower RLIMIT_AS for processes using its shared
     // region. CPU is enforced here; aggregate memory/process limits are
     // enforced by executeCommand's process-group watchdog.
@@ -256,7 +258,6 @@ export async function buildSandboxInvocation(executable: string, args: string[],
     };
   }
 
-  if (policy.networkAllow.length > 0 && policy.networkAllow[0] !== "*") throw new SandboxPolicyError("network", "bwrap cannot enforce a host-level network allowlist; use an empty list, an explicit wildcard, or a network-filtering sandbox backend");
   const prlimit = await resolve("prlimit");
   if (!prlimit) throw new SandboxPolicyError("backend", "prlimit is required by the Linux Smithy sandbox policy but is not installed");
   const systemPaths = (await Promise.all(["/usr", "/bin", "/sbin", "/lib", "/lib64", "/etc"].map(async (candidate) => await pathExists(candidate) ? candidate : null))).filter((candidate): candidate is string => Boolean(candidate));
@@ -277,7 +278,17 @@ export async function buildSandboxInvocation(executable: string, args: string[],
   } else {
     for (const entry of denyWritePaths) if (await pathExists(entry)) bwrapArgs.push("--ro-bind", entry, entry);
   }
-  bwrapArgs.push("--chdir", cwd, providerExecutable, ...args);
+  bwrapArgs.push("--chdir", cwd);
+  if (filtered) {
+    const relay = await resolve("socat");
+    if (!relay || !proxy?.socket) throw new SandboxPolicyError("network", "Hostname filtering requires socat and a private proxy socket");
+    // Only the relay is visible in the isolated network namespace.
+    bwrapArgs.push("--ro-bind", proxy.socket, "/smithy.sock", "/bin/sh", "-c",
+      '"$1" TCP4-LISTEN:3128,bind=127.0.0.1,fork UNIX-CONNECT:/smithy.sock & relay=$!; shift; ' +
+      'until grep -q "0100007F:0C38 .* 0A " /proc/net/tcp; do kill -0 "$relay" || exit 125; sleep 0.01; done; exec "$@"',
+      "smithy-network", relay);
+  }
+  bwrapArgs.push(providerExecutable, ...args);
   return {
     executable: prlimit,
     args: [`--cpu=${policy.cpuSeconds}:${policy.cpuSeconds}`, `--as=${policy.memoryMb * 1024 * 1024}:${policy.memoryMb * 1024 * 1024}`, `--nproc=${policy.maxProcesses}:${policy.maxProcesses}`, "--", sandboxExecutable, ...bwrapArgs],

@@ -184,13 +184,25 @@ Run Smithy on the same machine as TaskForge. Webhooks then stay on `127.0.0.1`, 
 
 The sandbox blocks network access by default. Grant what your agent needs with `SMITHY_SANDBOX_POLICY` in [`.env.example`](apps/smithy/.env.example).
 
-On macOS, this policy lets Claude Code sign in and reach the network. Put it on one line in `.env.smithy` and replace `501` with the output of `id -u`:
+For Claude Code with an API key, set this in `.env.smithy` and provide `ANTHROPIC_API_KEY` to the Smithy process. Keep personal sign-in files and keychains outside the sandbox.
 
 ```dotenv
-SMITHY_SANDBOX_POLICY={"networkAllow":["*"],"readPaths":["~/.local","~/.claude","~/.claude.json","~/Library/Keychains","~/.config/gh","~/.gitconfig","/opt/homebrew","/Applications/Xcode.app"],"writePaths":["/private/tmp/claude-501"]}
+SMITHY_SANDBOX_POLICY='{"networkAllow":["@anthropic","@taskforge"],"environmentAllow":["ANTHROPIC_API_KEY"]}'
 ```
 
-It gives the agent full network access and lets it read your Claude and GitHub sign-ins, so assign it only tasks you trust. Keep `~/.claude` out of `writePaths`: an agent that can edit it can change settings that run outside the sandbox.
+Use exact DNS names with a port, such as `example.org:443`, or these presets.
+
+| Preset | Destination |
+| --- | --- |
+| `@anthropic` | api.anthropic.com:443 |
+| `@openai` | api.openai.com:443 |
+| `@github` | github.com:443 and api.github.com:443 |
+| `@npm` | registry.npmjs.org:443 |
+| `@taskforge` | Configured TaskForge API via the run credential |
+
+Smithy starts an HTTP proxy per filtered command. Clients must support HTTP proxy variables and CONNECT for HTTPS. Linux requires `socat` in /usr/bin alongside bubblewrap and prlimit. The isolated network namespace reaches the proxy through a private Unix socket. macOS permits only the proxy loopback port. If the proxy stops, requests fail. Run the native check with `SMITHY_TEST_NETWORK=1 node --import tsx --test apps/smithy/test/proxy.test.ts` on a host with curl and the sandbox tools.
+
+For filtered runs, clients must honor the supplied API base URLs. Smithy substitutes temporary handles for the TaskForge token and the allowed Anthropic or OpenAI API keys, then adds the real credentials at their fixed upstream origins. Other environment grants and file contents remain visible to the agent. Only allow trusted destinations. CONNECT filters the requested host and port and does not inspect encrypted traffic or prevent an allowed service from relaying data.
 
 On macOS, network-enabled planning allows outbound connections to the DNS resolver socket `/private/var/run/mDNSResponder` (already covered by wildcard outbound access) and lookup of `com.apple.trustd` for certificate verification. The existing system reads include `/private/etc` for resolver and SSL configuration and `/System` for system frameworks and trust data. Planning limits shared Library reads to `/Library/Frameworks` and `/Library/Apple/System/Library` for runtime dependencies, plus `/Library/Developer/CommandLineTools` for the system Git and Python shims. Codex needs the `com.apple.SecurityServer` Mach lookup for HTTPS certificate trust evaluation. This lookup does not grant file access to `~/Library/Keychains` or `/Library/Keychains`. Only the disposable home is writable.
 

@@ -1,3 +1,4 @@
+import { startProxy } from "./proxy.js";
 import { execFile, spawn, type ChildProcess } from "node:child_process";
 import path from "node:path";
 import { promisify } from "node:util";
@@ -134,17 +135,23 @@ export async function executeCommand(
 ): Promise<CommandResult> {
   const rendered = renderCommand(template, prompt);
   let invocation;
+  let proxy: Awaited<ReturnType<typeof startProxy>> | undefined;
   try {
     const gitPaths = policy.mode === "required" ? await gitSandboxPaths(cwd) : { readPaths: [], writePaths: [], denyWritePaths: [] };
-    invocation = await (dependencies.buildInvocation ?? buildSandboxInvocation)(rendered.executable, rendered.args, cwd, policy, { env: environment, extraReadPaths: gitPaths.readPaths, extraWritePaths: gitPaths.writePaths, denyWritePaths: gitPaths.denyWritePaths });
+    if (policy.mode === "required" && policy.networkAllow.length && policy.networkAllow[0] !== "*") {
+      environment = { ...environment };
+      proxy = await startProxy(policy.networkAllow, environment, host => onOutput?.("stderr", "Sandbox blocked host " + host + "\n"));
+    }
+    invocation = await (dependencies.buildInvocation ?? buildSandboxInvocation)(rendered.executable, rendered.args, cwd, policy, { proxy, env: environment, extraReadPaths: gitPaths.readPaths, extraWritePaths: gitPaths.writePaths, denyWritePaths: gitPaths.denyWritePaths });
   } catch (error) {
+    await proxy?.close();
     const message = error instanceof SandboxPolicyError
       ? `Sandbox ${error.category} policy prevented provider startup: ${error.message}`
       : "Sandbox policy could not prepare provider execution";
     return { code: null, stdout: "", stderr: "", error: new Error(message), policyViolation: "sandbox" };
   }
 
-  return new Promise((resolve) => {
+  return new Promise<CommandResult>((resolve) => {
     let child: ChildProcess;
     try {
       child = spawn(invocation.executable, invocation.args, { cwd, shell: false, env: environment, detached: process.platform !== "win32", stdio: ["ignore", "pipe", "pipe"] });
@@ -212,5 +219,5 @@ export async function executeCommand(
       const error = policyViolation === "output" ? new Error(`Provider output exceeded the ${policy.maxOutputBytes}-byte sandbox limit`) : undefined;
       finish({ code, stdout, stderr, error, timedOut, cancelled, policyViolation });
     });
-  });
+  }).finally(() => proxy?.close());
 }
