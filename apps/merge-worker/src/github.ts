@@ -1,4 +1,4 @@
-import { parseDeliveryMonitorPullRequestUrl, type TaskGate } from "@taskforge/contracts";
+import { parseDeliveryMonitorPullRequestUrl, type ReviewFeedback, type TaskGate } from "@taskforge/contracts";
 
 type PullRequest = { changed_files?: number; additions?: number; deletions?: number; state: string; merged: boolean; draft: boolean; mergeable?: boolean | null; mergeable_state?: string; head: { sha: string }; base: { ref: string; sha?: string } };
 type RequiredCheck = { context: string; app_id?: number | null };
@@ -10,8 +10,10 @@ export class GithubError extends Error {
   constructor(readonly status: number) { super(`GitHub request failed (${status})`); }
 }
 
+const loginKey = (login: string) => login.toLowerCase().replace(/\[bot\]$/, "");
+
 export class GithubClient {
-  constructor(private readonly token: string | (() => Promise<string>), private readonly fetcher: typeof fetch = fetch) {}
+  constructor(private readonly token: string | (() => Promise<string>), private readonly fetcher: typeof fetch = fetch, private readonly botReviews: string = "") {}
   private async request(path: string, init: RequestInit = {}, allowMissing = false): Promise<any> {
     const token = typeof this.token === "string" ? this.token : await this.token();
     const response = await this.fetcher(`https://api.github.com${path}`, { ...init, signal: AbortSignal.timeout(30_000), redirect: "error", headers: { accept: "application/vnd.github+json", authorization: `Bearer ${token}`, "content-type": "application/json", "X-GitHub-Api-Version": "2022-11-28" } });
@@ -50,6 +52,72 @@ export class GithubClient {
     const paths = files.flatMap(file => file.status === "renamed" ? [file.filename, file.previous_filename] : [file.filename]);
     return { paths, files: files.length, lines };
   }
+
+  async feedback(url: string, head: string): Promise<ReviewFeedback[]> {
+    const { repo, number } = this.root(url);
+    const reviews = await this.pages(`${repo}/pulls/${number}/reviews`);
+    // REST lists reviews chronologically. Each approval or dismissal clears that author's batch.
+    const requests = new Map<string, typeof reviews>();
+    for (const review of reviews) {
+      const login = review.user?.login;
+      if (!login) continue;
+      if (review.state === "APPROVED" || review.state === "DISMISSED") requests.delete(login);
+      if (review.state === "CHANGES_REQUESTED" && review.node_id) {
+        const batch = requests.get(login) ?? [];
+        batch.push(review);
+        requests.set(login, batch);
+      }
+    }
+    const accepted = new Map<string, string>();
+    const feedback: ReviewFeedback[] = [];
+    for (const [login, batch] of requests) {
+      const review = batch[0];
+      const bot = review.user.type === "Bot" || /\[bot\]$/i.test(login);
+      // App bots have no collaborator permission. Only explicitly trusted bots bypass it.
+      const trusted = bot && this.botReviews.split(",").some(entry =>
+        /\[bot\]$/i.test(entry.trim()) && loginKey(entry.trim()) === loginKey(login));
+      if (!trusted) {
+        if (bot ? this.botReviews !== "true" : review.user.type !== "User") continue;
+        const access = await this.request(`${repo}/collaborators/${encodeURIComponent(login)}/permission`, {}, true);
+        if (!["admin", "maintain", "write"].includes(access?.permission)) continue;
+      }
+      // Re-poll outstanding requests across pushes, including while a repair is busy.
+      for (const request of batch) {
+        accepted.set(request.node_id, loginKey(login));
+        if (request.body?.trim()) feedback.push({ sourceId: request.node_id, body: request.body, filePath: null, lineNumber: null });
+      }
+    }
+    if (!accepted.size) return [];
+    // REST line positions cannot distinguish a resolved thread from an open one.
+    const { owner, repository } = parseDeliveryMonitorPullRequestUrl(url)!;
+    const query = `query($owner:String!, $repository:String!, $number:Int!, $after:String) {
+      repository(owner:$owner,name:$repository) { pullRequest(number:$number) {
+        headRefOid reviewThreads(first:100,after:$after) {
+          pageInfo { hasNextPage endCursor }
+          nodes { isResolved isOutdated path line comments(first:1) {
+            nodes { id body author { login } pullRequestReview { id } }
+          } }
+        }
+      } }
+    }`;
+    let after: string | null = null;
+    for (let page = 0; page < 100; page++) {
+      const result = await this.request("/graphql", { method: "POST", body: JSON.stringify({ query, variables: { owner, repository, number: Number(number), after } }) });
+      const pr = result.data?.repository?.pullRequest;
+      if (result.errors?.length || pr?.headRefOid !== head) throw new Error("Cannot verify review threads for this head");
+      const threads = pr.reviewThreads;
+      for (const thread of threads.nodes) {
+        if (thread.isResolved !== false || thread.isOutdated !== false) continue;
+        const comment = thread.comments.nodes[0];
+        if (!comment?.author?.login || accepted.get(comment.pullRequestReview?.id) !== loginKey(comment.author.login) || !comment.body?.trim()) continue;
+        feedback.push({ sourceId: comment.id, body: comment.body, filePath: thread.path, lineNumber: thread.line });
+      }
+      if (!threads.pageInfo.hasNextPage) return feedback;
+      after = threads.pageInfo.endCursor;
+    }
+    throw new Error("GitHub review pagination limit exceeded");
+  }
+
   async evidence(url: string, pr: PullRequest): Promise<Pick<TaskGate, "headSha" | "requiredChecks" | "checks"> & { pullRequestUrl: string; baseRef: string; mergeConflict?: boolean }> {
     const { repo } = this.root(url);
     const base = encodeURIComponent(pr.base.ref), head = encodeURIComponent(pr.head.sha);

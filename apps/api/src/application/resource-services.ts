@@ -184,7 +184,24 @@ export class ProjectApplicationService implements ProjectService {
 export class PhaseApplicationService implements PhaseService {
   constructor(private readonly unitOfWork: UnitOfWork, private readonly now: () => string = () => new Date().toISOString(), private readonly newId: () => string = randomUUID) {}
   async list(context: ProjectContext) { await this.unitOfWork.run((repositories) => projectAccess(repositories, context, context.projectId)); return this.unitOfWork.run((repositories) => repositories.phases.list(context.projectId)); }
-  async create(context: ProjectContext, input: { number: number; goal: string; isActive: boolean }) { return this.unitOfWork.run(async (repositories) => { const project = await projectAccess(repositories, context, context.projectId); if (input.isActive) assertCanStartPhase(context, project); const phases = await repositories.phases.list(context.projectId); if (phases.some((phase) => phase.number === input.number)) throw new ConflictError(`Phase number ${input.number} is already in use`); if (input.isActive) await repositories.phases.deactivateOthers(context.projectId); const now = this.now(); const phase: PhaseEntity = { ...input, id: this.newId(), projectId: context.projectId, createdAt: now, updatedAt: now }; return repositories.phases.create(phase); }); }
+  async create(context: ProjectContext, input: { number?: number; goal: string; isActive: boolean }) {
+    return this.unitOfWork.run(async (repositories) => {
+      const project = await projectAccess(repositories, context, context.projectId);
+      if (input.isActive) assertCanStartPhase(context, project);
+      const phases = await repositories.phases.list(context.projectId);
+      const used = new Set(phases.map((phase) => phase.number));
+      let number = input.number ?? Math.max(0, ...used) + 1;
+      if (number > 10000) {
+        number = 1;
+        while (used.has(number)) number++;
+        if (number > 10000) throw new ConflictError("No phase numbers are available");
+      }
+      if (used.has(number)) throw new ConflictError(`Phase number ${number} is already in use`);
+      if (input.isActive) await repositories.phases.deactivateOthers(context.projectId);
+      const now = this.now();
+      return repositories.phases.create({ ...input, number, id: this.newId(), projectId: context.projectId, createdAt: now, updatedAt: now });
+    });
+  }
   async update(context: RequestContext, phaseId: string, { afterPhaseId, ...input }: PhaseUpdateInput) {
     return this.unitOfWork.run(async (repositories) => {
       const existing = await repositories.phases.findById(phaseId);

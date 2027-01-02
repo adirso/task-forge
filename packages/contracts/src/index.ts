@@ -179,8 +179,9 @@ export const agentRunModelSchema = z.object({
 export type AgentRunEscalationStatus = "ESCALATED" | "FALLBACK";
 /** How often one run may meet a provider usage or rate limit before a person has to look at it. */
 export const MAX_PROVIDER_WAITS = 8;
-/** Consecutive automatic repairs of one pull request. A repair that works starts the count again. */
-export const MAX_REPAIRS = { CHECKS: 1, CONFLICT: 2 } as const;
+export type ReviewFeedback = { sourceId: string; body: string; filePath: string | null; lineNumber: number | null };
+/** Checks and conflicts reset when solved. REVIEW is capped per PR because a push cannot confirm reviewer acceptance. */
+export const MAX_REPAIRS = { CHECKS: 1, CONFLICT: 2, REVIEW: 1 } as const;
 export type RepairKind = keyof typeof MAX_REPAIRS;
 export const agentRunDeferSchema = z.object({
   controlVersion: z.number().int().nonnegative(),
@@ -554,7 +555,7 @@ export type ProjectArchiveFilter = (typeof PROJECT_ARCHIVE_FILTERS)[number];
 export const projectListQuerySchema = z.object({ archived: z.enum(PROJECT_ARCHIVE_FILTERS).default("active") });
 
 export const phaseCreateSchema = z.object({
-  number: z.number().int().min(1).max(10000),
+  number: z.number().int().min(1).max(10000).optional(),
   goal: z.string().trim().min(1).max(1000),
   isActive: z.boolean().default(false),
 });

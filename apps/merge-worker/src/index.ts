@@ -15,7 +15,7 @@ const api: TaskforgeRequest = async (path, method = "GET", body) => {
 };
 const githubToken = env.MERGE_WORKER_GITHUB_TOKEN ?? (env.MERGE_WORKER_GITHUB_APP_ID && env.MERGE_WORKER_GITHUB_INSTALLATION_ID && env.MERGE_WORKER_GITHUB_PRIVATE_KEY_FILE ? installationToken({ appId: env.MERGE_WORKER_GITHUB_APP_ID, installationId: env.MERGE_WORKER_GITHUB_INSTALLATION_ID, privateKey: readFileSync(env.MERGE_WORKER_GITHUB_PRIVATE_KEY_FILE, "utf8") }) : null);
 if (!githubToken) throw new Error("Configure dedicated Merge Worker GitHub App credentials or MERGE_WORKER_GITHUB_TOKEN");
-const github = new GithubClient(githubToken);
+const github = new GithubClient(githubToken, fetch, env.MERGE_WORKER_ALLOW_BOT_REVIEWS);
 const controller = new AbortController();
 process.once("SIGINT", () => controller.abort()); process.once("SIGTERM", () => controller.abort());
 const interval = Number(env.MERGE_WORKER_POLL_INTERVAL_MS ?? 30_000);

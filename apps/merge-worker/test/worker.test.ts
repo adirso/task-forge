@@ -11,6 +11,7 @@ function fixture(targetBase = "main") {
   let merged = 0, reads = 0;
   const results: any[] = [], calls: string[] = [];
   const github = {
+    feedback: async () => [],
     pullRequest: async () => { reads++; return structuredClone(pr); },
     evidence: async (_url: string, current: typeof pr) => ({ headSha: current.head.sha, pullRequestUrl: url, baseRef: current.base.ref, requiredChecks: ["CI"], checks: [{ name: "CI", headSha: current.head.sha, status: status as "PASS" | "FAIL" | "PENDING" }] }),
     merge: async (_url: string, sha: string) => { assert.equal(sha, head); merged++; },
@@ -170,3 +171,40 @@ for (const expected of ["main", "phase/tas-23"]) {
     assert.equal(f.calls.some((call) => call.endsWith("/execute")), expected === actual);
   });
 }
+
+test("the worker reports changes with gate evidence and does not merge on an old authorization", async () => {
+  const f = fixture();
+  const feedback = [{ sourceId: "review", body: "fix", filePath: null, lineNumber: null }];
+  let reported;
+  await syncTask({ id: "task", pullRequestUrl: url }, { ...f.github, feedback: async () => feedback }, async (path, method, body) => {
+    if (method === "PUT") reported = body;
+    return f.api(path, method, body);
+  });
+  assert.deepEqual(reported, { ...await f.github.evidence(url, f.pr), feedback });
+  assert.equal(f.merged(), 0);
+});
+
+test("a fresh authorization executes after TaskForge accepts a still-visible summary", async () => {
+  const f = fixture();
+  const feedback = async () => [{ sourceId: "summary", body: "fix", filePath: null, lineNumber: null }];
+  await syncTask({ id: "task", pullRequestUrl: url }, { ...f.github, feedback }, async (path, method, body) => {
+    const { gate } = await f.api(path, method, body);
+    return { gate: { ...gate, feedbackHandled: method === "PUT" } };
+  });
+  assert.ok(f.calls.includes("POST /api/tasks/task/gate/execute"));
+  assert.equal(f.merged(), 1);
+  assert.equal(f.results.at(-1).status, "MERGED");
+});
+
+test("one report carries both the verified diff and review feedback", async () => {
+  const f = fixture();
+  const diff = { paths: ["auth/a.ts"], files: 1, lines: 2 };
+  const feedback = [{ sourceId: "review", body: "fix", filePath: null, lineNumber: null }];
+  let reported;
+  await syncTask({ id: "task", pullRequestUrl: url }, { ...f.github, diff: async () => diff, feedback: async () => feedback }, async (path, method, body) => {
+    if (method === "PUT") reported = body;
+    return { requiresDiff: true, ...await f.api(path, method, body) };
+  });
+  assert.deepEqual(reported, { ...await f.github.evidence(url, f.pr), feedback, diff });
+  assert.equal(f.merged(), 0);
+});
