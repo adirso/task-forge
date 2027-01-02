@@ -77,7 +77,8 @@ export interface TaskRepository {
   findImport(projectId: string, url: string): Promise<{ taskId: string | null; commentId: string | null } | null>;
   linkImport(projectId: string, url: string, taskId: string): Promise<void>;
   claimComment(taskId: string): Promise<boolean>;
-  saveComment(taskId: string, commentId: string | null): Promise<void>;
+  isImported(taskId: string): Promise<boolean>;
+  saveComment(taskId: string, commentId: string | null, expected?: string): Promise<void>;
   findById(id: string): Promise<TaskEntity | null>;
   findByProjectNumber(projectId: string, number: number): Promise<TaskEntity | null>;
   listByProject(projectId: string, filters: TaskFilters | undefined, page: PageRequest): Promise<Page<TaskEntity>>;

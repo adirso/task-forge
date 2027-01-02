@@ -6,6 +6,8 @@ import { TaskApplicationService } from "./task-service.js";
 // A definitive rejection is safe to retry. A timeout may hide a successful POST.
 export class CommentRejected extends ValidationError {}
 
+export class CommentMissing extends ValidationError {}
+
 export interface IssueTracker {
   openIssues(): AsyncIterable<{ url: string; number: number; title: string; body: string }>;
   trustedLabel(number: number): Promise<boolean>;
@@ -20,6 +22,7 @@ export async function pollIssues(work: UnitOfWork, context: ProjectContext, trac
     throw new ValidationError("Choose an enabled status outside the agent workflow");
   }
   const tasks = new TaskApplicationService(work);
+  const commentFailures: number[] = [];
   let imported = 0;
   for await (const issue of tracker.openIssues()) {
     const lookup = () => work.run(r => r.tasks.findImport(projectId, issue.url));
@@ -41,19 +44,23 @@ export async function pollIssues(work: UnitOfWork, context: ProjectContext, trac
         throw error;
       }
     }
-    if (!comments || !link.taskId || link.commentId === "pending") continue;
+    if (!comments || !link.taskId || link.commentId === "pending" || link.commentId === "missing") continue;
     const task = await tasks.get(context, link.taskId);
     const pr = task.pullRequestUrl;
     const body = `TaskForge ${project.key}-${task.number} · ${task.status}` +
       (pr && /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+$/.test(pr) ? "\n\n" + pr : "");
     if (!link.commentId && !await work.run(r => r.tasks.claimComment(task.id))) continue;
+    let id: string;
     try {
-      const id = await tracker.comment(issue.number, body, link.commentId);
-      if (!link.commentId) await work.run(r => r.tasks.saveComment(task.id, id));
+      id = await tracker.comment(issue.number, body, link.commentId);
     } catch (error) {
       if (!link.commentId && error instanceof CommentRejected) await work.run(r => r.tasks.saveComment(task.id, null));
-      throw error;
+      const previous = link.commentId;
+      if (previous && error instanceof CommentMissing) await work.run(r => r.tasks.saveComment(task.id, "missing", previous));
+      commentFailures.push(issue.number);
+      continue;
     }
+    if (!link.commentId) await work.run(r => r.tasks.saveComment(task.id, id));
   }
-  return { imported };
+  return commentFailures.length ? { imported, commentFailures } : { imported };
 }

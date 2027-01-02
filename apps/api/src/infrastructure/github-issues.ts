@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { CommentRejected, type IssueTracker } from "../application/issue-import.js";
+import { CommentMissing, CommentRejected, type IssueTracker } from "../application/issue-import.js";
 import { ValidationError } from "../application/errors.js";
 
 export const intakeConfig = z.object({
@@ -28,6 +28,7 @@ export function githubIssues({ repository, label }: z.infer<typeof intakeConfig>
       body: body === undefined ? undefined : JSON.stringify({ body }),
     });
     if (response.status === 404 && path.startsWith("/collaborators/")) return null;
+    if (response.status === 404 && path.startsWith("/issues/comments/")) throw new CommentMissing("Status comment unavailable");
     if (method === "POST" && response.status >= 400 && response.status < 500) {
       throw new CommentRejected("GitHub rejected the status comment (" + response.status + ")");
     }
