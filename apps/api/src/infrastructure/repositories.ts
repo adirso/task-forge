@@ -929,7 +929,7 @@ function toAgentPlan(row: Row): AgentPlanEntity {
   const parse = <T>(value: unknown, fallback: T): T => { try { return (typeof value === "string" ? JSON.parse(value) : value) as T; } catch { return fallback; } };
   return {
     id: text(row.id), taskId: text(row.task_id), sourceRunId: text(row.source_run_id), version: Number(row.version), status: row.status as AgentPlanEntity["status"], summary: text(row.summary),
-    risks: parse(row.risks, []), acceptanceEvidence: parse(row.acceptance_evidence, []), acceptanceCriteria: parse(row.criteria_json, undefined), requiresApproval: Boolean(row.requires_approval), items: parse(row.items, []), createdTaskIds: parse(row.created_task_ids, {}),
+    risks: parse(row.risks, []), acceptanceEvidence: parse(row.acceptance_evidence, []), acceptanceCriteria: row.criteria_json ? parse(row.criteria_json, undefined) : undefined, requiresApproval: Boolean(row.requires_approval), items: parse(row.items, []), createdTaskIds: parse(row.created_task_ids, {}),
     idempotencyKey: text(row.idempotency_key), proposedById: text(row.proposed_by_id), reviewedById: nullableText(row.reviewed_by_id), reviewComment: nullableText(row.review_comment), createdAt: date(row.created_at), reviewedAt: nullableText(row.reviewed_at),
   };
 }

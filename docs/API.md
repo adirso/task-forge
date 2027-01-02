@@ -93,6 +93,24 @@ A `P0`, `P1`, or `P2` finding blocks gate approval and merging until it is accep
 
 A `FIX_NEEDED` finding cannot change to anything else. The `task.finding_disposed` activity entry records the previous decision and reason, the commit, and the fix and review runs. Accepting a fix does not approve the commit or authorize its merge.
 
+## Acceptance criteria
+
+Task creation and MCP `create_task` accept `acceptanceCriteria`, an optional ordered array of up to 50 requirements of up to 500 characters each. Free-text `definitionOfDone` stays independent. Task responses and context packs expose `criteria` with one-based numbers, text, proof and review. A human can replace the list with a task PATCH. Changed or renumbered entries need fresh proof. Planning runs can propose `acceptanceCriteria` on the source task or individual plan items for human approval.
+
+Send one operation per `PATCH /tasks/:id` or MCP `update_task` call. Use the published implementation or fix commit, or the current gate commit. For example, after publishing a handoff, submit proof before requesting review.
+
+```json
+{"criterionProof":{"number":1,"headSha":"abcdef1234567","type":"TEST","value":"npm test"}}
+```
+
+A proof value can be a test command, a task artifact ID for this commit (`ARTIFACT`), a `NOTE`, or a reason verification was skipped (`NOT_VERIFIED`). Each criterion needs a value before review or re-review. Replacing proof clears that decision. Changing the head invalidates earlier proof and decisions.
+
+```json
+{"criterionReview":{"number":1,"headSha":"abcdef1234567","decision":"REJECTED","comment":"The export loses empty rows."}}
+```
+
+A human reviewer, an eligible review run or an agent with `task:gate:approve` can record a decision. A rejection creates a P2 finding. Every criterion must be `ACCEPTED` for the current head before task or gate approval. Existing finding resolution rules still apply.
+
 ## Optional planning
 
 - **Optional planning** — Project owners and administrators can POST `{"kind":"PLAN","agentId":"<uuid>"}` to `/tasks/:taskId/runs`. The project agent needs a signed runner webhook. A concurrent planning start returns 409. This leaves status, assignment and delivery cycle count unchanged. GET the same route for progress and `lastError`.

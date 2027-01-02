@@ -8,6 +8,12 @@ export function numberCriteria(texts: string[], previous: Criterion[] = []) {
   return texts.map((text, i) => previous[i]?.text === text ? previous[i] : { number: i + 1, text });
 }
 
+export async function clearStaleProof(r: RepositorySet, task: TaskEntity, head: string | null) {
+  if (!task.criteria?.some(item => item.proof && item.proof.headSha !== head)) return;
+  const criteria = task.criteria.map(item => item.proof?.headSha === head ? item : { number: item.number, text: item.text });
+  await r.tasks.update(task.id, { criteria });
+}
+
 async function currentHead(r: RepositorySet, id: string) {
   const published = await r.handoffs.latestPublished(id);
   const gate = await r.gates.findByTask(id);
@@ -59,7 +65,7 @@ export async function changeCriteria(r: RepositorySet, task: TaskEntity, context
       if (policy.requireIndependentReview) {
         const published = await r.handoffs.findPublishedByTaskHead(task.id, review.headSha);
         const implementation = published && await r.runs.findById(published.runId);
-        if (!implementation?.executedById || implementation.executedById === actor.userId) throw new ForbiddenError("Independent reviewer required");
+        if (!implementation?.executedById || implementation.executedById === actor.userId || await implementedSharedTask(r, task.id, actor.userId)) throw new ForbiddenError("Independent reviewer required");
       }
     }
     if (item.proof?.headSha !== review.headSha) throw new ValidationError("Provide proof or a reason before review");
@@ -75,4 +81,16 @@ export async function changeCriteria(r: RepositorySet, task: TaskEntity, context
     criteria[item.number - 1] = { ...item, review: { ...review, reviewerId: actor.userId } };
   }
   return criteria;
+}
+
+/** Escalation or a provider limit hands the branch to a second implementer, but the first one's commits are still in the head. */
+export async function implementedSharedTask(r: RepositorySet, taskId: string, agentId: string) {
+  const runs = await r.runs.listForTask(taskId);
+  if (!runs.some((run) => run.escalationStatus || run.movedFromAgentId)) return false;
+  for (const run of runs) {
+    // An agent that was moved off a run may already have pushed part of it.
+    if (run.movedFromAgentId === agentId && ["IMPLEMENTATION", "FIX"].includes(run.kind)) return true;
+    if (run.executedById === agentId && ["IMPLEMENTATION", "FIX"].includes(run.kind) && (await r.handoffs.findByRun(run.id))?.status === "PUBLISHED") return true;
+  }
+  return false;
 }

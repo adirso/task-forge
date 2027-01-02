@@ -46,6 +46,10 @@ export class TaskApplicationService implements TaskService {
       await repositories.activity.record({ projectId: task.projectId, taskId: task.id, actorId: context.actor.userId, action: "task.created", metadata: { title: task.title } });
       if (task.assigneeId && task.assigneeId !== context.actor.userId) await this.notify(repositories, task.assigneeId, task, context, "TASK_ASSIGNED", "Task assigned to you");
       const automated = await this.automationEngine.apply(repositories, context, null, task, "TASK_CREATED");
+      if (automated.criteria?.length && automated.status !== task.status) {
+        const flow = project.agentWorkflow ?? DEFAULT_AGENT_WORKFLOW;
+        if ([flow.reviewHandoff, flow.reReview, flow.approved].includes(automated.status)) await assertCriteria(repositories, automated, automated.status === flow.approved);
+      }
       if (automated.assigneeId && automated.assigneeId !== context.actor.userId) await enqueueTaskAssignedWebhook(repositories, automated, context, this.newId, this.now);
       return repositories.tasks.findById ? await repositories.tasks.findById(automated.id) ?? automated : automated;
     }, (error) => this.persistAutomationFailure(error));
@@ -53,6 +57,7 @@ export class TaskApplicationService implements TaskService {
 
   async update(context: RequestContext, taskId: string, input: TaskUpdateInput) {
     return withVisualProofRequest(this.unitOfWork, context, () => this.unitOfWork.run(async (repositories) => {
+      if (input.status || input.acceptanceCriteria || input.criterionProof || input.criterionReview) await repositories.plans?.lockTask(taskId);
       const existing = await this.requireTask(repositories, taskId);
       await this.assertProjectAccess(repositories, context, existing.projectId);
       // Check field-level scopes when token has an explicit scope list
@@ -95,7 +100,7 @@ export class TaskApplicationService implements TaskService {
       if (input.status && reviewStatuses.has(input.status) && !reviewStatuses.has(existing.status) && existing.creatorId !== context.actor.userId) await this.notify(repositories, existing.creatorId, { ...existing, ...task, title: input.title ?? existing.title }, context, "REVIEW_REQUESTED", "Review requested");
       const automated = await this.automationEngine.apply(repositories, context, existing, { ...task, updatedAt: now }, "TASK_UPDATED");
       await revokeMergeOnCancellation(repositories, context, existing, automated, now);
-      if (automated.criteria?.length && (input.status || acceptanceCriteria || criterionProof || criterionReview)) {
+      if (automated.criteria?.length && (automated.status !== existing.status || input.status || acceptanceCriteria || criterionProof || criterionReview)) {
         const workflow = (await repositories.projects.findById(existing.projectId))?.agentWorkflow;
         if (automated.status !== existing.status && [workflow?.reviewHandoff ?? "READY_FOR_REVIEW", workflow?.reReview ?? "RE_REVIEW"].includes(automated.status)) await assertCriteria(repositories, automated, false);
         if (automated.status === (workflow?.approved ?? "APPROVED")) await assertCriteria(repositories, automated, true);

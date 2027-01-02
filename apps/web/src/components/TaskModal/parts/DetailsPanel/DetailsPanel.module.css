@@ -298,7 +298,9 @@
 }
 
 .criteria { display: grid; gap: 8px; }
+.criteria header, .criteria footer { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; width: 100%; }
+.criteria button { font-size: calc(12px * var(--text-scale)); padding: 4px 10px; min-height: 28px; }
 .criteria > div { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; padding: 8px 0; border-bottom: 1px solid var(--border); overflow-wrap: anywhere; }
-.criteria strong { flex: 1; font-size: 13px; }
-.criteria span { font-size: 11px; font-weight: 600; }
+.criteria strong { flex: 1; font-size: calc(13px * var(--text-scale)); }
+.criteria span { font-size: calc(11px * var(--text-scale)); font-weight: 600; }
 .criteria small { width: 100%; color: var(--muted); }

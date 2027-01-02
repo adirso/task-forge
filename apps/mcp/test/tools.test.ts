@@ -91,6 +91,21 @@ test("keys and 'me' are resolved to the ids the API expects", async () => {
   assert.equal(patch.headers.get("authorization"), `Bearer ${token}`);
 });
 
+test("update_task forwards numbered evidence and review for the specified commit", async () => {
+  const { call, sent } = await connect(taskforge);
+  const ref = { number: 1, headSha: "b".repeat(40) };
+  const changes = [
+    { acceptanceCriteria: ["Export downloads"] },
+    { criterionProof: { ...ref, type: "TEST", value: "npm test" } },
+    { criterionReview: { ...ref, decision: "ACCEPTED" } },
+  ];
+  for (const change of changes) {
+    const result = await call("update_task", { task: "TF-1", ...change });
+    assert.equal(result.failed, false, result.text);
+  }
+  assert.deepEqual(sent.filter(request => request.method === "PATCH").map(request => request.body), changes);
+});
+
 test("API refusals keep their message, status, and field names", async () => {
   const denied = await connect(() => ({ status: 403, body: { error: "You are not a member of this project" } }));
   assert.match((await denied.call("get_context", { project: "TF" })).text, /403.*You are not a member of this project/);

@@ -30,6 +30,8 @@ export function DetailsPanel({
   onUploadFiles,
   onDownloadAttachment,
   onRemoveAttachment,
+  reviewing,
+  onReview,
   onAutoRoute,
   children,
 }: DetailsPanelProps) {
@@ -43,17 +45,32 @@ export function DetailsPanel({
         <label>Description<textarea value={form.description} onChange={(e) => set("description", e.target.value)} placeholder="Add context, requirements, or useful links…" rows={5} /></label>
         <label>Definition of done<textarea value={form.definitionOfDone} onChange={(e) => set("definitionOfDone", e.target.value)} placeholder="Describe the observable outcome that marks this complete…" rows={4} /></label>
         <section className={styles.criteria}>
-          <label>Acceptance criteria
+          {task?.criteria?.length && form.acceptanceCriteria === undefined ? (
+            <header>
+              <strong>Acceptance criteria</strong>
+              <button type="button" className="button button-secondary" disabled={reviewing}
+                onClick={() => set("acceptanceCriteria", task.criteria?.map(item => item.text))}>Edit list</button>
+            </header>
+          ) : <label>Acceptance criteria
             <textarea rows={2} placeholder="Optional · One requirement per line"
               value={(form.acceptanceCriteria ?? task?.criteria?.map(item => item.text) ?? []).join("\n")}
               onChange={e => set("acceptanceCriteria", e.target.value.split("\n"))} />
-          </label>
+          </label>}
           {form.acceptanceCriteria === undefined && task?.criteria?.map(item => (
             <div key={item.number}>
               <strong>{item.number}. {item.text}</strong>
               <span>{item.review?.decision ?? (item.proof ? "Awaiting review" : "Awaiting proof")}</span>
               {item.proof && <small>{item.proof.type === "NOT_VERIFIED" ? "Not verified" : item.proof.type} · {item.proof.value} · <code title={item.proof.headSha}>{item.proof.headSha.slice(0, 8)}</code></small>}
               {item.review?.comment && <small>{item.review.comment}</small>}
+              {item.proof && <footer>
+                {(["ACCEPTED", "REJECTED"] as const).map(decision => (
+                  <button type="button" className="button button-secondary" key={decision}
+                    disabled={reviewing || item.review?.decision === decision}
+                    onClick={() => onReview({ number: item.number, headSha: item.proof!.headSha, decision })}>
+                    {decision === "ACCEPTED" ? "Accept" : "Reject and open finding"}
+                  </button>
+                ))}
+              </footer>}
             </div>
           ))}
         </section>
