@@ -66,7 +66,11 @@ export function DetailsPanel({
                 {(["ACCEPTED", "REJECTED"] as const).map(decision => (
                   <button type="button" className="button button-secondary" key={decision}
                     disabled={reviewing || item.review?.decision === decision}
-                    onClick={() => onReview({ number: item.number, headSha: item.proof!.headSha, decision })}>
+                    onClick={() => {
+                      const comment = decision === "REJECTED" ? window.prompt("Why are you rejecting this criterion? (optional)") : "";
+                      if (comment === null) return;
+                      onReview({ number: item.number, headSha: item.proof!.headSha, decision, comment: comment.trim() || undefined });
+                    }}>
                     {decision === "ACCEPTED" ? "Accept" : "Reject and open finding"}
                   </button>
                 ))}

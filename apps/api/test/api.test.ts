@@ -1887,6 +1887,13 @@ test("implementation credentials can prove criteria but cannot waive or approve 
   const headSha = "e".repeat(40);
   const edited = await app.inject({ method: "PATCH", url, headers: { authorization: `Bearer ${jwtToken}` }, payload: { acceptanceCriteria: ["Exports data"] } });
   assert.equal(edited.statusCode, 200, edited.body);
+  const headers = { authorization: `Bearer ${jwtToken}` };
+  const oldHead = "a".repeat(40);
+  assert.equal((await run.publish(oldHead)).statusCode, 200);
+  const gate = await app.inject({ method: "PUT", url: url + "/gate", headers, payload: {
+    headSha: oldHead, requiredChecks: ["test"], checks: [{ name: "test", status: "PASS", headSha: oldHead }],
+  } });
+  assert.equal(gate.statusCode, 200, gate.body);
   assert.equal((await run.publish(headSha)).statusCode, 200);
   await run.files(headSha, ["apps/api/src/app.ts"]);
   await assertRefused(run.handOff(), /Criterion 1/);
@@ -1895,10 +1902,14 @@ test("implementation credentials can prove criteria but cannot waive or approve 
   const artifact = { number: 1, headSha, type: "ARTIFACT", value: artifacts.json().artifacts[0].id };
   await assertRefused(run.as("PATCH", url, { criterionProof: { ...artifact, value: randomUUID() } }), /Artifact must belong/);
   assert.equal((await run.as("PATCH", url, { criterionProof: artifact })).statusCode, 200);
+  const changed = await app.inject({ method: "PATCH", url, headers, payload: { branch: "feature/revised" } });
+  assert.equal(changed.statusCode, 200, changed.body);
   const proved = await run.as("PATCH", url, { criterionProof: { number: 1, headSha, type: "NOTE", value: "Checked exported rows" } });
   assert.equal(proved.statusCode, 200, proved.body);
   assert.equal((await run.as("PATCH", url, { criterionReview: { number: 1, headSha, decision: "ACCEPTED" } })).statusCode, 403);
-  assert.equal((await run.handOff()).statusCode, 200);
+  await app.inject({ method: "PATCH", url, headers, payload: { branch: "agent/proof" } });
+  const handedOff = await run.handOff();
+  assert.equal(handedOff.statusCode, 200, handedOff.body);
 });
 
 test("agents need a pull request and, for UI changes, screenshots to hand off", async () => {
@@ -2057,7 +2068,7 @@ test("delivery monitor terminal observations apply API status transitions", asyn
 test("planning preserves assignment and cycles and carries an approved written plan forward", async () => {
   const human = { authorization: `Bearer ${jwtToken}` };
   const agent = { authorization: `Bearer ${agentToken}` };
-  const source = (await app.inject({ method: "POST", url: `/api/projects/${projectId}/tasks`, headers: human, payload: { title: "Plan without implementation" } })).json().task;
+  const source = (await app.inject({ method: "POST", url: `/api/projects/${projectId}/tasks`, headers: human, payload: { title: "Plan without implementation", acceptanceCriteria: ["Keep me"] } })).json().task;
   const url = "/api/tasks/" + source.id;
   const start = () => app.inject({ method: "POST", url: url + "/runs", headers: human, payload: { kind: "PLAN", agentId } });
   const first = await start();
@@ -2073,11 +2084,13 @@ test("planning preserves assignment and cycles and carries an approved written p
   const run = await claim(empty.id);
   assert.ok(Date.parse(run.timeoutAt) > Date.now());
   const token = (await app.inject({ method: "POST", url: "/api/runs/" + run.id + "/credential", headers: agent })).json().credential.token;
-  const proposal = await app.inject({ method: "POST", url: url + "/plans", headers: { authorization: "Bearer " + token, "idempotency-key": "written" }, payload: { sourceRunId: run.id, summary: "Inspect the queue and add tests" } });
+  const proposal = await app.inject({ method: "POST", url: url + "/plans", headers: { authorization: "Bearer " + token, "idempotency-key": "written" }, payload: { sourceRunId: run.id, summary: "Inspect the queue and add tests", acceptanceCriteria: [] } });
   assert.equal(proposal.statusCode, 201, proposal.body);
   assert.equal((await finish(run)).status, "SUCCEEDED");
   const approved = await app.inject({ method: "POST", url: url + "/plans/" + proposal.json().plan.id + "/decision", headers: human, payload: { action: "APPROVE" } });
   assert.deepEqual(approved.json().plan.createdTaskIds, {});
+  const afterApproval = await app.inject({ method: "GET", url, headers: human });
+  assert.deepEqual(afterApproval.json().task.criteria, [{ number: 1, text: "Keep me" }]);
   const history = (await app.inject({ method: "GET", url: url + "/runs", headers: human })).json();
   assert.equal(history.cycle.count, 0);
   assert.equal(history.runs.length, 1);
@@ -2126,7 +2139,9 @@ test("agent plans are versioned, reviewable, acyclic, and idempotently create ex
   const duplicateRejection = await app.inject({ method: "POST", url: `/api/tasks/${sourceTaskId}/plans/${proposed.json().plan.id}/decision`, headers: { authorization: `Bearer ${jwtToken}` }, payload: { action: "REJECT" } });
   assert.equal(duplicateRejection.json().duplicate, true);
 
-  const secondProposal = { sourceRunId: runId, summary: "Revised proposal", acceptanceCriteria: ["Plan is executable"], requiresApproval: true, risks: [], acceptanceEvidence: ["Graph is executable"], items: [
+  const seeded = await app.inject({ method: "PATCH", url: `/api/tasks/${sourceTaskId}`, headers: { authorization: `Bearer ${jwtToken}` }, payload: { acceptanceCriteria: ["Human requirement"] } });
+  assert.equal(seeded.statusCode, 200, seeded.body);
+  const secondProposal = { sourceRunId: runId, summary: "Revised proposal", acceptanceCriteria: ["Plan is executable", "Human requirement"], requiresApproval: true, risks: [], acceptanceEvidence: ["Graph is executable"], items: [
     { key: "schema", title: "Create planning schema", type: "INFRA", priority: "HIGH", estimatePoints: 2, dependencyKeys: [] },
     { key: "api", title: "Expose planning API", acceptanceCriteria: ["Returns plan details"], type: "FEATURE", priority: "MEDIUM", estimatePoints: 3, dependencyKeys: ["schema"] },
   ] };
@@ -2134,7 +2149,7 @@ test("agent plans are versioned, reviewable, acyclic, and idempotently create ex
   assert.equal(revised.statusCode, 201, revised.body);
   assert.equal(revised.json().plan.version, 2);
   const readSource = async () => (await app.inject({ method: "GET", url: `/api/tasks/${sourceTaskId}`, headers: { authorization: `Bearer ${jwtToken}` } })).json().task;
-  assert.deepEqual((await readSource()).criteria, []);
+  assert.deepEqual((await readSource()).criteria, [{ number: 1, text: "Human requirement" }]);
   const alternative = await app.inject({ method: "POST", url: `/api/tasks/${sourceTaskId}/plans`, headers: { authorization: `Bearer ${runToken}`, "idempotency-key": "plan-callback-3" }, payload: { ...secondProposal, summary: "Alternative proposal", items: [{ key: "single", title: "Implement in one task", dependencyKeys: [] }] } });
   assert.equal(alternative.statusCode, 201, alternative.body);
   assert.equal(alternative.json().plan.version, 3);
@@ -2142,7 +2157,7 @@ test("agent plans are versioned, reviewable, acyclic, and idempotently create ex
   assert.equal(approved.statusCode, 200, approved.body);
   assert.equal(approved.json().plan.status, "APPROVED");
   assert.equal(Object.keys(approved.json().plan.createdTaskIds).length, 2);
-  assert.deepEqual((await readSource()).criteria, [{ number: 1, text: "Plan is executable" }]);
+  assert.deepEqual((await readSource()).criteria, [{ number: 1, text: "Human requirement" }, { number: 2, text: "Plan is executable" }]);
   const superseded = await app.inject({ method: "GET", url: `/api/tasks/${sourceTaskId}/plans`, headers: { authorization: `Bearer ${jwtToken}` } });
   const supersededAlternative = superseded.json().plans.find((plan: { id: string }) => plan.id === alternative.json().plan.id);
   assert.equal(supersededAlternative.status, "REJECTED");

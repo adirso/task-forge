@@ -1085,6 +1085,15 @@ export const migrations: readonly Migration[] = [
       }
     },
   },
+  {
+    version: "0052_gate_head_recorded_at",
+    async up(executor, dialect) {
+      if (!(await hasColumn(executor, dialect, "task_gate_evidence", "head_recorded_at"))) {
+        await executor.run("ALTER TABLE task_gate_evidence ADD COLUMN head_recorded_at VARCHAR(30) NULL", []);
+      }
+      await executor.run("UPDATE task_gate_evidence SET head_recorded_at = updated_at WHERE head_recorded_at IS NULL", []);
+    },
+  },
 ];
 
 async function validateMigrationLedger(adapter: Adapter, registry: readonly Migration[]) {

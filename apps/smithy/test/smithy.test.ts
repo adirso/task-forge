@@ -1021,7 +1021,7 @@ for (const [signal, expected] of [
     calls.push({ path, body: String(init?.body ?? "") });
     if (path.endsWith("/claim")) return { run: { controlVersion: 1 } };
     if (path.endsWith("/credential")) return runCredential;
-    if (path.includes("/api/context")) return { project: { key: "TAS", availableStatuses: ["TODO"] }, task: event.task };
+    if (path.includes("/api/context")) return { project: { key: "TAS", availableStatuses: ["TODO"] }, task: { ...event.task, criteria: [{ number: 1, text: "Keep exports" }] } };
     return {};
   } };
   const runner = new SmithyRunner({ claude: { ...provider, repo, env: { GIT_AUTHOR_NAME: "Test Agent" } } }, () => api as never, async (_, prompt, cwd, _timeout, _log, _signal, env, policy) => {
@@ -1037,6 +1037,8 @@ for (const [signal, expected] of [
     assert.equal(env?.CLAUDE_CODE_TMPDIR, path.join(home, "tmp"));
     assert.equal(env?.HOME, policy.privateHome);
     assert.equal(env?.TMPDIR, path.join(home, "tmp"));
+    assert.match(prompt, /Existing acceptance criteria: .*Keep exports/);
+    assert.match(prompt, /acceptanceCriteria .*applicable subtask/);
     assert.doesNotMatch(prompt, /handoff|pull request|screenshot/i);
     if (signal && signal !== "output") {
       if (signal.startsWith("stdout:")) return { code: 1, stdout: signal.slice(7), stderr: "excluded" };

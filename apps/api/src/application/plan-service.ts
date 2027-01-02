@@ -90,8 +90,12 @@ export class AgentPlanApplicationService {
       if (!superseded) throw new ConflictError("A sibling plan changed while this plan was being approved");
       await repositories.activity.record({ projectId: project.id, taskId: sourceTask.id, actorId: reviewerId, action: "agent_plan.rejected", metadata: { planId: sibling.id, version: sibling.version, reason: "superseded", supersededByPlanId: plan.id, supersededByVersion: plan.version } });
     }
-    if (plan.acceptanceCriteria) {
-      await repositories.tasks.update(sourceTask.id, { criteria: numberCriteria(plan.acceptanceCriteria, sourceTask.criteria) });
+    if (plan.acceptanceCriteria?.length) {
+      const current = sourceTask.criteria ?? [];
+      const existing = current.map(item => item.text);
+      const additions = [...new Set(plan.acceptanceCriteria)].filter(text => !existing.includes(text));
+      if (current.length + additions.length > 50) throw new ConflictError("Approving this plan would exceed 50 acceptance criteria");
+      if (additions.length) await repositories.tasks.update(sourceTask.id, { criteria: numberCriteria([...existing, ...additions], current) });
     }
     if (!plan.items.length) {
       await repositories.activity.record({ projectId: project.id, taskId: sourceTask.id, actorId: reviewerId, action: "agent_plan.approved", metadata: { planId: plan.id, version: plan.version, createdTaskIds: {} } });

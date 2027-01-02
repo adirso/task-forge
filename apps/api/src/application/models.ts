@@ -189,6 +189,7 @@ export interface DeliveryMonitorHealthEntity { status: "healthy" | "stale" | "id
 
 export type GateCheckStatus = "PASS" | "FAIL" | "PENDING";
 export interface TaskGateEntity {
+  headRecordedAt?: string;
   repair?: GateRepair | null;
   delivery?: import("@taskforge/contracts").TaskGate["delivery"];
   taskId: string;

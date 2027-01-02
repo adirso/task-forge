@@ -17,7 +17,7 @@ export async function clearStaleProof(r: RepositorySet, task: TaskEntity, head: 
 async function currentHead(r: RepositorySet, id: string) {
   const published = await r.handoffs.latestPublished(id);
   const gate = await r.gates.findByTask(id);
-  return gate && (!published || gate.updatedAt > published.updatedAt) ? gate.headSha : published?.headSha;
+  return gate && (!published || (gate.headRecordedAt ?? gate.updatedAt) > published.updatedAt) ? gate.headSha : published?.headSha;
 }
 
 export async function assertCriteria(r: RepositorySet, task: TaskEntity, approval: boolean, expectedHead?: string | null) {

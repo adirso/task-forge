@@ -28,7 +28,8 @@ export function PlansPanel({ project, plans, tasksById, canControlRuns, reviewin
               </header>
               <p style={{ whiteSpace: "pre-wrap" }}>{plan.summary}</p>
               {plan.risks.length > 0 && <div><strong>Risks</strong><ul>{plan.risks.map((risk) => <li key={risk}>{risk}</li>)}</ul></div>}
-              {plan.acceptanceCriteria && <div><strong>Proposed acceptance criteria</strong><ol>{plan.acceptanceCriteria.map((text, i) => <li key={i}>{text}</li>)}</ol></div>}
+              {Boolean(plan.acceptanceCriteria?.length) && <div><strong>Proposed acceptance criteria</strong>
+                {plan.status === "PROPOSED" && <p>Approval keeps existing criteria and adds only new requirements.</p>}<ol>{plan.acceptanceCriteria?.map((text, i) => <li key={i}>{text}</li>)}</ol></div>}
               {plan.acceptanceEvidence.length > 0 && <div><strong>Acceptance evidence</strong><ul>{plan.acceptanceEvidence.map((evidence) => <li key={evidence}>{evidence}</li>)}</ul></div>}
               <div className={styles.items}>
                 {plan.items.map((item) => (
