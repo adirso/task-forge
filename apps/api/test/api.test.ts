@@ -295,8 +295,27 @@ test("GitHub intake verifies the latest label actor and keeps one external task 
   assert.deepEqual((await poll(enabled)).json(), { imported: 0 });
   assert.equal(missingReads, 1);
 
-  // A phase edit alone would make the report eligible for One Above All.
+  // Without a workflow, assignment alone starts an implementation run.
   failure = 0;
+  for (const status of ["BACKLOG", "REFINING"]) {
+    const intake = await managedFixture(status);
+    const path = "/projects/" + intake.project.id;
+    await intake.call(intake.ownerToken, "PATCH", path, { managementPolicy: null, agentWorkflow: null });
+    process.env.ISSUE_INTAKE_CONFIG = JSON.stringify({ ...config, projectId: intake.project.id, status });
+    assert.equal((await intake.call(intake.adminToken, "POST", path + "/issue-imports")).imported, 1);
+    const report = (await intake.call(intake.ownerToken, "GET", path + "/tasks")).tasks
+      .find((item: { status: string }) => item.status === status);
+    const payload = { assigneeId: intake.implementer.id };
+    const denied = await app.inject({ method: "PATCH", url: "/api/tasks/" + report.id,
+      headers: { authorization: "Bearer " + intake.reviewer.token }, payload });
+    assert.equal(denied.statusCode, 403, denied.body);
+    assert.match(denied.json().error, /person must review/);
+    assert.deepEqual(await intake.deliveries(report.id), []);
+    await intake.patchTask(report.id, payload);
+    assert.deepEqual((await intake.deliveries(report.id)).map(row => row.event), ["task.assigned"]);
+  }
+
+  // A phase edit alone would make the report eligible for One Above All.
   const f = await managedFixture("MGTINTK");
   const projectPath = "/projects/" + f.project.id;
   process.env.ISSUE_INTAKE_CONFIG = JSON.stringify({ ...config, projectId: f.project.id });

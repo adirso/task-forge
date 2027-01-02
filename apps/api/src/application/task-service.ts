@@ -70,9 +70,10 @@ export class TaskApplicationService implements TaskService {
       if (hasField(this.META_FIELDS)) assertTokenScope(context, "task:update:meta");
       const changesStatus = input.status !== undefined && input.status !== existing.status;
       const changesPhase = input.phaseId !== undefined && input.phaseId !== existing.phaseId;
-      if (context.actor.kind === "AGENT" && (changesStatus || changesPhase) &&
+      const changesAssignee = input.assigneeId !== undefined && input.assigneeId !== existing.assigneeId;
+      if (context.actor.kind === "AGENT" && (changesStatus || changesPhase || changesAssignee) &&
           (existing.status === "BACKLOG" || existing.status === "REFINING") && await repositories.tasks.isImported(taskId)) {
-        throw new ForbiddenError("A person must review the imported issue before changing its status or phase");
+        throw new ForbiddenError("A person must review the imported issue before changing its status, phase, or assignee");
       }
       if (input.status) {
         const project = await repositories.projects.findById(existing.projectId);
