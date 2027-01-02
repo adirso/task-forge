@@ -8,13 +8,19 @@ export const projectRepository = (project: ProjectEntity) => project.repoUrl ? n
 /** Whether an agent's capability profile lets TaskForge pick it for this task by itself. */
 export function acceptsTask(agent: UserEntity, task: TaskEntity, repository: string, requiredSkills: string[], assignedTasks: number, now: string) {
   const profile = agent.capabilityProfile;
-  if (agent.kind !== "AGENT" || !profile || (agent.cooldownUntil && agent.cooldownUntil > now)) return false;
-  const allowedRepositories = profile.repositories.map(normalizeRepository);
-  return profile.availability === "AVAILABLE" && profile.health === "HEALTHY"
-    && profile.taskTypes.includes(task.type)
-    && (allowedRepositories.includes("*") || allowedRepositories.includes(repository))
-    && requiredSkills.every((skill) => profile.skills.includes(skill))
+  return supportsTask(agent, task, repository, requiredSkills) && !!profile
+    && (!agent.cooldownUntil || agent.cooldownUntil <= now)
+    && profile.availability === "AVAILABLE" && profile.health === "HEALTHY"
     && assignedTasks < profile.maxConcurrency;
+}
+
+export function supportsTask(agent: UserEntity, task: TaskEntity, repository: string, requiredSkills: string[]) {
+  const profile = agent.capabilityProfile;
+  if (agent.kind !== "AGENT" || !profile) return false;
+  const allowedRepositories = profile.repositories.map(normalizeRepository);
+  return profile.taskTypes.includes(task.type)
+    && (allowedRepositories.includes("*") || allowedRepositories.includes(repository))
+    && requiredSkills.every((skill) => profile.skills.includes(skill));
 }
 
 /** Least busy first, then by name, so the same situation always picks the same agent. */

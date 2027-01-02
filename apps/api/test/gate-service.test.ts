@@ -228,6 +228,13 @@ test("strict provider checks reject missing and matching labels and recheck appr
   await assert.rejects(service.merge(human, task.id, headSha), /eligible/);
   await set.gates.invalidateApprovals(task.id);
   await service.approve(codex, task.id, headSha);
+  const original = { kind: "IMPLEMENTATION", executedById: "first", provider: "South" };
+  set.runs.listForTask = async () => [review, { ...author, kind: "FIX" }, original] as never;
+  await assert.rejects(service.merge(human, task.id, headSha), /eligible/);
+  await assert.rejects(service.approve(codex, task.id, headSha), /different provider/);
+  original.provider = "";
+  await assert.rejects(service.approve(codex, task.id, headSha), /not recorded/);
+  original.provider = "West";
   assert.equal((await service.merge(human, task.id, headSha)).mergedHeadSha, headSha);
 });
 
@@ -243,4 +250,9 @@ test("review routing prefers different providers and never falls back to an auth
   assert.deepEqual(await pick(["author", "same"]), { id: "same", fallback: true });
   assert.equal(await pick(["same"], "require"), null);
   assert.equal(await pick(["author"]), null);
+  runs.push({ kind: "IMPLEMENTATION", executedById: "first", provider: "South" } as never);
+  assert.equal(await pick(["other"], "require"), null);
+  runs.pop();
+  Object.assign(runs[0], { movedFromAgentId: "first", movedFromProvider: "South" });
+  assert.equal(await pick(["other"], "require"), null);
 });

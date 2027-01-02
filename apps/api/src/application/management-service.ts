@@ -238,11 +238,11 @@ export class ManagementApplicationService {
 
   private async routeReview(r: RepositorySet, project: ManagedProject, item: ManagedTaskEntity, agents: Map<string, ManagementAgent>, step: ManagementStep | null) {
     if (step?.role !== "REVIEWER" || !providerPolicyEnabled(project.reviewPolicy)) return { step, fallback: false };
-    const candidates = [...agents.values()].filter(agent => !agent.unavailableReason
-      && agent.id !== project.managementPolicy.managerAgentId && agent.id !== project.managementPolicy.implementerAgentId
-      && (agent.maxConcurrency === null || agent.busyTasks < agent.maxConcurrency)
+    const waiting = (agent: ManagementAgent) => Number(Boolean(agent.unavailableReason)
+      || (agent.maxConcurrency !== null && agent.busyTasks >= agent.maxConcurrency));
+    const candidates = [...agents.values()].filter(agent => agent.id !== project.managementPolicy.managerAgentId && agent.id !== project.managementPolicy.implementerAgentId
       && (!unclaimedRun(item)?.assignedAgentId || agent.id === step.agentId))
-      .sort((a, b) => Number(b.id === step.agentId) - Number(a.id === step.agentId) || a.busyTasks - b.busyTasks || a.id.localeCompare(b.id));
+      .sort((a, b) => waiting(a) - waiting(b) || Number(b.id === step.agentId) - Number(a.id === step.agentId) || a.busyTasks - b.busyTasks || a.id.localeCompare(b.id));
     const choice = await chooseReviewer(r, project.id, project.reviewPolicy, item.runs, candidates.map(agent => agent.id));
     if (!choice) return { step: { ...step, holdReason: providerHold }, fallback: false };
     return { step: { ...step, agentId: choice.id }, fallback: choice.fallback };

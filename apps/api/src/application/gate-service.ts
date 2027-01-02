@@ -4,7 +4,7 @@ import { ForbiddenError, NotFoundError, ValidationError } from "./errors.js";
 import type { RequestContext } from "./context.js";
 import type { TaskGateEntity } from "./models.js";
 import { DEFAULT_AGENT_WORKFLOW, type AgentArtifactType } from "@taskforge/contracts";
-import { providerFallback, providerMismatch, providerPolicyEnabled } from "./review-provider.js";
+import { contributorProviders, providerFallback, providerMismatch, providerPolicyEnabled } from "./review-provider.js";
 import { postTaskNote } from "./fix-escalation.js";
 import type { ProjectReviewPolicy } from "@taskforge/contracts";
 import type { RepositorySet, UnitOfWork } from "./repositories.js";
@@ -80,11 +80,12 @@ export class TaskGateApplicationService implements TaskGateService {
       let provider: string | null | undefined;
       let allowedReviewerIds = policy.allowedReviewerAgentIds;
       if (providerPolicyEnabled(policy)) {
-        const reviews = (await r.runs.listForTask(taskId)).filter(run =>
+        const runs = await r.runs.listForTask(taskId);
+        const reviews = runs.filter(run =>
           ["REVIEW", "RE_REVIEW"].includes(run.kind) && run.status === "RUNNING" && run.leaseOwner === context.actor.userId);
         provider = reviews.length === 1 ? reviews[0]?.provider ?? null : null;
         const author = gate.implementationRunId ? await r.runs.findById(gate.implementationRunId) : null;
-        const reason = providerMismatch(author?.provider, provider);
+        const reason = providerMismatch([author?.provider, ...contributorProviders(runs)], provider);
         if (reason && policy.differentProvider === "require") throw new ForbiddenError(reason);
         if (reason) await postTaskNote(r, context, taskId, providerFallback, this.now());
         const eligible = await this.eligibleApprovals(r, gate, policy);
@@ -199,10 +200,11 @@ export class TaskGateApplicationService implements TaskGateService {
   private async eligibleApprovals(r: RepositorySet, gate: TaskGateEntity, policy: ProjectReviewPolicy) {
     const strict = policy.differentProvider === "require";
     const author = strict && gate.implementationRunId ? await r.runs.findById(gate.implementationRunId) : null;
+    const authors = strict ? [author?.provider, ...contributorProviders(await r.runs.listForTask(gate.taskId))] : [];
     return gate.approvals.filter(approval =>
       (!(policy.requireIndependentReview || providerPolicyEnabled(policy)) || approval.reviewerId !== gate.implementationAgentId)
       && (!policy.allowedReviewerAgentIds.length || policy.allowedReviewerAgentIds.includes(approval.reviewerId))
-      && (!strict || !providerMismatch(author?.provider, approval.provider)));
+      && (!strict || !providerMismatch(authors, approval.provider)));
   }
 
   private async authorize(r: Parameters<Parameters<UnitOfWork["run"]>[0]>[0], context: RequestContext, projectId: string) { const project = await r.projects.findById(projectId); if (!project) throw new NotFoundError("Project"); if (context.actor.role !== "ADMIN" && !(await r.memberships.isMember(projectId, context.actor.userId))) throw new ForbiddenError("You are not a member of this project"); return project; }

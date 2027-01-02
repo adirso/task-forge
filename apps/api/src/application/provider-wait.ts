@@ -57,7 +57,7 @@ export async function parkRun(r: RepositorySet, project: ProjectEntity, task: Ta
   // One move per run keeps two limited agents from passing it back and forth, and keeps every author on record.
   const substitute = run.movedFromAgentId ? null : await findSubstitute(r, project, task, run.kind, agentId, now);
   if (substitute) {
-    const moved = await settle({ ...shared, assignedAgentId: substitute.id, movedFromAgentId: agentId }, "agent_run.moved_for_provider_limit", `The run moved to ${substitute.name} because of a provider limit. ${reason}${substitute.providerFallback ? " " + providerFallback : ""}`, { targetAgentId: substitute.id });
+    const moved = await settle({ ...shared, assignedAgentId: substitute.id, movedFromProvider: run.provider ?? null, movedFromAgentId: agentId }, "agent_run.moved_for_provider_limit", `The run moved to ${substitute.name} because of a provider limit. ${reason}${substitute.providerFallback ? " " + providerFallback : ""}`, { targetAgentId: substitute.id });
     const reassigned = await r.tasks.update(task.id, { assigneeId: substitute.id });
     // The manager must see this as its own hand-over, or it would hand the step over once more.
     if (project.managementPolicy) await r.management.saveDispatch({ taskId: task.id, status: task.status, role: run.kind === "REVIEW" || run.kind === "RE_REVIEW" ? "REVIEWER" : "IMPLEMENTER", agentId: substitute.id, dispatchedAt: now });

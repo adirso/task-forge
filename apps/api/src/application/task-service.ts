@@ -6,7 +6,7 @@ import type { PageRequest, ProjectEntity, TaskDependencyEntity, TaskEntity, Task
 import type { RepositorySet, UnitOfWork } from "./repositories.js";
 import type { TaskCreateInput, TaskFilters, TaskService, TaskUpdateInput } from "./services.js";
 import { AutomationEngine, AutomationFailureError } from "./automation-service.js";
-import { acceptsTask, byWorkload, normalizeRepository } from "./agent-eligibility.js";
+import { acceptsTask, supportsTask, byWorkload, normalizeRepository } from "./agent-eligibility.js";
 import { chooseReviewer, providerFallback, providerHold, providerPolicyEnabled } from "./review-provider.js";
 import { agentUnavailableReason, postTaskNote, decideFixEscalation, recordFixEscalation } from "./fix-escalation.js";
 import { createFixRun } from "./run-service.js";
@@ -107,7 +107,10 @@ export class TaskApplicationService implements TaskService {
         if (project?.reviewPolicy && providerPolicyEnabled(project.reviewPolicy)
           && [workflow.reviewHandoff, workflow.reReview].includes(automated.status)
           && automated.assignee?.kind !== "HUMAN") {
-          return this.routeReview(repositories, context, project, automated, managedRole);
+          const explicit = input.assigneeId && input.assigneeId === automated.assigneeId && context.actor.kind === "HUMAN"
+            && (context.actor.role === "ADMIN" || project.ownerId === context.actor.userId);
+          return this.routeReview(repositories, context, project, automated, managedRole,
+            explicit ? { overrideAgentId: input.assigneeId!, requiredSkills: [] } : undefined, true);
         }
       }
       if (managedRole && automated.assigneeId !== context.actor.userId) await recordHandOver(repositories, automated, managedRole, this.now());
@@ -142,30 +145,39 @@ export class TaskApplicationService implements TaskService {
   }
 
   private async routeReview(repositories: RepositorySet, context: RequestContext, project: ProjectEntity, task: TaskEntity,
-    managedRole: Awaited<ReturnType<typeof managedHandOverRole>>, input?: AgentRoutingRequest) {
+    managedRole: Awaited<ReturnType<typeof managedHandOverRole>>, input?: AgentRoutingRequest, updating = false) {
     const now = this.now();
     const members = (await repositories.memberships.list(project.id)).filter(member => member.kind === "AGENT");
     const counts = await repositories.tasks.activeAssignmentCounts(members.map(member => member.id));
     const candidates: string[] = [];
+    const waiting: string[] = [];
     for (const member of members.sort(byWorkload(counts))) {
       if (input?.overrideAgentId && member.id !== input.overrideAgentId) continue;
       if (member.id === project.managementPolicy?.managerAgentId || member.id === project.managementPolicy?.implementerAgentId) continue;
-      if (member.cooldownUntil && member.cooldownUntil > now) continue;
-      if (input?.requiredSkills?.length && !member.capabilityProfile) continue;
-      if (member.capabilityProfile && !acceptsTask(member, task, normalizeRepository(project.repoUrl ?? "") ?? "", input?.requiredSkills ?? [],
-        (counts.get(member.id) ?? 0) - Number(member.id === task.assigneeId), now)) continue;
-      if (await agentUnavailableReason(repositories, project, member.id)) continue;
+      const profile = member.capabilityProfile;
+      if (!profile && input?.requiredSkills?.length) continue;
+      if (profile && !supportsTask(member, task, normalizeRepository(project.repoUrl ?? "") ?? "", input?.requiredSkills ?? [])) continue;
+      const busy = profile && (counts.get(member.id) ?? 0) - Number(member.id === task.assigneeId) >= profile.maxConcurrency;
+      if (busy || (member.cooldownUntil && member.cooldownUntil > now) || await agentUnavailableReason(repositories, project, member.id)) {
+        waiting.push(member.id);
+        continue;
+      }
       if (member.id === task.assigneeId) candidates.unshift(member.id);
       else candidates.push(member.id);
     }
-    const choice = await chooseReviewer(repositories, project.id, project.reviewPolicy, await repositories.runs.listForTask(task.id), candidates);
+    const choice = await chooseReviewer(repositories, project.id, project.reviewPolicy, await repositories.runs.listForTask(task.id),
+      [...candidates, ...waiting], input?.overrideAgentId);
+    if (choice && waiting.includes(choice.id)) {
+      if (input) throw new ConflictError("The requested reviewer is temporarily unavailable or at capacity");
+      return task;
+    }
     if (!choice) {
       if (input?.overrideAgentId) throw new ValidationError("The requested reviewer is unavailable or does not meet the project review policy");
       await postTaskNote(repositories, context, task.id, providerHold, now, this.newId);
       await this.notify(repositories, project.ownerId, task, context, "REVIEW_REQUESTED", providerHold);
       return repositories.tasks.update(task.id, { assigneeId: project.ownerId, ...(project.availableStatuses.includes("PENDING_DECISION") ? { status: "PENDING_DECISION" } : {}) });
     }
-    if (input && choice.id === task.assigneeId) return task;
+    if (!updating && input && choice.id === task.assigneeId) return task;
     if (choice.fallback) await postTaskNote(repositories, context, task.id, providerFallback, now, this.newId);
     const routed = await repositories.tasks.update(task.id, { assigneeId: choice.id });
     if (managedRole) await recordHandOver(repositories, routed, managedRole, now);

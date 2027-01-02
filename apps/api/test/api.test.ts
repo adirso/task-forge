@@ -2956,10 +2956,18 @@ test("managed reviews use reported providers, record fallback and hold for a per
     return id;
   };
   await configure("require");
+  for (const method of ["assign", "route"]) {
+    const id = await report(f.implementer, "North");
+    await f.patchTask(id, { status: "READY_FOR_REVIEW" });
+    if (method === "assign") await f.patchTask(id, { assigneeId: f.reviewer.id });
+    else await f.call(f.ownerToken, "POST", `/tasks/${id}/route`, { overrideAgentId: f.reviewer.id });
+    assert.equal((await f.call(f.ownerToken, "GET", `/tasks/${id}`)).task.assigneeId, f.reviewer.id);
+  }
   await report(f.reviewer, "north");
   const waiting = await report(f.implementer, "North");
   await f.patchTask(waiting, { status: "READY_FOR_REVIEW" });
   assert.match((await f.find(waiting)).next.holdReason, /different provider/);
+  await assert.rejects(f.patchTask(waiting, { assigneeId: f.reviewer.id }), /does not meet the project review policy/);
   assert.equal((await f.dispatch(waiting)).statusCode, 200);
   const inbox = (await f.call(f.ownerToken, "GET", "/inbox")).items;
   assert.ok(inbox.some((item: { taskId: string; type: string }) => item.taskId === waiting && item.type === "TASK_STUCK"));
@@ -2976,6 +2984,24 @@ test("managed reviews use reported providers, record fallback and hold for a per
   await f.patchTask(routed, { status: "READY_FOR_REVIEW" });
   assert.equal((await f.find(routed)).next.agentId, f.strong.id);
   assert.equal((await f.dispatch(routed)).json().result.step.agentId, f.strong.id);
+
+  const profile = (health: string) => f.call(f.adminToken, "PATCH", `/users/${f.strong.id}/capabilities`, {
+    provider: "custom", model: "model", repositories: ["*"], skills: [], taskTypes: ["FEATURE"],
+    maxConcurrency: 1, availability: "AVAILABLE", health,
+  });
+  for (const mode of ["prefer", "require"]) {
+    await configure(mode);
+    const queued = await report(f.implementer, "North");
+    await f.patchTask(queued, { status: "READY_FOR_REVIEW" });
+    await profile("HEALTHY");
+    await f.refuses(queued, /at capacity/);
+    await profile("OFFLINE");
+    const next = (await f.find(queued)).next;
+    assert.equal(next.agentId, f.strong.id);
+    assert.ok(!next.holdReason);
+    await f.refuses(queued, /offline/);
+    assert.equal((await f.find(queued)).hold, null);
+  }
 });
 
 test("One Above All ignores planning in run counts and step selection", async () => {

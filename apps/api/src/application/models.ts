@@ -100,6 +100,7 @@ export interface AgentRunEntity {
   /** Provider limits this run has met. */
   retryCount?: number;
   /** The agent whose provider limit moved this run to the agent it is assigned to now. */
+  movedFromProvider?: string | null;
   movedFromAgentId?: string | null;
   repairKind?: RepairKind | null;
   /** The failed checks or merge conflict this run has to repair. */

@@ -209,7 +209,7 @@ export interface AgentRunRepository {
   /** Active runs waiting for a provider limit or an automatic repair, the earliest first. */
   listWaiting(): Promise<AgentRunEntity[]>;
   /** Ends any wait, unless the update starts one. */
-  applyIntervention(id: string, expectedVersion: number, update: Partial<Pick<AgentRunEntity, "timeoutAt" | "status" | "controlState" | "assignedAgentId" | "inputRequest" | "inputResponse" | "inputRequestedAt" | "inputAnsweredAt" | "takeoverById" | "maxAttempts" | "lastError" | "completedAt" | "retryAt" | "retryReason" | "retryCount" | "movedFromAgentId">>, now: string): Promise<boolean>;
+  applyIntervention(id: string, expectedVersion: number, update: Partial<Pick<AgentRunEntity, "timeoutAt" | "status" | "controlState" | "assignedAgentId" | "inputRequest" | "inputResponse" | "inputRequestedAt" | "inputAnsweredAt" | "takeoverById" | "maxAttempts" | "lastError" | "completedAt" | "retryAt" | "retryReason" | "retryCount" | "movedFromProvider" | "movedFromAgentId">>, now: string): Promise<boolean>;
   recordIntervention(input: AgentRunInterventionEntity): Promise<void>;
 }
 export interface AgentContextPackRepository {

@@ -1085,6 +1085,14 @@ export const migrations: readonly Migration[] = [
       }
     },
   },
+  {
+    version: "0052_moved_run_provider",
+    async up(db, dialect) {
+      if (!(await hasColumn(db, dialect, "agent_runs", "moved_from_provider"))) {
+        await db.run("ALTER TABLE agent_runs ADD COLUMN moved_from_provider VARCHAR(120) NULL", []);
+      }
+    },
+  },
 ];
 
 async function validateMigrationLedger(adapter: Adapter, registry: readonly Migration[]) {
