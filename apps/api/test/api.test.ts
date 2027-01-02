@@ -2053,11 +2053,12 @@ test("planning preserves assignment and cycles and carries an approved written p
   const run = await claim(empty.id);
   assert.ok(Date.parse(run.timeoutAt) > Date.now());
   const token = (await app.inject({ method: "POST", url: "/api/runs/" + run.id + "/credential", headers: agent })).json().credential.token;
-  const proposal = await app.inject({ method: "POST", url: url + "/plans", headers: { authorization: "Bearer " + token, "idempotency-key": "written" }, payload: { sourceRunId: run.id, summary: "Inspect the queue and add tests" } });
+  const proposal = await app.inject({ method: "POST", url: url + "/plans", headers: { authorization: "Bearer " + token, "idempotency-key": "written" }, payload: { sourceRunId: run.id, expectedFiles: ["queue/**"], summary: "Inspect the queue and add tests" } });
   assert.equal(proposal.statusCode, 201, proposal.body);
   assert.equal((await finish(run)).status, "SUCCEEDED");
   const approved = await app.inject({ method: "POST", url: url + "/plans/" + proposal.json().plan.id + "/decision", headers: human, payload: { action: "APPROVE" } });
   assert.deepEqual(approved.json().plan.createdTaskIds, {});
+  assert.deepEqual((await app.inject({ method: "GET", url, headers: human })).json().task.expectedFiles, ["queue/**"]);
   const history = (await app.inject({ method: "GET", url: url + "/runs", headers: human })).json();
   assert.equal(history.cycle.count, 0);
   assert.equal(history.runs.length, 1);
@@ -2108,7 +2109,7 @@ test("agent plans are versioned, reviewable, acyclic, and idempotently create ex
 
   const secondProposal = { sourceRunId: runId, summary: "Revised proposal", requiresApproval: true, risks: [], acceptanceEvidence: ["Graph is executable"], items: [
     { key: "schema", title: "Create planning schema", type: "INFRA", priority: "HIGH", estimatePoints: 2, dependencyKeys: [] },
-    { key: "api", title: "Expose planning API", type: "FEATURE", priority: "MEDIUM", estimatePoints: 3, dependencyKeys: ["schema"] },
+    { key: "api", title: "Expose planning API", expectedFiles: ["api/routes.ts"], type: "FEATURE", priority: "MEDIUM", estimatePoints: 3, dependencyKeys: ["schema"] },
   ] };
   const revised = await app.inject({ method: "POST", url: `/api/tasks/${sourceTaskId}/plans`, headers: { authorization: `Bearer ${runToken}`, "idempotency-key": "plan-callback-2" }, payload: secondProposal });
   assert.equal(revised.statusCode, 201, revised.body);
@@ -2129,6 +2130,7 @@ test("agent plans are versioned, reviewable, acyclic, and idempotently create ex
   const apiTaskId = approved.json().plan.createdTaskIds.api as string;
   const apiTask = await app.inject({ method: "GET", url: `/api/tasks/${apiTaskId}`, headers: { authorization: `Bearer ${jwtToken}` } });
   assert.equal(apiTask.json().task.parentId, sourceTaskId);
+  assert.deepEqual(apiTask.json().task.expectedFiles, ["api/routes.ts"]);
   assert.equal(apiTask.json().task.phaseId, phaseId);
   assert.equal(apiTask.json().task.dependencies[0].dependsOnTaskId, approved.json().plan.createdTaskIds.schema);
   const duplicateApproval = await app.inject({ method: "POST", url: `/api/tasks/${sourceTaskId}/plans/${revised.json().plan.id}/decision`, headers: { authorization: `Bearer ${jwtToken}` }, payload: { action: "APPROVE" } });

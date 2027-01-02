@@ -20,7 +20,7 @@ export class TaskApplicationService implements TaskService {
   async list(context: ProjectContext, filters: TaskFilters | undefined, page: PageRequest) { return this.unitOfWork.run(async (repositories) => { await this.assertProjectAccess(repositories, context); return repositories.tasks.listByProject(context.projectId, filters, page); }); }
 
   private BRANCH_FIELDS = new Set(["branch", "pullRequestUrl", "pullRequestTitle", "pullRequestState"] as const);
-  private META_FIELDS = new Set(["title", "description", "definitionOfDone", "priority", "type", "assigneeId", "parentId", "dueDate", "estimatePoints", "phaseId", "tags", "dependencyIds"] as const);
+  private META_FIELDS = new Set(["title", "description", "definitionOfDone", "expectedFiles", "priority", "type", "assigneeId", "parentId", "dueDate", "estimatePoints", "phaseId", "tags", "dependencyIds"] as const);
 
 
   async get(context: RequestContext, taskId: string) { return this.unitOfWork.run(async (repositories) => { const task = await this.requireTask(repositories, taskId); await this.assertProjectAccess(repositories, context, task.projectId); return task; }); }

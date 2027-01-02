@@ -1075,6 +1075,14 @@ export const migrations: readonly Migration[] = [
       if (await db.get("PRAGMA foreign_key_check", [])) throw new Error("Planning migration broke foreign keys");
     },
   },
+  {
+    version: "0051_expected_files",
+    async up(db, dialect) {
+      for (const table of ["tasks", "agent_plans"]) {
+        if (!(await hasColumn(db, dialect, table, "expected_files"))) await db.run(`ALTER TABLE ${table} ADD COLUMN expected_files TEXT NULL`, []);
+      }
+    },
+  },
 ];
 
 async function validateMigrationLedger(adapter: Adapter, registry: readonly Migration[]) {

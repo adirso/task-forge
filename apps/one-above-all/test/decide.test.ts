@@ -116,3 +116,15 @@ test("an unavailable agent causes one alert after 15 minutes, and work continues
   assert.deepEqual(actions(offline([failed]), at(1)), []);
   assert.deepEqual(actions(offline([failed]), at(15)), [[failed.number, "HOLD"]]);
 });
+
+test("file conflicts defer once, including overlaps within a dispatch batch", () => {
+  const first = task({ fileConflict: true });
+  const second = task({ expectedFiles: ["src/**"] });
+  const third = task({ expectedFiles: ["src/main.ts"] });
+  const fourth = task({ expectedFiles: ["README.md"] });
+  const state = snapshot([first, second, third, fourth]);
+  assert.deepEqual(actions(state), [[first.number, "DISPATCH"]]);
+  state.policy = { ...state.policy, preferDisjointFiles: true, maxActiveTasks: 2 };
+  assert.deepEqual(actions(state), [[second.number, "DISPATCH"], [fourth.number, "DISPATCH"]]);
+  assert.deepEqual(actions({ ...state, tasks: [first] }), [[first.number, "DISPATCH"]]);
+});

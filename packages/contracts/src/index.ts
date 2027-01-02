@@ -70,6 +70,7 @@ export const projectManagementPolicySchema = z.object({
   managerAgentId: z.string().uuid(),
   implementerAgentId: z.string().uuid(),
   reviewerAgentId: z.string().uuid(),
+  preferDisjointFiles: z.boolean().optional(),
   maxActiveTasks: z.number().int().min(1).max(10).default(1),
 }).refine((policy) => new Set([policy.managerAgentId, policy.implementerAgentId, policy.reviewerAgentId]).size === 3, { message: "The manager, implementer, and reviewer must be three different agents" });
 export type ProjectManagementPolicy = z.infer<typeof projectManagementPolicySchema>;
@@ -105,6 +106,8 @@ export interface ManagementHold {
   request: RunLimitRequest | null;
 }
 export interface ManagementTask {
+  fileConflict?: boolean;
+  expectedFiles?: string[];
   id: string;
   number: number;
   title: string;
@@ -324,10 +327,14 @@ export function captureStage(artifact: Pick<AgentArtifact, "name" | "metadata">)
 }
 
 export const agentPlanStatusSchema = z.enum(["PROPOSED", "APPROVED", "REJECTED"]);
+const expectedFilesSchema = z.array(z.string().trim().min(1).max(300)
+  .refine(path => !/[:\\\x00-\x1f]/.test(path) && path.split("/").every(part => part && part !== "." && part !== ".."), "Use repository-relative paths with forward slashes")).max(100).optional();
+
 export const agentPlanItemSchema = z.object({
   key: z.string().trim().regex(/^[A-Za-z0-9_-]{1,64}$/, "Item keys may contain letters, numbers, underscores, and hyphens"),
   title: z.string().trim().min(1).max(240),
   description: z.string().trim().max(10_000).default(""),
+  expectedFiles: expectedFilesSchema,
   definitionOfDone: z.string().trim().max(10_000).default(""),
   priority: taskPrioritySchema.default("MEDIUM"),
   type: taskTypeSchema.default("FEATURE"),
@@ -340,6 +347,7 @@ export const agentPlanProposalSchema = z.object({
   sourceRunId: z.string().uuid(),
   summary: z.string().trim().min(1).max(10_000),
   risks: z.array(z.string().trim().min(1).max(1000)).max(50).default([]),
+  expectedFiles: expectedFilesSchema,
   acceptanceEvidence: z.array(z.string().trim().min(1).max(1000)).max(50).default([]),
   requiresApproval: z.boolean().default(true),
   items: z.array(agentPlanItemSchema).max(50).default([]),
@@ -555,6 +563,7 @@ export const phaseDeleteSchema = z.object({
 export const taskCreateSchema = z.object({
   title: z.string().trim().min(1).max(240),
   description: z.string().trim().max(10000).default(""),
+  expectedFiles: expectedFilesSchema,
   definitionOfDone: z.string().trim().max(10000).default(""),
   status: taskStatusSchema.optional(),
   priority: taskPrioritySchema.default("MEDIUM"),
@@ -892,6 +901,8 @@ export interface Task {
   number: number;
   title: string;
   description: string;
+  expectedFiles?: string[];
+  fileWarnings?: Array<{ number: number; title: string; paths: string[] }>;
   definitionOfDone: string;
   status: TaskStatus;
   priority: TaskPriority;
@@ -930,6 +941,7 @@ export interface AgentPlan {
   status: AgentPlanStatus;
   summary: string;
   risks: string[];
+  expectedFiles?: string[];
   acceptanceEvidence: string[];
   requiresApproval: boolean;
   items: AgentPlanItem[];
@@ -1242,3 +1254,5 @@ export interface GateRepair {
   attempts: Record<RepairKind, number>;
   latest: { kind: RepairKind; status: "STARTED" | "STOPPED"; headSha: string; reason: string; runId: string | null; at: string } | null;
 }
+
+export { sharedPaths, overlaps } from "./file-scope.js";
