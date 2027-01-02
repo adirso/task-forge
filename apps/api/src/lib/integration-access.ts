@@ -38,7 +38,7 @@ const phase = view({ id: true, projectId: true, number: true, goal: true, isActi
 const tag = view({ id: true, projectId: true, name: true, createdAt: true, taskCount: true });
 const project = view({ id: true, key: true, name: true, description: true, repoUrl: true, color: true, availableStatuses: true, defaultStatus: true, ownerId: true, archivedAt: true, createdAt: true, updatedAt: true, taskCount: true, members: user });
 const task = view({
-  id: true, projectId: true, number: true, title: true, description: true, definitionOfDone: true, status: true, priority: true, type: true,
+  id: true, projectId: true, number: true, title: true, description: true, definitionOfDone: true, criteria: true, status: true, priority: true, type: true,
   assigneeId: true, creatorId: true, parentId: true, branch: true, dueDate: true, estimatePoints: true, phaseId: true,
   pullRequestUrl: true, pullRequestTitle: true, pullRequestState: true, statusDurations: true, position: true, createdAt: true, updatedAt: true,
   assignee: user, creator: user, phase, tags: tag, dependencies: true, blockedReason: true, subtasks: (value) => task(value),

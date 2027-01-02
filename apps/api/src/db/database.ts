@@ -1096,7 +1096,26 @@ export const migrations: readonly Migration[] = [
     },
   },
   {
-    version: "0054_issue_imports",
+    version: "0054_acceptance_criteria",
+    async up(executor, dialect) {
+      for (const table of ["tasks", "agent_plans"]) {
+        if (!(await hasColumn(executor, dialect, table, "criteria_json"))) {
+          await executor.run(`ALTER TABLE ${table} ADD COLUMN criteria_json ${dialect === "mysql" ? "MEDIUMTEXT" : "TEXT"} NULL`, []);
+        }
+      }
+    },
+  },
+  {
+    version: "0055_gate_head_recorded_at",
+    async up(executor, dialect) {
+      if (!(await hasColumn(executor, dialect, "task_gate_evidence", "head_recorded_at"))) {
+        await executor.run("ALTER TABLE task_gate_evidence ADD COLUMN head_recorded_at VARCHAR(30) NULL", []);
+      }
+      await executor.run("UPDATE task_gate_evidence SET head_recorded_at = updated_at WHERE head_recorded_at IS NULL", []);
+    },
+  },
+  {
+    version: "0056_issue_imports",
     async up(db, dialect) {
       // Keep the key after a task is deleted so polling cannot recreate it.
       await db.run(`CREATE TABLE IF NOT EXISTS issue_imports (

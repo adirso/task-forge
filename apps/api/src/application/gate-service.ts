@@ -1,6 +1,7 @@
 import { assertRisk, requiresDiff, reviewRisk } from "./review-risk.js";
 import { createHash, randomUUID } from "node:crypto";
 import { mergeBase } from "./merge-target.js";
+import { assertCriteria, clearStaleProof, implementedSharedTask } from "./criteria.js";
 import { ForbiddenError, NotFoundError, ValidationError } from "./errors.js";
 import type { RequestContext } from "./context.js";
 import type { TaskGateEntity } from "./models.js";
@@ -61,7 +62,7 @@ export class TaskGateApplicationService implements TaskGateService {
       if (proof && !verified) throw new ValidationError("Stale branch update");
       const diffChanged = requiresDiff(project.reviewPolicy) && JSON.stringify(delivery?.diff) !== JSON.stringify(input.diff);
       // A target update that alters the verified diff needs fresh review, even when GitHub made the commit.
-      const carry = verified && !diffChanged;
+      const carry = verified && !diffChanged && !task.criteria?.length;
       const changedHead = existing && !carry && (existing.headSha !== input.headSha || bindingChanged || diffChanged);
       const handoff = await r.handoffs.findPublishedByTaskHead(taskId, input.headSha);
       const implementationRun = handoff ? await r.runs.findById(handoff.runId) : null;
@@ -77,6 +78,7 @@ export class TaskGateApplicationService implements TaskGateService {
         diff: input.diff, humanApprovedBy: changedHead ? undefined : existing?.delivery?.humanApprovedBy, pullRequestUrl: input.pullRequestUrl, baseRef: input.baseRef!, status: changedHead || carry ? "WAITING" : existing?.delivery?.status ?? "WAITING", error: changedHead || carry ? null : existing?.delivery?.error ?? null, confirmedAt: changedHead ? null : existing?.delivery?.confirmedAt ?? null } : changedHead ? null : existing?.delivery ?? null, taskId, headSha: input.headSha, requiredChecks: [...new Set(input.requiredChecks)], requiredArtifactTypes: [...new Set(requiredArtifactTypes)], checks: input.checks, implementationRunId: handoff?.runId ?? (changedHead ? null : existing?.implementationRunId ?? null), implementationAgentId: implementationAgentId ?? (changedHead ? null : existing?.implementationAgentId ?? null), approvals: changedHead ? [] : existing?.approvals ?? [], approvedHeadSha: carry ? input.headSha : changedHead ? null : existing?.approvedHeadSha ?? null, approvedById: changedHead ? null : existing?.approvedById ?? null, approvedAt: changedHead ? null : existing?.approvedAt ?? null, mergedHeadSha: carry ? input.headSha : changedHead ? null : existing?.mergedHeadSha ?? null, mergedById: changedHead ? null : existing?.mergedById ?? null, mergedAt: changedHead ? null : existing?.mergedAt ?? null, updatedAt: this.now() };
       if (changedHead) await r.gates.invalidateApprovals(taskId);
       const saved = await r.gates.save(gate);
+      if (existing?.headSha !== gate.headSha) await clearStaleProof(r, task, gate.headSha);
       if (input.queue && !changedHead && input.queue.reason !== delivery?.queue?.reason) {
         const now = this.now();
         const body = `Merge queue #${input.queue.position} for ${targetBase}. Waiting for ${input.queue.reason}.`;
@@ -117,6 +119,7 @@ export class TaskGateApplicationService implements TaskGateService {
       const task = await this.lockedTask(r, taskId); const project = await this.authorize(r, context, task.projectId);
       if (context.actor.kind === "HUMAN" && (context.actor.role === "ADMIN" || context.actor.userId === project.ownerId) && requiresDiff(project.reviewPolicy)) {
         this.assertNotCancelled(task);
+        await assertCriteria(r, task, true, headSha);
         const gate = await this.requireReady(r, taskId, headSha);
         const risk = reviewRisk(project.reviewPolicy, gate, task.pullRequestUrl);
         if (!gate.delivery || risk.blocked || !risk.humanPending) throw new ValidationError(risk.blocked ?? "No protected paths pending approval");
@@ -130,18 +133,19 @@ export class TaskGateApplicationService implements TaskGateService {
           await this.assertNoBlockingFindings(r, taskId);
           for (const id of pending) {
             if (policy.allowedReviewerAgentIds.length && !policy.allowedReviewerAgentIds.includes(id)) continue;
-            if (policy.requireIndependentReview && (!gate.implementationAgentId || gate.implementationAgentId === id || await this.implementedSharedTask(r, taskId, id))) continue;
+            if (policy.requireIndependentReview && (!gate.implementationAgentId || gate.implementationAgentId === id || await implementedSharedTask(r, taskId, id))) continue;
             saved = await r.gates.approve(taskId, headSha, id, { requiredReviewerCount: risk.required, named: risk.named, excludedReviewerId: policy.requireIndependentReview ? gate.implementationAgentId : null, allowedReviewerIds: policy.allowedReviewerAgentIds }, this.now()) ?? saved;
           }
         }
         return saved;
       }
       if (context.actor.kind !== "AGENT" || !context.actor.tokenScopes?.includes("task:gate:approve")) throw new ForbiddenError("Only an agent with the task:gate:approve capability can approve a task gate");
+      await assertCriteria(r, task, true, headSha);
       const policy = project.reviewPolicy;
       await this.assertNoBlockingFindings(r, taskId);
       const gate = await this.requireReady(r, taskId, headSha);
       if (policy.requireIndependentReview && (!gate.implementationAgentId || gate.implementationAgentId === context.actor.userId)) throw new ForbiddenError("The implementing agent cannot approve its own work");
-      if (policy.requireIndependentReview && await this.implementedSharedTask(r, taskId, context.actor.userId)) throw new ForbiddenError("The implementing agent cannot approve its own work");
+      if (policy.requireIndependentReview && await implementedSharedTask(r, taskId, context.actor.userId)) throw new ForbiddenError("The implementing agent cannot approve its own work");
       if (policy.allowedReviewerAgentIds.length && !policy.allowedReviewerAgentIds.includes(context.actor.userId)) throw new ForbiddenError("This agent is not allowed by the project review policy");
       await assertVisualProof(r, taskId, gate.delivery?.reviewedHead ?? headSha);
       const risk = reviewRisk(policy, gate, task.pullRequestUrl);
@@ -160,6 +164,7 @@ export class TaskGateApplicationService implements TaskGateService {
     return this.unitOfWork.run(async (r) => {
       const task = await this.lockedTask(r, taskId); const project = await this.authorize(r, context, task.projectId);
       if (context.actor.kind !== "HUMAN" || (context.actor.role !== "ADMIN" && context.actor.userId !== project.ownerId)) throw new ForbiddenError("Only a project owner or administrator can authorize a merge");
+      await assertCriteria(r, task, true, headSha);
       this.assertNotCancelled(task);
       const gate = await this.requireReady(r, taskId, headSha, false);
       await assertVisualProof(r, taskId, gate.delivery?.reviewedHead ?? headSha);
@@ -210,6 +215,7 @@ export class TaskGateApplicationService implements TaskGateService {
       const project = await this.authorize(r, context, task.projectId);
       this.assertWorker(context);
       this.assertNotCancelled(task);
+      await assertCriteria(r, task, true, input.headSha);
       const gate = await this.requireReady(r, taskId, input.headSha);
       this.assertBinding(gate, task.pullRequestUrl, input);
       if (input.baseRef !== await mergeBase(r, project, task)) throw new ValidationError("PR base does not match the project merge target");
@@ -260,18 +266,6 @@ export class TaskGateApplicationService implements TaskGateService {
   }
   private assertBinding(gate: TaskGateEntity, taskUrl: string | null, input: { pullRequestUrl: string; baseRef: string }) {
     if (!gate.delivery || gate.delivery.pullRequestUrl !== input.pullRequestUrl || taskUrl !== input.pullRequestUrl || gate.delivery.baseRef !== input.baseRef) throw new ValidationError("PR or target branch changed; fresh approval is required");
-  }
-
-  /** Escalation or a provider limit hands the branch to a second implementer, but the first one's commits are still in the head. */
-  private async implementedSharedTask(r: Parameters<Parameters<UnitOfWork["run"]>[0]>[0], taskId: string, agentId: string) {
-    const runs = await r.runs.listForTask(taskId);
-    if (!runs.some((run) => run.escalationStatus || run.movedFromAgentId)) return false;
-    for (const run of runs) {
-      // An agent that was moved off a run may already have pushed part of it.
-      if (run.movedFromAgentId === agentId && ["IMPLEMENTATION", "FIX"].includes(run.kind)) return true;
-      if (run.executedById === agentId && ["IMPLEMENTATION", "FIX"].includes(run.kind) && (await r.handoffs.findByRun(run.id))?.status === "PUBLISHED") return true;
-    }
-    return false;
   }
 
   private async requireReady(r: Parameters<Parameters<UnitOfWork["run"]>[0]>[0], taskId: string, headSha: string, requireChecks = true) {

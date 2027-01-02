@@ -21,6 +21,7 @@ import styles from "./TaskModal.module.css";
 
 export function TaskModal({ task, initialStatus, defaultPhaseId, project, currentUser, members, phases, availableTags, tasks, managementHold = null, covered = false, onManagementChanged, onClose, onSave, onDelete, onRouted, onPlanApplied }: TaskModalProps) {
   const [form, setForm] = useState<TaskCreate>({ title: "", description: "", definitionOfDone: "", status: initialStatus, priority: "MEDIUM", type: "FEATURE", assigneeId: null, parentId: null, branch: null, dueDate: null, estimatePoints: null, phaseId: defaultPhaseId, pullRequestUrl: null, pullRequestTitle: null, pullRequestState: null, tags: [], dependencyIds: [] });
+  const reviewedTask = useRef<Task | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [tab, setTab] = useState<TaskModalTab>("details");
@@ -102,7 +103,8 @@ export function TaskModal({ task, initialStatus, defaultPhaseId, project, curren
   useEffect(() => {
     setTab("details");
     if (task) {
-      setForm({ title: task.title, description: task.description, expectedFiles: task.expectedFiles, definitionOfDone: task.definitionOfDone, status: task.status, priority: task.priority, type: task.type, assigneeId: task.assigneeId, parentId: task.parentId, branch: task.branch, dueDate: task.dueDate, estimatePoints: task.estimatePoints, phaseId: task.phaseId, pullRequestUrl: task.pullRequestUrl, pullRequestTitle: task.pullRequestTitle, pullRequestState: task.pullRequestState, tags: task.tags.map((tag) => tag.name), dependencyIds: task.dependencies.map((dependency) => dependency.dependsOnTaskId) });
+      // A review is saved immediately. Preserve unsaved edits to the other fields.
+      if (task !== reviewedTask.current) setForm({ title: task.title, description: task.description, expectedFiles: task.expectedFiles, definitionOfDone: task.definitionOfDone, status: task.status, priority: task.priority, type: task.type, assigneeId: task.assigneeId, parentId: task.parentId, branch: task.branch, dueDate: task.dueDate, estimatePoints: task.estimatePoints, phaseId: task.phaseId, pullRequestUrl: task.pullRequestUrl, pullRequestTitle: task.pullRequestTitle, pullRequestState: task.pullRequestState, tags: task.tags.map((tag) => tag.name), dependencyIds: task.dependencies.map((dependency) => dependency.dependsOnTaskId) });
       const refreshObservability = async () => {
         const [updatesResult, runsResult, logsResult, plansResult, artifactsResult] = await Promise.allSettled([api.taskUpdates(task.id), api.taskRuns(task.id), api.taskAgentLogs(task.id), api.taskPlans(task.id), api.taskArtifacts(task.id)]);
         if (updatesResult.status === "fulfilled") setUpdates(updatesResult.value.updates);
@@ -124,7 +126,7 @@ export function TaskModal({ task, initialStatus, defaultPhaseId, project, curren
   const set = <K extends keyof TaskCreate>(key: K, value: TaskCreate[K]) => setForm((current) => ({ ...current, [key]: value }));
   async function submit(event: FormEvent) {
     event.preventDefault(); setSaving(true); setError("");
-    try { await onSave({ ...form, expectedFiles: form.expectedFiles?.map(path => path.trim()).filter(Boolean), status: form.status ?? initialStatus }); onClose(); } catch (err) { setError(err instanceof Error ? err.message : "Could not save task"); }
+    try { await onSave({ ...form, expectedFiles: form.expectedFiles?.map(path => path.trim()).filter(Boolean), acceptanceCriteria: form.acceptanceCriteria?.map(text => text.trim()).filter(Boolean), status: form.status ?? initialStatus }); onClose(); } catch (err) { setError(err instanceof Error ? err.message : "Could not save task"); }
     finally { setSaving(false); }
   }
   async function postUpdate() {
@@ -277,6 +279,21 @@ export function TaskModal({ task, initialStatus, defaultPhaseId, project, curren
               onUploadFiles={uploadFiles}
               onDownloadAttachment={downloadAttachment}
               onRemoveAttachment={removeAttachment}
+              reviewing={saving}
+              onReview={async criterionReview => {
+                if (!task) return;
+                setSaving(true);
+                setError("");
+                try {
+                  const result = await api.updateTask(task.id, { criterionReview });
+                  reviewedTask.current = result.task;
+                  onRouted?.(result.task);
+                } catch (err) {
+                  setError(err instanceof Error ? err.message : "Could not record review");
+                } finally {
+                  setSaving(false);
+                }
+              }}
               onAutoRoute={autoRoute}
             >
               {task?.pullRequestUrl && <MergePanel key={task.id} task={task} project={project} currentUser={currentUser} />}

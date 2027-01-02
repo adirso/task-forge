@@ -14,6 +14,7 @@ const project: ProjectEntity = {
 };
 const task: TaskEntity = {
   id: "task-1", projectId: project.id, number: 115, title: "Context token=tf_title_secret", description: "Use api_key=description-secret", definitionOfDone: "No password=hunter2",
+  criteria: [{ number: 1, text: "Verify export", proof: { number: 1, headSha: "b".repeat(40), type: "NOTE", value: "token=proof-secret" } }],
   status: "IN_PROGRESS", priority: "MEDIUM", type: "FEATURE", assigneeId: "agent-1", creatorId: "owner-1", parentId: null, branch: "agent/context", dueDate: null,
   estimatePoints: null, phaseId: "phase-13", pullRequestUrl: null, pullRequestTitle: null, pullRequestState: null, position: 0, createdAt: now, updatedAt: now,
   dependencies: [{ taskId: "task-1", dependsOnTaskId: "task-0", projectId: project.id, projectKey: "TAS", number: 114, title: "Planning", status: "DONE", isBlocking: false }],
@@ -63,6 +64,7 @@ test("context packs are deterministic, redacted, summarized, and explicitly vers
   assert.equal(repeated.id, initial.id, "retrying initial persistence reuses the stored context");
   assert.equal(packs.length, 1);
   assert.equal(initial.version, 1);
+  assert.equal(initial.content.task.criteria?.[0]?.proof?.value, "token=[REDACTED]");
   assert.match(initial.fingerprint, /^[0-9a-f]{64}$/);
   assert.equal(run.contextPackVersion, 1);
   assert.equal(run.contextPackFingerprint, initial.fingerprint);
