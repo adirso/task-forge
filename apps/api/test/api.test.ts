@@ -2098,6 +2098,16 @@ test("agent plans are versioned, reviewable, acyclic, and idempotently create ex
   assert.equal(duplicate.statusCode, 200, duplicate.body);
   assert.equal(duplicate.json().duplicate, true);
   assert.equal(duplicate.json().plan.id, proposed.json().plan.id);
+  for (const expectedFiles of [[], ["../outside"], null]) {
+    for (const payload of [
+      { ...firstProposal, expectedFiles },
+      { ...firstProposal, items: firstProposal.items.map(item => ({ ...item, expectedFiles })) },
+    ]) {
+      const replay = await app.inject({ method: "POST", url: `/api/tasks/${sourceTaskId}/plans`, headers: { authorization: `Bearer ${runToken}`, "idempotency-key": "plan-callback-1" }, payload });
+      assert.equal(replay.statusCode, 200, replay.body);
+      assert.equal(replay.json().plan.id, proposed.json().plan.id);
+    }
+  }
   const mismatchedDuplicate = await app.inject({ method: "POST", url: `/api/tasks/${sourceTaskId}/plans`, headers: { authorization: `Bearer ${runToken}`, "idempotency-key": "plan-callback-1" }, payload: { ...firstProposal, summary: "Different proposal" } });
   assert.equal(mismatchedDuplicate.statusCode, 409, mismatchedDuplicate.body);
   assert.match(mismatchedDuplicate.body, /different plan proposal/);

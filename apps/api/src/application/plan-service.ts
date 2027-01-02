@@ -37,7 +37,8 @@ export class AgentPlanApplicationService {
           requiresApproval: duplicate.requiresApproval,
           items: duplicate.items,
         };
-        if (!isDeepStrictEqual(original, input)) throw new ConflictError("Idempotency key was already used for a different plan proposal");
+        // Match JSON persistence, which omits undefined fields on both plans and items.
+        if (!isDeepStrictEqual(original, JSON.parse(JSON.stringify(input)))) throw new ConflictError("Idempotency key was already used for a different plan proposal");
         return { plan: duplicate, duplicate: true };
       }
 
