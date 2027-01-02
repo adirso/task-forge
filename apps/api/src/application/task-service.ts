@@ -27,13 +27,16 @@ export class TaskApplicationService implements TaskService {
 
   async get(context: RequestContext, taskId: string) { return this.unitOfWork.run(async (repositories) => { const task = await this.requireTask(repositories, taskId); await this.assertProjectAccess(repositories, context, task.projectId); return task; }); }
 
-  async create(context: ProjectContext, input: TaskCreateInput) {
+  async create(context: ProjectContext, input: TaskCreateInput, sourceUrl?: string) {
     return this.unitOfWork.run(async (repositories) => {
       assertTokenScope(context, "task:create");
       const project = await this.assertProjectAccess(repositories, context);
       const phaseId = input.phaseId === undefined ? (await repositories.phases.findActive(context.projectId))?.id ?? null : input.phaseId;
       const normalized = { ...input, description: input.description ?? "", definitionOfDone: input.definitionOfDone ?? "", status: input.status ?? project.defaultStatus, priority: input.priority ?? "MEDIUM", type: input.type ?? "FEATURE", assigneeId: input.assigneeId ?? null, parentId: input.parentId ?? null, branch: input.branch ?? null, dueDate: input.dueDate ?? null, estimatePoints: input.estimatePoints ?? null, phaseId, pullRequestUrl: input.pullRequestUrl ?? null, pullRequestTitle: input.pullRequestTitle ?? null, pullRequestState: input.pullRequestState ?? null };
       this.assertStatusAvailable(project.availableStatuses, normalized.status);
+      if (sourceUrl && (phaseId !== null || !["BACKLOG", "REFINING"].includes(normalized.status) || Object.values(project.agentWorkflow ?? {}).includes(normalized.status))) {
+        throw new ValidationError("Select an intake status outside the agent workflow");
+      }
       await this.validateRelations(repositories, context.projectId, null, normalized);
       const allocation = await repositories.tasks.allocateNumber(context.projectId, normalized.status);
       const now = this.now();
@@ -45,6 +48,11 @@ export class TaskApplicationService implements TaskService {
       await repositories.tasks.create(task);
       await this.replaceMetadata(repositories, task, normalized.tags, normalized.dependencyIds, now);
       await repositories.activity.record({ projectId: task.projectId, taskId: task.id, actorId: context.actor.userId, action: "task.created", metadata: { title: task.title } });
+      // Unreviewed tracker content must never trigger creation rules or assignment.
+      if (sourceUrl) {
+        await repositories.tasks.linkImport(task.projectId, sourceUrl, task.id);
+        return task;
+      }
       if (task.assigneeId && task.assigneeId !== context.actor.userId) await this.notify(repositories, task.assigneeId, task, context, "TASK_ASSIGNED", "Task assigned to you");
       const automated = await this.automationEngine.apply(repositories, context, null, task, "TASK_CREATED");
       if (automated.criteria?.length && automated.status !== task.status) {
@@ -69,6 +77,13 @@ export class TaskApplicationService implements TaskService {
       if ("status" in input) assertTokenScope(context, "task:update:status");
       if (hasField(this.BRANCH_FIELDS)) assertTokenScope(context, "task:update:branch");
       if (hasField(this.META_FIELDS)) assertTokenScope(context, "task:update:meta");
+      const changesStatus = input.status !== undefined && input.status !== existing.status;
+      const changesPhase = input.phaseId !== undefined && input.phaseId !== existing.phaseId;
+      const changesAssignee = input.assigneeId !== undefined && input.assigneeId !== existing.assigneeId;
+      if (context.actor.kind === "AGENT" && (changesStatus || changesPhase || changesAssignee) &&
+          (existing.status === "BACKLOG" || existing.status === "REFINING") && await repositories.tasks.isImported(taskId)) {
+        throw new ForbiddenError("A person must review the imported issue before changing its status, phase, or assignee");
+      }
       if (input.criterionProof) assertTokenScope(context, "task:update:status");
       if (input.criterionReview && !context.actor.credentialRunId) assertTokenScope(context, "task:gate:approve");
       const criteria = await changeCriteria(repositories, existing, context, input, this.now(), this.newId);

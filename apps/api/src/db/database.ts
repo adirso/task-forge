@@ -1114,6 +1114,19 @@ export const migrations: readonly Migration[] = [
       await executor.run("UPDATE task_gate_evidence SET head_recorded_at = updated_at WHERE head_recorded_at IS NULL", []);
     },
   },
+  {
+    version: "0056_issue_imports",
+    async up(db, dialect) {
+      // Keep the key after a task is deleted so polling cannot recreate it.
+      await db.run(`CREATE TABLE IF NOT EXISTS issue_imports (
+        project_id CHAR(36) NOT NULL, source_url VARCHAR(400) NOT NULL,
+        task_id CHAR(36) NULL UNIQUE, comment_id VARCHAR(32) NULL,
+        PRIMARY KEY (project_id, source_url),
+        FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE,
+        FOREIGN KEY (task_id) REFERENCES tasks(id) ON DELETE SET NULL
+      )${dialect === "mysql" ? " ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci" : ""}`, []);
+    },
+  },
 ];
 
 async function validateMigrationLedger(adapter: Adapter, registry: readonly Migration[]) {
