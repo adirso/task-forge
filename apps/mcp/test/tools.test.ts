@@ -50,7 +50,7 @@ const taskforge = (request: Sent): Reply => {
 test("every tool is described and closed to unknown fields", async () => {
   const { client } = await connect(taskforge);
   const { tools } = await client.listTools();
-  assert.deepEqual(tools.map((tool) => tool.name).sort(), ["claim_next_task", "create_task", "get_context", "list_projects", "list_tasks", "post_update", "set_dependencies", "update_task"]);
+  assert.deepEqual(tools.map((tool) => tool.name).sort(), ["claim_next_task", "create_phase", "create_task", "get_context", "list_phases", "list_projects", "list_tasks", "post_update", "set_dependencies", "update_phase", "update_task"]);
   for (const tool of tools) {
     assert.ok(tool.description, tool.name);
     assert.equal(tool.inputSchema.additionalProperties, false, tool.name);
@@ -72,6 +72,8 @@ test("unknown and invalid fields are named and nothing is sent to TaskForge", as
     ["update_task", { task: "one", status: "DONE" }, /TF-12/],
     ["create_task", { project: "TF", title: "  " }, /title/],
     ["get_context", {}, /project or a task/],
+    ["create_phase", { project: "TF", goal: "Plan", isActive: true }, /Unknown field "isActive"/],
+    ["update_phase", { phaseId: "00000000-0000-4000-8000-000000000001", goal: "Plan", isActive: true }, /Unknown field "isActive"/],
     ["list_projects", { archived: true }, /Unknown field "archived"/],
   ] as const) {
     const result = await call(name, args);

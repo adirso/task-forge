@@ -7,7 +7,7 @@ import { prepareWorktree } from "./worktree.js";
 import { checkBrowser, runProviderPreflight } from "./preflight.js";
 import { verifySignature } from "./security.js";
 
-export function createSmithyServer(config = loadConfig(), runner = new SmithyRunner(config.providers, (provider) => new ApiClient(config.apiUrl, provider.apiToken), undefined, undefined, new SqliteJobStore(config.dbPath), prepareWorktree, undefined, config.apiUrl, config.sandbox)) {
+export function createSmithyServer(config = loadConfig(), runner = new SmithyRunner(config.providers, (provider) => new ApiClient(config.apiUrl, provider.apiToken), undefined, undefined, new SqliteJobStore(config.dbPath), prepareWorktree, undefined, config.apiUrl, config.sandbox, config.setup)) {
   const server = createServer((request, response) => {
     if (request.method === "GET" && request.url === "/health/providers") {
       void Promise.all([runProviderPreflight(config.providers, undefined, config.sandbox), checkBrowser(config.sandbox)]).then(([providers, browser]) => { response.writeHead(200, { "Content-Type": "application/json" }); response.end(JSON.stringify({ enabled: true, providers, ...(browser ? { browser } : {}) })); }).catch(() => { response.writeHead(500, { "Content-Type": "application/json" }); response.end(JSON.stringify({ enabled: true, providers: [], error: "Provider health checks failed" })); });

@@ -1,4 +1,5 @@
 import { assertCriteria, changeCriteria, numberCriteria } from "./criteria.js";
+import { assertRisk, requiresDiff, reviewRisk } from "./review-risk.js";
 import { randomUUID } from "node:crypto";
 import { DEFAULT_AGENT_WORKFLOW, DEFAULT_DEPENDENCY_RESOLUTION_STATUSES, TASK_CLAIM_SOURCE_STATUSES, TASK_CLAIM_TARGET_STATUS, TASK_REVIEW_STATUSES, type AgentRoutingRequest, type TaskStatus } from "@taskforge/contracts";
 import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from "./errors.js";
@@ -21,7 +22,7 @@ export class TaskApplicationService implements TaskService {
   async list(context: ProjectContext, filters: TaskFilters | undefined, page: PageRequest) { return this.unitOfWork.run(async (repositories) => { await this.assertProjectAccess(repositories, context); return repositories.tasks.listByProject(context.projectId, filters, page); }); }
 
   private BRANCH_FIELDS = new Set(["branch", "pullRequestUrl", "pullRequestTitle", "pullRequestState"] as const);
-  private META_FIELDS = new Set(["title", "description", "definitionOfDone", "acceptanceCriteria", "priority", "type", "assigneeId", "parentId", "dueDate", "estimatePoints", "phaseId", "tags", "dependencyIds"] as const);
+  private META_FIELDS = new Set(["title", "description", "definitionOfDone", "acceptanceCriteria", "expectedFiles", "priority", "type", "assigneeId", "parentId", "dueDate", "estimatePoints", "phaseId", "tags", "dependencyIds"] as const);
 
 
   async get(context: RequestContext, taskId: string) { return this.unitOfWork.run(async (repositories) => { const task = await this.requireTask(repositories, taskId); await this.assertProjectAccess(repositories, context, task.projectId); return task; }); }
@@ -49,6 +50,9 @@ export class TaskApplicationService implements TaskService {
       if (automated.criteria?.length && automated.status !== task.status) {
         const flow = project.agentWorkflow ?? DEFAULT_AGENT_WORKFLOW;
         if ([flow.reviewHandoff, flow.reReview, flow.approved].includes(automated.status)) await assertCriteria(repositories, automated, automated.status === flow.approved);
+      }
+      if (automated.pullRequestUrl && (automated.pullRequestState !== "MERGED" || context.actor.kind !== "HUMAN") && project.reviewPolicy && requiresDiff(project.reviewPolicy) && [project.agentWorkflow?.approved, "APPROVED", "DONE"].includes(automated.status)) {
+        assertRisk(project.reviewPolicy, null, automated.pullRequestUrl);
       }
       if (automated.assigneeId && automated.assigneeId !== context.actor.userId) await enqueueTaskAssignedWebhook(repositories, automated, context, this.newId, this.now);
       return repositories.tasks.findById ? await repositories.tasks.findById(automated.id) ?? automated : automated;
@@ -79,6 +83,10 @@ export class TaskApplicationService implements TaskService {
         }
         if (context.actor.kind === "AGENT") await this.assertAgentHandoff(repositories, context, project, { ...existing, criteria }, input);
       }
+      if (context.actor.kind === "AGENT" && existing.pullRequestUrl && input.pullRequestUrl !== undefined && !input.pullRequestUrl) {
+        const project = await repositories.projects.findById(existing.projectId);
+        if (project && requiresDiff(project.reviewPolicy)) throw new ValidationError("Only a person can unlink a pull request under review policy");
+      }
       await this.validateRelations(repositories, existing.projectId, taskId, input, existing.assigneeId);
       const { tags, dependencyIds, runId, acceptanceCriteria, criterionProof, criterionReview, ...changes } = input;
       const fields = acceptanceCriteria || criterionProof || criterionReview ? { ...changes, criteria } : changes;
@@ -106,7 +114,25 @@ export class TaskApplicationService implements TaskService {
         if (automated.status === (workflow?.approved ?? "APPROVED")) await assertCriteria(repositories, automated, true);
       }
       if (automated.status !== existing.status) {
-        const approvedStatus = (await repositories.projects.findById(existing.projectId))?.agentWorkflow?.approved ?? "APPROVED";
+        const project = await repositories.projects.findById(existing.projectId);
+        const approvedStatus = project?.agentWorkflow?.approved ?? "APPROVED";
+        if (project?.reviewPolicy && requiresDiff(project.reviewPolicy) && [approvedStatus, "APPROVED", "DONE"].includes(automated.status)) {
+          const url = automated.pullRequestUrl;
+          if (url) {
+            const gate = await repositories.gates.findByTask(taskId);
+            const confirmed = automated.pullRequestState === "MERGED" && (
+              context.actor.kind === "HUMAN" ||
+              (context.actor.tokenScopes?.includes("task:delivery:confirm") && input.pullRequestState === "MERGED" && existing.pullRequestUrl === url) ||
+              (gate?.delivery?.pullRequestUrl === url && gate.delivery.status === "MERGED")
+            );
+            // Smithy signs the reviewed head after the workflow verdict. Only the gate certifies quorum.
+            if (!confirmed && automated.status === "DONE") assertRisk(project.reviewPolicy, gate, url);
+            else if (!confirmed) {
+              const { blocked } = reviewRisk(project.reviewPolicy, gate, url);
+              if (blocked) throw new ValidationError(blocked);
+            }
+          }
+        }
         if (automated.status === approvedStatus) await assertVisualProofForTask(repositories, taskId);
       }
       const escalated = automated.status !== existing.status ? await this.escalateFixRequest(repositories, context, automated, assigneeChanged && context.actor.kind === "HUMAN") : null;

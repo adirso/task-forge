@@ -32,7 +32,7 @@ export function toProject(row: Row): Project {
   let dependencyResolutionStatuses: Project["dependencyResolutionStatuses"] = [...DEFAULT_DEPENDENCY_RESOLUTION_STATUSES];
   try { const parsed = dependencyResolutionStatusesSchema.safeParse(JSON.parse(String(row.dependency_resolution_statuses ?? "[]"))); if (parsed.success) dependencyResolutionStatuses = parsed.data; } catch { /* Legacy projects use the safe default. */ }
   let reviewPolicy: Project["reviewPolicy"] = { ...DEFAULT_PROJECT_REVIEW_POLICY, requireIndependentReview: false, allowedReviewerAgentIds: [] };
-  try { const parsed = projectReviewPolicySchema.safeParse(JSON.parse(String(row.review_policy ?? "null"))); if (parsed.success) reviewPolicy = parsed.data; } catch { /* Legacy projects opt in explicitly. */ }
+  try { const parsed = projectReviewPolicySchema.safeParse(typeof row.review_policy === "string" ? JSON.parse(row.review_policy) : row.review_policy); if (parsed.success) reviewPolicy = parsed.data; } catch { /* Legacy projects opt in explicitly. */ }
   let escalationPolicy: Project["escalationPolicy"] = null;
   try { const parsed = projectEscalationPolicySchema.safeParse(JSON.parse(String(row.escalation_policy ?? "null"))); if (parsed.success) escalationPolicy = parsed.data; } catch { /* Escalation stays off. */ }
   let managementPolicy: Project["managementPolicy"] = null;

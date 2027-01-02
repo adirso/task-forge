@@ -48,7 +48,7 @@ export type PhaseUpdateInput = Partial<Pick<PhaseEntity, "number" | "goal" | "is
 
 export interface PhaseService {
   list(context: ProjectContext): Promise<PhaseEntity[]>;
-  create(context: ProjectContext, input: { number: number; goal: string; isActive: boolean }): Promise<PhaseEntity>;
+  create(context: ProjectContext, input: { number?: number; goal: string; isActive: boolean }): Promise<PhaseEntity>;
   update(context: RequestContext, phaseId: string, input: PhaseUpdateInput): Promise<PhaseEntity>;
   delete(context: RequestContext, phaseId: string, options?: { taskAction?: "move" | "delete"; targetPhaseId?: string }): Promise<void>;
   ensureBranch(context: ProjectContext, phaseId: string): Promise<{ phaseId: string; branchName: string }>;

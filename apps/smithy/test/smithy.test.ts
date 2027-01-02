@@ -7,7 +7,8 @@ import { parseProviderUsage } from "../src/provider-output.js";
 import { SmithyRunner, createPlanningHome, planningPolicy, preparePlanningLogin, parsePlanningOutput } from "../src/runner.js";
 import { sign, verifySignature, redact } from "../src/security.js";
 import { MemoryJobStore } from "../src/store.js";
-import { loadConfig } from "../src/config.js";
+import { inactivityLimit } from "../src/activity.js";
+import { HEADLESS_PROVIDER_COMMANDS, loadConfig } from "../src/config.js";
 import { existsSync, realpathSync, statSync } from "node:fs";
 import { mkdir, mkdtemp, rename, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
@@ -24,6 +25,85 @@ const secret = "runner-secret";
 const event = { id: "event-1", event: "task.assigned", task: { id: "00000000-0000-4000-8000-000000000064", number: 64, projectKey: "TAS", title: "Build runner", description: "Implement it", definitionOfDone: "Tests pass" } };
 const provider = { cmd: "claude -p {prompt}", repo: "/tmp/repo", webhookSecret: secret, apiToken: "tf_test" };
 const runCredential = { credential: { token: "tfr_test_scoped", expiresAt: "2099-01-01T00:00:00.000Z" } };
+
+test("only streaming defaults enable inactivity and explicit limits take precedence", () => {
+  assert.equal(inactivityLimit(HEADLESS_PROVIDER_COMMANDS.codex!), 600_000);
+  assert.equal(inactivityLimit(HEADLESS_PROVIDER_COMMANDS.claude!), 0);
+  assert.equal(inactivityLimit(HEADLESS_PROVIDER_COMMANDS.cursor!), 0);
+  assert.equal(inactivityLimit(HEADLESS_PROVIDER_COMMANDS.codex!, 0), 0);
+  for (const cmd of ["/opt/homebrew/bin/codex exec --json", "env A=b codex exec --json", "codex -m gpt exec --json"]) {
+    assert.equal(inactivityLimit(cmd), 600_000);
+  }
+  assert.equal(inactivityLimit("codex exec"), 0);
+  assert.equal(inactivityLimit("env -u FOO claude -p {prompt}"), 0);
+  assert.equal(inactivityLimit("env -i codex exec --json"), 0);
+  assert.equal(inactivityLimit("env -u FOO claude -p {prompt}", 900), 900);
+  const read = (inactivityMs: number) => loadConfig({ SMITHY_PROVIDERS: JSON.stringify({ custom: { ...provider, inactivityMs } }) });
+  assert.equal(read(900).providers.custom?.inactivityMs, 900);
+  assert.throws(() => read(-1), /inactivityMs/);
+});
+
+async function scriptedRun(script: string, inactivityMs?: number) {
+  const logs: string[] = [];
+  type Completion = { status: string; error?: string };
+  let complete!: (result: Completion) => void;
+  const completed = new Promise<Completion>((resolve) => { complete = resolve; });
+  const api = { request: async (path: string, init?: RequestInit) => {
+    if (path.endsWith("/credential")) return runCredential;
+    if (path.includes("/api/context")) return { project: { key: "TAS", availableStatuses: ["TODO", "IN_PROGRESS"] }, task: event.task };
+    if (path.endsWith("/runs")) return { run: { id: "script" } };
+    if (path.endsWith("/agent-logs")) logs.push(JSON.parse(String(init?.body)).content);
+    if (path.endsWith("/complete")) complete(JSON.parse(String(init?.body)));
+    return {};
+  } };
+  const config = { ...provider, repo: process.cwd(), cmd: `${process.execPath} -e "${script}"`, inactivityMs };
+  const runner = new SmithyRunner({ claude: config }, () => api as never, executeCommand,
+    () => 1_700_000_000_000, undefined, undefined, 50, undefined, { ...DISABLED_SANDBOX_POLICY, runtimeMs: 3000 });
+  const body = JSON.stringify(event);
+  const signed = { "x-taskforge-signature": `t=1700000000,v1=${sign(secret, 1700000000, body)}` };
+  assert.equal((await runner.handle("claude", signed, body)).status, 202);
+  return { result: await completed, logs };
+}
+
+test("silence warns then fails despite provider pings and lease renewals", async () => {
+  const { result, logs } = await scriptedRun("setTimeout(()=>process.exit(0),1200);setInterval(()=>console.log(JSON.stringify({type:'ping'})),20)", 250);
+  assert.equal(result.status, "FAILED");
+  assert.match(result.error!, /inactivity limit/);
+  assert.match(logs.at(-2)!, /Warning/);
+});
+
+test("repeated failed commands warn then fail before runtime expiry", async () => {
+  const { result, logs } = await scriptedRun("setTimeout(()=>process.exit(0),1200);setInterval(()=>console.log(JSON.stringify({type:'item.completed',item:{type:'command_execution',command:'npm test',exit_code:1,aggregated_output:'duration_ms='+Date.now()}})),20)");
+  assert.equal(result.status, "FAILED");
+  assert.match(result.error!, /repetition limit/);
+  assert.equal(logs.filter(line => line.startsWith("Ran ")).length, 6);
+  assert.match(logs.at(-4)!, /Warning/);
+});
+
+test("reasoning and todo progress refresh activity without exposing contents", async () => {
+  const { result, logs } = await scriptedRun("let i=0;const timer=setInterval(()=>{console.log(JSON.stringify({type:i%2?'item.completed':'item.updated',item:{type:i%2?'reasoning':'todo_list',text:'hidden'}}));if(++i===8)clearInterval(timer)},80)", 400);
+  assert.equal(result.status, "SUCCEEDED");
+  assert.equal(logs.filter(line => line === "Provider item activity").length, 8);
+  assert.ok(!logs.some(line => /hidden|Warning/.test(line)));
+});
+
+test("a running command suspends inactivity until completion", async () => {
+  const script = "const emit=type=>console.log(JSON.stringify({type,item:{type:'command_execution',id:'build',command:'build'}}));emit('item.started');setTimeout(()=>emit('item.completed'),650)";
+  const { result, logs } = await scriptedRun(script, 400);
+  assert.equal(result.status, "SUCCEEDED");
+  assert.ok(logs.includes("Command in progress"));
+  assert.ok(!logs.some(line => line.includes("Warning")));
+  const stalled = await scriptedRun(script + ";setTimeout(()=>{},2000)", 400);
+  assert.match(stalled.result.error!, /inactivity limit/);
+});
+
+test("quiet final JSON providers and changing command results are safe by default", async () => {
+  const quiet = await scriptedRun("setTimeout(()=>console.log(JSON.stringify({type:'result',result:'done'})),350)");
+  assert.equal(quiet.result.status, "SUCCEEDED");
+  const polling = await scriptedRun("for(let i=0;i<8;i++)console.log(JSON.stringify({type:'item.completed',item:{type:'command_execution',command:'poll',exit_code:0,aggregated_output:String(i)}}))");
+  assert.equal(polling.result.status, "SUCCEEDED");
+  assert.ok(!polling.logs.some(line => line.includes("Warning")));
+});
 
 test("signature verification enforces timestamp and exact body", () => {
   const timestamp = 1_700_000_000;

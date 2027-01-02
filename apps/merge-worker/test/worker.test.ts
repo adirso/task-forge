@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { TaskGate } from "@taskforge/contracts";
-import { needsSync, syncTask } from "../src/worker.js";
+import { needsSync, ordered, syncTask } from "../src/worker.js";
 
 const head = "a".repeat(40), url = "https://github.com/example/repo/pull/1";
 function fixture(targetBase = "main") {
@@ -11,13 +11,20 @@ function fixture(targetBase = "main") {
   let merged = 0, reads = 0;
   const results: any[] = [], calls: string[] = [];
   const github = {
+    target: async () => ({ sha: "c".repeat(40), current: true, native: false, queued: false }),
+    verifiedUpdate: async () => false,
+    update: async (): Promise<void> => { throw new Error("unexpected update"); },
+    enqueue: async (): Promise<void> => { throw new Error("unexpected enqueue"); },
+    feedback: async () => [],
     pullRequest: async () => { reads++; return structuredClone(pr); },
-    evidence: async (_url: string, current: typeof pr) => ({ headSha: current.head.sha, pullRequestUrl: url, baseRef: current.base.ref, requiredChecks: ["CI"], checks: [{ name: "CI", headSha: current.head.sha, status: status as "PASS" | "FAIL" | "PENDING" }] }),
+    evidence: async (_url: string, current: typeof pr) => ({ strict: true, headSha: current.head.sha, pullRequestUrl: url, baseRef: current.base.ref, requiredChecks: ["CI"], checks: [{ name: "CI", headSha: current.head.sha, status: status as "PASS" | "FAIL" | "PENDING" }] }),
     merge: async (_url: string, sha: string) => { assert.equal(sha, head); merged++; },
   };
   const api = async (path: string, method = "GET", body?: any) => {
+    if (path.endsWith("/lease")) return { acquired: true };
     calls.push(`${method} ${path}`);
     if (path.endsWith("/result")) results.push(body);
+    if (method === "PUT" && body.queue) gate.delivery!.queue = body.queue;
     if (method === "PUT" && (body.headSha !== gate.headSha || body.baseRef !== gate.delivery!.baseRef)) gate = { ...gate, headSha: body.headSha, approvedHeadSha: null, mergedHeadSha: null };
     return { gate: { ...gate, targetBase } };
   };
@@ -170,3 +177,179 @@ for (const expected of ["main", "phase/tas-23"]) {
     assert.equal(f.calls.some((call) => call.endsWith("/execute")), expected === actual);
   });
 }
+
+test("dependencies, priority and age determine order across pages", () => {
+  const tasks = [["blocked","URGENT","1"],["late","HIGH","3"],["early","HIGH","2"],["low","LOW","1"]]
+    .map(([id, priority, createdAt]) => ({ id, priority, createdAt, dependencies: id === "blocked" ? [{ isBlocking: true }] : [] }));
+  assert.deepEqual(ordered(tasks as Parameters<typeof ordered>[0]).map(t => t.id), ["early","late","low","blocked"]);
+});
+
+test("a second green PR needs a new head and fresh checks after the first lands", async () => {
+  const sweep = new Map(), first = fixture(), second = fixture();
+  const task = { id: "second", pullRequestUrl: url };
+  await syncTask({ ...task, id: "first" }, first.github, first.api, sweep);
+  let updates = 0;
+  second.github.target = async () => ({ sha: "d".repeat(40), current: first.merged() === 0, native: false, queued: false });
+  second.github.update = async () => { updates++; };
+  await syncTask(task, second.github, second.api, sweep);
+  assert.equal(updates, 1);
+  second.pr.head.sha = "e".repeat(40);
+  second.gate.headSha = second.gate.mergedHeadSha = second.pr.head.sha;
+  second.setStatus("FAIL");
+  await syncTask(task, second.github, second.api, new Map());
+  assert.equal(first.merged(), 1);
+  assert.equal(second.merged(), 0);
+});
+
+test("update failure reports repair and permits the next item", async () => {
+  const sweep = new Map(), failed = fixture(), next = fixture();
+  failed.github.target = async () => ({ sha: "d".repeat(40), current: false, native: false, queued: false });
+  failed.github.update = async () => {
+    Object.assign(failed.pr, { mergeable_state: "dirty" });
+    throw new Error("Conflict");
+  };
+  let repair = false;
+  await assert.rejects(syncTask({ id: "one", pullRequestUrl: url }, failed.github, async (path, method, body: any) => {
+    if (body?.mergeConflict) repair = true;
+    return failed.api(path, method, body);
+  }, sweep));
+  assert.ok(repair);
+  await syncTask({ id: "two", pullRequestUrl: url }, next.github, next.api, sweep);
+  assert.equal(next.merged(), 1);
+});
+
+test("native queue submission survives restart without double enqueue or early confirmation", async () => {
+  const f = fixture();
+  let entries = 0;
+  f.github.target = async () => ({ sha: head, current: false, native: true, queued: entries > 0 });
+  f.github.enqueue = async () => { entries++; };
+  for (let i = 0; i < 2; i++) await syncTask({ id: "task", pullRequestUrl: url }, f.github, f.api);
+  assert.equal(entries, 1);
+  assert.equal(f.merged(), 0);
+  assert.equal(f.results.length, 0);
+});
+
+test("loose protection or a target change during validation prevents a direct merge", async () => {
+  const f = fixture();
+  const evidence = f.github.evidence;
+  f.github.evidence = async (...args) => ({ ...await evidence(...args), strict: false });
+  await assert.rejects(syncTask({ id: "task", pullRequestUrl: url }, f.github, f.api));
+  assert.equal(f.merged(), 0);
+  const race = fixture();
+  let reads = 0;
+  race.github.target = async () => ({ sha: String(++reads).repeat(40), current: true, native: false, queued: false });
+  await syncTask({ id: "task", pullRequestUrl: url }, race.github, race.api);
+  assert.equal(race.merged(), 0);
+});
+
+test("a forbidden branch update fails without reporting a conflict", async () => {
+  const f = fixture();
+  f.github.target = async () => ({ sha: head, current: false, native: false, queued: false });
+  f.github.update = async () => { throw new Error("403"); };
+  const conflicts: boolean[] = [];
+  await assert.rejects(syncTask({ id: "task", pullRequestUrl: url }, f.github, async (path, method, body: any) => {
+    if (body?.mergeConflict) conflicts.push(true);
+    return f.api(path, method, body);
+  }));
+  assert.deepEqual(conflicts, []);
+  assert.equal(f.results.at(-1).status, "FAILED");
+});
+
+for (const reason of ["ejected", "timeout"]) test(`${reason} survives restart and frees the lane`, async () => {
+  const f = fixture(), next = fixture(), sweep = new Map();
+  const task = { id: "first", pullRequestUrl: url };
+  let submissions = 0;
+  f.github.target = async () => ({ sha: head, current: false, native: true, queued: false });
+  f.github.enqueue = async () => { submissions++; };
+  if (reason === "timeout") f.setStatus("PENDING");
+  await syncTask(task, f.github, f.api);
+  if (reason === "timeout") {
+    assert.ok(f.gate.delivery?.queue?.checksSince);
+    f.gate.delivery.queue.checksSince = 0;
+  }
+  await assert.rejects(syncTask(task, f.github, f.api, sweep));
+  assert.equal(submissions, reason === "timeout" ? 0 : 1);
+  assert.equal(f.results.at(-1).status, "FAILED");
+  await syncTask({ ...task, id: "second" }, next.github, next.api, sweep);
+  assert.equal(next.merged(), 1);
+});
+
+for (const timeout of [true, false]) test(timeout ? "accepted update survives timeout" : "failed read after update still permits verification", async () => {
+  const f = fixture(), task = { id: "task", pullRequestUrl: url };
+  const target = "b".repeat(40);
+  f.github.target = async () => ({ sha: target, current: false, native: false, queued: false });
+  f.github.update = async () => {
+    f.pr.head.sha = "c".repeat(40);
+    if (timeout) throw new Error("timeout");
+  };
+  await syncTask(task, f.github, f.api);
+  assert.deepEqual(f.results, []);
+  if (!timeout) {
+    await assert.rejects(syncTask(task, { ...f.github, pullRequest: async () => { throw new Error("offline"); } }, f.api));
+    assert.equal(f.results[0].status, "FAILED");
+    f.gate.delivery!.status = "FAILED";
+  }
+  f.github.verifiedUpdate = async () => true;
+  let proof;
+  await syncTask(task, f.github, async (path, method, body: any) => {
+    if (body?.verifiedUpdate) proof = body.verifiedUpdate;
+    return f.api(path, method, body);
+  });
+  assert.deepEqual(proof, { previous: head, target });
+});
+
+test("the worker reports changes with gate evidence and does not merge on an old authorization", async () => {
+  const f = fixture();
+  const feedback = [{ sourceId: "review", body: "fix", filePath: null, lineNumber: null }];
+  let reported;
+  await syncTask({ id: "task", pullRequestUrl: url }, { ...f.github, feedback: async () => feedback }, async (path, method, body) => {
+    if (method === "PUT") reported = body;
+    return f.api(path, method, body);
+  });
+  assert.deepEqual(reported, { ...await f.github.evidence(url, f.pr), feedback });
+  assert.equal(f.merged(), 0);
+});
+
+test("a fresh authorization executes after TaskForge accepts a still-visible summary", async () => {
+  const f = fixture();
+  const feedback = async () => [{ sourceId: "summary", body: "fix", filePath: null, lineNumber: null }];
+  await syncTask({ id: "task", pullRequestUrl: url }, { ...f.github, feedback }, async (path, method, body) => {
+    const result = await f.api(path, method, body);
+    return { ...result, gate: { ...result.gate, feedbackHandled: method === "PUT" } };
+  });
+  assert.ok(f.calls.includes("POST /api/tasks/task/gate/execute"));
+  assert.equal(f.merged(), 1);
+  assert.equal(f.results.at(-1).status, "MERGED");
+});
+
+test("one report carries both the verified diff and review feedback", async () => {
+  const f = fixture();
+  const diff = { paths: ["auth/a.ts"], files: 1, lines: 2 };
+  const feedback = [{ sourceId: "review", body: "fix", filePath: null, lineNumber: null }];
+  let reported;
+  await syncTask({ id: "task", pullRequestUrl: url }, { ...f.github, diff: async () => diff, feedback: async () => feedback }, async (path, method, body) => {
+    if (method === "PUT") reported = body;
+    return { requiresDiff: true, ...await f.api(path, method, body) };
+  });
+  assert.deepEqual(reported, { ...await f.github.evidence(url, f.pr), feedback, diff });
+  assert.equal(f.merged(), 0);
+});
+
+test("queue reports keep the verified diff, and a moved target waits for the next sweep", async () => {
+  const f = fixture(), moved = fixture();
+  const diff = { paths: ["auth/a.ts"], files: 1, lines: 2 };
+  const reports: any[] = [];
+  const record = (api: typeof f.api) => async (path: string, method?: string, body?: any) => {
+    if (method === "PUT") reports.push(body);
+    return { requiresDiff: true, ...await api(path, method, body) };
+  };
+  await syncTask({ id: "task", pullRequestUrl: url }, { ...f.github, diff: async () => diff }, record(f.api));
+  assert.equal(f.merged(), 1);
+  assert.ok(reports.some(body => body.queue));
+  let base = 0;
+  const pullRequest = async () => ({ ...await moved.github.pullRequest(), base: { ref: "main", sha: String(++base) } });
+  await syncTask({ id: "task", pullRequestUrl: url }, { ...moved.github, pullRequest, diff: async () => diff }, record(moved.api));
+  assert.equal(moved.merged(), 0);
+  assert.deepEqual(moved.results, []);
+  for (const body of reports) assert.deepEqual(body.diff, diff);
+});

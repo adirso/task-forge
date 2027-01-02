@@ -31,6 +31,7 @@ export class AgentPlanApplicationService {
       if (duplicate) {
         const original: AgentPlanProposal = {
           sourceRunId: duplicate.sourceRunId,
+          ...(duplicate.expectedFiles && { expectedFiles: duplicate.expectedFiles }),
           summary: duplicate.summary,
           risks: duplicate.risks,
           acceptanceEvidence: duplicate.acceptanceEvidence,
@@ -38,14 +39,15 @@ export class AgentPlanApplicationService {
           requiresApproval: duplicate.requiresApproval,
           items: duplicate.items,
         };
-        if (!isDeepStrictEqual(original, input)) throw new ConflictError("Idempotency key was already used for a different plan proposal");
+        // Match JSON persistence, which omits undefined fields on both plans and items.
+        if (!isDeepStrictEqual(original, JSON.parse(JSON.stringify(input)))) throw new ConflictError("Idempotency key was already used for a different plan proposal");
         return { plan: duplicate, duplicate: true };
       }
 
       const now = this.now();
       const plan: AgentPlanEntity = {
         id: this.newId(), taskId: task.id, sourceRunId: input.sourceRunId, version: await repositories.plans.nextVersion(task.id), status: "PROPOSED",
-        summary: input.summary, risks: input.risks, acceptanceEvidence: input.acceptanceEvidence, acceptanceCriteria: input.acceptanceCriteria, requiresApproval: input.requiresApproval, items: input.items,
+        expectedFiles: input.expectedFiles, summary: input.summary, risks: input.risks, acceptanceEvidence: input.acceptanceEvidence, acceptanceCriteria: input.acceptanceCriteria, requiresApproval: input.requiresApproval, items: input.items,
         createdTaskIds: {}, idempotencyKey, proposedById: context.actor.userId, reviewedById: null, reviewComment: null, createdAt: now, reviewedAt: null,
       };
       await repositories.plans.create(plan);
@@ -97,6 +99,7 @@ export class AgentPlanApplicationService {
       if (current.length + additions.length > 50) throw new ConflictError("Approving this plan would exceed 50 acceptance criteria");
       if (additions.length) await repositories.tasks.update(sourceTask.id, { criteria: numberCriteria([...existing, ...additions], current) });
     }
+    if (plan.expectedFiles) await repositories.tasks.update(sourceTask.id, { expectedFiles: plan.expectedFiles });
     if (!plan.items.length) {
       await repositories.activity.record({ projectId: project.id, taskId: sourceTask.id, actorId: reviewerId, action: "agent_plan.approved", metadata: { planId: plan.id, version: plan.version, createdTaskIds: {} } });
       return (await repositories.plans.findById(plan.id))!;
@@ -105,7 +108,7 @@ export class AgentPlanApplicationService {
     for (const item of plan.items) {
       const allocation = await repositories.tasks.allocateNumber(sourceTask.projectId, project.defaultStatus);
       const task: TaskEntity = {
-        id: this.newId(), projectId: sourceTask.projectId, number: allocation.number, title: item.title, description: item.description, definitionOfDone: item.definitionOfDone, criteria: numberCriteria(item.acceptanceCriteria ?? []),
+        id: this.newId(), projectId: sourceTask.projectId, number: allocation.number, title: item.title, description: item.description, definitionOfDone: item.definitionOfDone, expectedFiles: item.expectedFiles, criteria: numberCriteria(item.acceptanceCriteria ?? []),
         status: project.defaultStatus, priority: item.priority, type: item.type, assigneeId: null, creatorId: reviewerId, parentId: sourceTask.id, branch: null, dueDate: null,
         estimatePoints: item.estimatePoints, phaseId: sourceTask.phaseId, pullRequestUrl: null, pullRequestTitle: null, pullRequestState: null, position: allocation.position, createdAt: reviewedAt, updatedAt: reviewedAt,
       };

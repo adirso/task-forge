@@ -117,6 +117,7 @@ function processGroupUsage(groupId: number) {
 }
 
 type CommandDependencies = {
+  setup?: boolean;
   buildInvocation?: typeof buildSandboxInvocation;
   processGroupUsage?: typeof processGroupUsage;
 };
@@ -135,8 +136,10 @@ export async function executeCommand(
   const rendered = renderCommand(template, prompt);
   let invocation;
   try {
-    const gitPaths = policy.mode === "required" ? await gitSandboxPaths(cwd) : { readPaths: [], writePaths: [], denyWritePaths: [] };
-    invocation = await (dependencies.buildInvocation ?? buildSandboxInvocation)(rendered.executable, rendered.args, cwd, policy, { env: environment, extraReadPaths: gitPaths.readPaths, extraWritePaths: gitPaths.writePaths, denyWritePaths: gitPaths.denyWritePaths });
+    const gitPaths = dependencies.setup
+      ? { readPaths: [path.dirname(process.execPath)], writePaths: [], denyWritePaths: [path.join(cwd, ".git")] }
+      : policy.mode === "required" ? await gitSandboxPaths(cwd) : { readPaths: [], writePaths: [], denyWritePaths: [] };
+    invocation = await (dependencies.buildInvocation ?? buildSandboxInvocation)(rendered.executable, rendered.args, cwd, policy, { privateTemp: dependencies.setup, env: environment, extraReadPaths: gitPaths.readPaths, extraWritePaths: gitPaths.writePaths, denyWritePaths: gitPaths.denyWritePaths });
   } catch (error) {
     const message = error instanceof SandboxPolicyError
       ? `Sandbox ${error.category} policy prevented provider startup: ${error.message}`
@@ -208,7 +211,7 @@ export async function executeCommand(
     child.stderr!.on("data", (chunk: Buffer) => append("stderr", chunk));
     child.on("error", (error) => finish({ code: null, stdout, stderr, error, timedOut, cancelled, policyViolation }));
     child.on("close", (code, closeSignal) => {
-      policyViolation ??= inferViolation(closeSignal, stderr);
+      if (!dependencies.setup || code !== 0) policyViolation ??= inferViolation(closeSignal, stderr);
       const error = policyViolation === "output" ? new Error(`Provider output exceeded the ${policy.maxOutputBytes}-byte sandbox limit`) : undefined;
       finish({ code, stdout, stderr, error, timedOut, cancelled, policyViolation });
     });

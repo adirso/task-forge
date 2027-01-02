@@ -1076,7 +1076,27 @@ export const migrations: readonly Migration[] = [
     },
   },
   {
-    version: "0051_acceptance_criteria",
+    version: "0051_gate_diff_capacity",
+    async up(db, dialect) {
+      if (dialect === "mysql") await db.run("ALTER TABLE task_gate_evidence MODIFY delivery_json MEDIUMTEXT NULL", []);
+    },
+  },
+  {
+    version: "0052_merge_leases",
+    async up(db) {
+      await db.run("CREATE TABLE IF NOT EXISTS merge_leases (target_key CHAR(64) PRIMARY KEY, holder CHAR(36) NOT NULL, expires_at VARCHAR(32) NOT NULL)", []);
+    },
+  },
+  {
+    version: "0053_expected_files",
+    async up(db, dialect) {
+      for (const table of ["tasks", "agent_plans"]) {
+        if (!(await hasColumn(db, dialect, table, "expected_files"))) await db.run(`ALTER TABLE ${table} ADD COLUMN expected_files TEXT NULL`, []);
+      }
+    },
+  },
+  {
+    version: "0054_acceptance_criteria",
     async up(executor, dialect) {
       for (const table of ["tasks", "agent_plans"]) {
         if (!(await hasColumn(executor, dialect, table, "criteria_json"))) {
@@ -1086,7 +1106,7 @@ export const migrations: readonly Migration[] = [
     },
   },
   {
-    version: "0052_gate_head_recorded_at",
+    version: "0055_gate_head_recorded_at",
     async up(executor, dialect) {
       if (!(await hasColumn(executor, dialect, "task_gate_evidence", "head_recorded_at"))) {
         await executor.run("ALTER TABLE task_gate_evidence ADD COLUMN head_recorded_at VARCHAR(30) NULL", []);

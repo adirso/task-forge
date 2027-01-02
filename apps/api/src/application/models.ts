@@ -131,6 +131,7 @@ export interface AgentPlanEntity {
   status: AgentPlanStatus;
   summary: string;
   risks: string[];
+  expectedFiles?: string[];
   acceptanceEvidence: string[];
   acceptanceCriteria?: string[];
   requiresApproval: boolean;
@@ -383,6 +384,8 @@ export interface TaskEntity {
   number: number;
   title: string;
   description: string;
+  expectedFiles?: string[];
+  fileWarnings?: Array<{ number: number; title: string; paths: string[] }>;
   definitionOfDone: string;
   criteria?: import("@taskforge/contracts").Criterion[];
   status: TaskStatus;
