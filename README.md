@@ -237,3 +237,19 @@ npm run typecheck && npm run build && npm test
 [Development](docs/DEVELOPMENT.md) · [Deployment](docs/DEPLOYMENT.md) · [Agent delivery](docs/AGENT_DELIVERY.md) · [One Above All](docs/ONE_ABOVE_ALL.md) · [API](docs/API.md) · [MCP server](docs/MCP.md) · [Delivery Monitor](docs/DELIVERY_MONITOR_RUNBOOK.md) · [Merge Worker](apps/merge-worker/README.md) · [Agent guide](AGENTS.md) · [MIT License](LICENSE)
 
 </div>
+
+### Optional Smithy worktree setup
+
+Set `SMITHY_WORKTREE_SETUP` in Smithy's environment. Omit it to keep the default checkout behavior.
+
+```dotenv
+SMITHY_WORKTREE_SETUP={"copyIgnored":["node_modules","apps/mcp/node_modules"],"commands":["npm run build"],"networkAllow":[],"disposableIgnored":["apps/api/dist","apps/web/dist","apps/mcp/dist","apps/merge-worker/dist","packages/contracts/dist"],"cleanup":true}
+```
+
+Smithy seeds missing ignored folders from the base clone using copy-on-write when available. Only list disposable, secret-free caches. Smithy filters common credential names, dotenv files and external links. It cannot identify arbitrary secrets embedded in cache content. Relative workspace links must resolve inside both checkouts. List each workspace’s nested node_modules separately. TaskForge’s MCP workspace needs its own zod version. npm root and workspace version bumps rerun commands but preserve cache compatibility. When dependencies differ or an existing cache is unverified, Smithy skips copying and leaves existing folders in place. Copy-only setup fails in that case. The build-only example assumes matching dependencies. For branches that change dependencies, configure an install command before the build to refresh them.
+
+Commands run in order without a shell before the provider starts. A successful setup is reused until the configuration or a dependency lockfile changes. Failed commands stop the run and retry on the next attempt. For fresh installs use `"commands":["npm ci"]` with setup-only `"networkAllow":["*"]` and omit `node_modules` from the copy list. This permits unrestricted outbound access for install scripts. The provider keeps its own network policy. Setup requires a sandbox even when provider sandboxing is disabled, gets a temporary home and no inherited credentials, and can read the checkout. Keep credentials out of the worktree.
+
+Setup has its own `readPaths` and never inherits provider read grants. For Homebrew Node, add `"readPaths":["/opt/homebrew/opt","/opt/homebrew/Cellar"]` if its shared libraries need access. Prefer narrower library paths where possible. Every install script can read these directories, so exclude credentials.
+
+With `cleanup` enabled, a matching DONE webhook triggers non-forced removal only when a remote-tracking ref contains HEAD and the checkout is clean apart from declared ignored caches. Declare additional disposable build directories in `disposableIgnored` (include `node_modules` for npm ci). Other ignored files prevent removal.

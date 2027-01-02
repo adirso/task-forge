@@ -1,4 +1,5 @@
-import { removePlanningWorktree, taskWorkspace } from "./repository.js";
+import { setupWorktree, cleanupWorktree, type Setup } from "./setup.js";
+import { checkoutRepository, removePlanningWorktree, taskWorkspace } from "./repository.js";
 import { ensurePhase, phasePrompt, verifyPhase } from "./phase.js";
 import { readFileSync, writeFileSync, lstatSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
@@ -271,6 +272,7 @@ export class SmithyRunner {
     private readonly heartbeatIntervalMs = 30_000,
     private readonly apiUrl = process.env.TASKFORGE_API_URL ?? "http://127.0.0.1:4000",
     private readonly sandboxPolicy: SandboxPolicy = DEFAULT_SANDBOX_POLICY,
+    private readonly setup?: Setup,
   ) { this.store = store; }
 
   async resume() {
@@ -466,6 +468,10 @@ export class SmithyRunner {
       // mapping. Inert updates/statuses must remain harmless no-ops.
       const kind = this.kind({ ...event, task: eventTask }, context.project.agentWorkflow);
       if (!kind) {
+        if (this.setup?.cleanup && event.event === "task.status_changed" && task.status === "DONE" && event.task?.status === task.status) {
+          const repo = checkoutRepository(context.project, config.repo);
+          if (repo) await cleanupWorktree(repo, task.id, this.setup);
+        }
         this.store.markComplete(event.id, "SUCCEEDED");
         return;
       }
@@ -555,6 +561,9 @@ export class SmithyRunner {
       const cwd = await taskWorkspace(context.project, config.repo, task.branch ?? event.task?.branch ?? null,
         task.id, planning ? runId : undefined, this.worktree);
       if (planning && !context.project.localRepoPath && context.project.repoUrl) managedPlan = cwd;
+      if (!planning && this.setup) {
+        await setupWorktree(path.dirname(path.dirname(cwd)), cwd, this.setup, this.sandboxPolicy, controller.signal);
+      }
       if (this.cancelled.has(event.id)) {
         await api.request(`/api/tasks/${task.id}/updates`, { method: "POST", body: JSON.stringify({ body: "Smithy run cancelled by operator." }) }).catch(() => undefined);
         this.store.markComplete(event.id, "CANCELLED");
