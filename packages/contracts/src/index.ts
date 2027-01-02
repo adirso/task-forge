@@ -424,7 +424,7 @@ export const lessonDecisionSchema = z.object({
   text: z.string().trim().min(1).max(300),
   taskType: taskTypeSchema.nullable(),
   role: agentRunKindSchema.nullable(),
-  path: z.string().trim().min(1).max(160).regex(/^(?!.*\.\.)[a-zA-Z0-9_@.-]+(?:\/[a-zA-Z0-9_@.-]+)*$/).nullable(),
+  path: expectedFileSchema.pipe(z.string().max(160)).nullable(),
 });
 export type LessonDecision = z.infer<typeof lessonDecisionSchema>;
 export type ProjectLesson = Omit<LessonDecision, "status"> & {

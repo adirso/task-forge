@@ -7,7 +7,7 @@ import { projectAccess } from "./resource-services.js";
 import { redact } from "./redact.js";
 
 export function cleanLesson(value: string) {
-  return redact(value.replace(/\bBearer\s+\S+|\b(?:sk-|github_pat_)[\w-]+|(?:\/Users\/|\/home\/|\/private\/)[^\s]+/gi, "[REDACTED]")
+  return redact(value.replace(/\b(?:AKIA|ASIA)[A-Z0-9]{16}\b|\beyJ[\w-]*\.[\w-]+\.[\w-]+|\bBearer\s+\S+|\b(?:sk-|github_pat_)[\w-]+|(?:\/Users\/|\/home\/|\/private\/)[^\s]+/gi, "[REDACTED]")
     .replace(/["']?[\w-]*(?:password|secret|token|api[_-]?key)["']?\s*[:=]\s*(?:"[^"]*"|'[^']*'|[^\s,;]+)/gi, "[REDACTED]"))
     .replace(/\s+/g, " ").trim().slice(0, 300);
 }
@@ -30,7 +30,8 @@ export async function listLessons(repo: Lessons, project: string) {
     if (!text) continue;
     const id = causeId(text);
     const group = groups.get(id) ?? { text, tasks: new Map<string, string>() };
-    if ((group.tasks.get(signal.task) ?? "") < signal.at) group.tasks.set(signal.task, signal.at);
+    const previous = group.tasks.get(signal.task);
+    if (previous === undefined || previous < signal.at) group.tasks.set(signal.task, signal.at);
     groups.set(id, group);
   }
   const decisions = new Map((await repo.decisions(project)).map(row => [row.id, row]));

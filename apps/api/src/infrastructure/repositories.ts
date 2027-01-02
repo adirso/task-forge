@@ -895,10 +895,11 @@ function createAgentContextPackRepository(db: DatabasePort): AgentContextPackRep
   };
 }
 
+// MySQL returns JSON columns already parsed. Reading them as text would silently drop the required checks.
+const parseGateJson = (value: unknown) => { if (value !== null && typeof value === "object") return value; try { return JSON.parse(String(value ?? "[]")); } catch { return []; } };
+
 function toTaskGate(row: Row, approvals: TaskGateEntity["approvals"] = []): TaskGateEntity {
-  // MySQL returns JSON columns already parsed. Reading them as text would silently drop the required checks.
-  const parse = (value: unknown) => { if (value !== null && typeof value === "object") return value; try { return JSON.parse(String(value ?? "[]")); } catch { return []; } };
-  return { delivery: row.delivery_json ? JSON.parse(String(row.delivery_json)) : null, repair: row.repair_json ? JSON.parse(String(row.repair_json)) : null, taskId: text(row.task_id), headSha: text(row.head_sha), requiredChecks: parse(row.required_checks) as string[], requiredArtifactTypes: parse(row.required_artifact_types) as AgentArtifactType[], checks: parse(row.checks_json) as TaskGateEntity["checks"], implementationRunId: nullableText(row.implementation_run_id), implementationAgentId: nullableText(row.implementation_agent_id), approvals, approvedHeadSha: nullableText(row.approved_head_sha), approvedById: nullableText(row.approved_by_id), approvedAt: nullableText(row.approved_at), mergedHeadSha: nullableText(row.merged_head_sha), mergedById: nullableText(row.merged_by_id), mergedAt: nullableText(row.merged_at), updatedAt: text(row.updated_at) };
+  return { delivery: row.delivery_json ? JSON.parse(String(row.delivery_json)) : null, repair: row.repair_json ? JSON.parse(String(row.repair_json)) : null, taskId: text(row.task_id), headSha: text(row.head_sha), requiredChecks: parseGateJson(row.required_checks) as string[], requiredArtifactTypes: parseGateJson(row.required_artifact_types) as AgentArtifactType[], checks: parseGateJson(row.checks_json) as TaskGateEntity["checks"], implementationRunId: nullableText(row.implementation_run_id), implementationAgentId: nullableText(row.implementation_agent_id), approvals, approvedHeadSha: nullableText(row.approved_head_sha), approvedById: nullableText(row.approved_by_id), approvedAt: nullableText(row.approved_at), mergedHeadSha: nullableText(row.merged_head_sha), mergedById: nullableText(row.merged_by_id), mergedAt: nullableText(row.merged_at), updatedAt: text(row.updated_at) };
 }
 
 function createTaskGateRepository(db: DatabasePort): TaskGateRepository {
@@ -915,9 +916,13 @@ function createTaskGateRepository(db: DatabasePort): TaskGateRepository {
     },
     async findByTask(taskId) { const row = await db.prepare("SELECT * FROM task_gate_evidence WHERE task_id = ?").get(taskId); if (!row) return null; const approvals = await db.prepare("SELECT reviewer_id, approved_at FROM task_gate_approvals WHERE task_id = ? AND head_sha = ? ORDER BY approved_at, reviewer_id").all(taskId, row.head_sha); return toTaskGate(row, approvals.map((approval) => ({ reviewerId: text(approval.reviewer_id), approvedAt: text(approval.approved_at) }))); },
     async save(input) {
-      const existing = await db.prepare("SELECT task_id, head_sha, approved_head_sha FROM task_gate_evidence WHERE task_id = ?").get(input.taskId);
+      const existing = await db.prepare("SELECT head_sha, approved_head_sha, checks_json FROM task_gate_evidence WHERE task_id = ?").get(input.taskId);
+      const previous: TaskGateEntity["checks"] = existing && existing.head_sha === input.headSha
+        ? parseGateJson(existing.checks_json) : [];
       for (const check of input.checks) {
-        if (check.status === "FAIL") await rememberFailure(db, input.taskId, check.name, input.updatedAt);
+        if (check.status !== "FAIL") continue;
+        const unchanged = previous.some(old => old.status === "FAIL" && old.name === check.name && old.headSha === check.headSha);
+        if (!unchanged) await rememberFailure(db, input.taskId, check.name, input.updatedAt);
       }
       const values = [input.headSha, JSON.stringify(input.requiredChecks), JSON.stringify(input.requiredArtifactTypes ?? []), JSON.stringify(input.checks), input.implementationRunId, input.implementationAgentId, input.approvedHeadSha, input.approvedById, input.approvedAt, input.mergedHeadSha, input.mergedById, input.mergedAt, input.updatedAt, JSON.stringify(input.delivery ?? null), input.repair ? JSON.stringify(input.repair) : null, input.taskId];
       if (existing) await db.prepare("UPDATE task_gate_evidence SET head_sha = ?, required_checks = ?, required_artifact_types = ?, checks_json = ?, implementation_run_id = ?, implementation_agent_id = ?, approved_head_sha = ?, approved_by_id = ?, approved_at = ?, merged_head_sha = ?, merged_by_id = ?, merged_at = ?, updated_at = ?, delivery_json = ?, repair_json = ? WHERE task_id = ?").run(...values);
@@ -1217,14 +1222,15 @@ function createLessons(db: DatabasePort): RepositorySet["lessons"] {
       }
     },
     async signals(project) {
-      const rows = await db.prepare(`SELECT f.task_id, f.title AS summary, f.created_at AS observed_at FROM task_findings f JOIN tasks t ON t.id=f.task_id WHERE t.project_id=?
+      const rows = await db.prepare(`SELECT f.task_id, f.title AS summary, f.created_at AS observed_at FROM task_findings f JOIN tasks t ON t.id=f.task_id WHERE t.project_id=? AND f.disposition <> 'REJECTED'
         UNION ALL SELECT f.task_id, f.summary, f.observed_at FROM lesson_failures f JOIN tasks t ON t.id=f.task_id WHERE t.project_id=?
         UNION ALL SELECT task_id, last_error, completed_at FROM agent_runs WHERE project_id=? AND status='FAILED' AND last_error IS NOT NULL`).all(project, project, project);
       const signals = rows.map(row => ({ task: text(row.task_id), summary: text(row.summary), at: text(row.observed_at) }));
-      const gates = await db.prepare("SELECT g.task_id, g.checks_json, g.updated_at FROM task_gate_evidence g JOIN tasks t ON t.id=g.task_id WHERE t.project_id=?").all(project);
+      // Gates predating failure tracking can suggest lessons, but have no known failure time.
+      const gates = await db.prepare("SELECT g.task_id, g.checks_json FROM task_gate_evidence g JOIN tasks t ON t.id=g.task_id WHERE t.project_id=?").all(project);
       for (const gate of gates) {
-        for (const check of Array.isArray(gate.checks_json) ? gate.checks_json : JSON.parse(text(gate.checks_json))) {
-          if (check.status === "FAIL") signals.push({ task: text(gate.task_id), summary: check.name, at: text(gate.updated_at) });
+        for (const check of parseGateJson(gate.checks_json)) {
+          if (check.status === "FAIL") signals.push({ task: text(gate.task_id), summary: check.name, at: "" });
         }
       }
       return signals;

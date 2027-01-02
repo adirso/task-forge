@@ -180,3 +180,9 @@ test("repeated causes require human review and only reach scoped new packs", asy
   repositories.tasks.findById = async () => task;
   assert.equal((await pack()).lessons?.length, 5);
 });
+
+test("lessons redact standalone AWS credentials and JWTs", () => {
+  const key = "AKIA" + "X".repeat(16);
+  const jwt = ["eyJheader", "payload", "signature"].join(".");
+  assert.equal(cleanLesson(key + " " + jwt), "[REDACTED] [REDACTED]");
+});
