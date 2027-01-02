@@ -110,6 +110,27 @@ export function createServer(api: TaskForgeClient) {
     return { project: projectView(found.project), task: found.task && taskView(found.project, found.task) };
   }));
 
+  const phaseGoal = z.string().trim().min(1).max(1000);
+  const phaseNumber = z.number().int().min(1).max(10000).optional();
+
+  server.registerTool("list_phases", {
+    description: "List project phases with IDs, numbers, goals, active flags and task counts.",
+    inputSchema: fields({ project: projectRef }),
+    annotations: readOnly,
+  }, ({ project: ref }) => respond(async () => api.request<object>("GET", `/projects/${(await project(ref)).id}/phases`)));
+
+  server.registerTool("create_phase", {
+    description: "Create an inactive phase. Omit number for the next free number. Use phase.id as phaseId in create_task.",
+    inputSchema: fields({ project: projectRef, goal: phaseGoal, number: phaseNumber }),
+  }, ({ project: ref, goal, number }) => respond(async () =>
+    api.request<object>("POST", `/projects/${(await project(ref)).id}/phases`, { goal, number, isActive: false })));
+
+  server.registerTool("update_phase", {
+    description: "Change a phase's goal or number without changing its active state.",
+    inputSchema: fields({ phaseId: uuid, goal: phaseGoal.optional(), number: phaseNumber })
+      .refine(({ goal, number }) => goal !== undefined || number !== undefined, "Provide a goal or number"),
+  }, ({ phaseId, goal, number }) => respond(async () => api.request<object>("PATCH", `/phases/${phaseId}`, { goal, number })));
+
   server.registerTool("list_tasks", {
     description: "List a project's tasks, with optional filters. Pass page.nextCursor back as cursor to read more.",
     inputSchema: fields({ project: projectRef, status: status.optional(), assignee: assignee.optional(), priority: priority.optional(), type: type.optional(), phaseId: uuid.optional(), tag: z.string().optional(), search: z.string().optional(), cursor: z.string().optional(), limit: z.number().int().min(1).max(100).optional() }),

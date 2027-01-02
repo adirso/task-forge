@@ -77,7 +77,7 @@ export async function assertVisualProofForTask(r: RepositorySet, taskId: string)
   const changed = (await r.artifacts.listForTask(taskId)).find((item) => item.type === "CHANGED_FILES");
   if (!changed) return;
   const gate = await r.gates.findByTask(taskId);
-  await assertVisualProof(r, taskId, gate && gate.updatedAt > changed.createdAt ? gate.headSha : changed.headSha);
+  await assertVisualProof(r, taskId, gate && gate.updatedAt > changed.createdAt ? gate.delivery?.reviewedHead ?? gate.headSha : changed.headSha);
 }
 
 /** Run an approval; when it fails for missing proof, act on that after the approval has rolled back. */

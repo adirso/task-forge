@@ -7,6 +7,6 @@ export async function approveReviewedGate(api: Pick<ApiClient, "request">, taskI
   if (task?.status !== approvedStatus) return false;
   const { gate } = await api.request(`/api/tasks/${taskId}/gate`) as { gate?: { headSha: string } };
   if (gate?.headSha !== reviewedHead) return false;
-  await api.request(`/api/tasks/${taskId}/gate/approve`, { method: "POST", body: JSON.stringify({ headSha: reviewedHead }) });
+  await api.request(`/api/tasks/${taskId}/gate/approve`, { method: "POST", body: JSON.stringify({ headSha: reviewedHead, deferUntilHuman: true }) });
   return true;
 }
