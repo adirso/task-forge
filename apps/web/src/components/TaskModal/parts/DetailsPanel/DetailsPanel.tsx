@@ -41,6 +41,15 @@ export function DetailsPanel({
       <div className={styles.main}>
         <label className={styles.name}>Task name<input autoFocus={focusName} value={form.title} onChange={(e) => set("title", e.target.value)} placeholder="What needs to be done?" required /></label>
         <label>Description<textarea value={form.description} onChange={(e) => set("description", e.target.value)} placeholder="Add context, requirements, or useful links…" rows={5} /></label>
+        <label>Expected files (one path or pattern per line)
+          <textarea rows={2} placeholder="src/navigation/**" value={form.expectedFiles?.join("\n") ?? ""} onChange={event => set("expectedFiles", event.target.value.split("\n"))} />
+        </label>
+        {task?.fileWarnings?.map(warning => (
+          <div role="alert" key={warning.number} style={{ overflowWrap: "anywhere" }}>
+            <strong>File overlap with {project.key}-{warning.number} · {warning.title}</strong>
+            <div>{warning.paths.join(", ")}</div>
+          </div>
+        ))}
         <label>Definition of done<textarea value={form.definitionOfDone} onChange={(e) => set("definitionOfDone", e.target.value)} placeholder="Describe the observable outcome that marks this complete…" rows={4} /></label>
         <section className={`${styles.dependencyField} ${styles.dependencySection}`}>
           <div className="section-heading"><span>Dependencies</span></div>

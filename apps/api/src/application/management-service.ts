@@ -96,6 +96,10 @@ export class ManagementApplicationService {
           const { task, runs, runLimit, dispatch } = item;
           const latest = runs[0];
           return {
+            ...(policy.preferDisjointFiles && {
+              fileConflict: Boolean(task.fileWarnings?.length),
+              expectedFiles: task.pullRequestState === "MERGED" ? [] : task.expectedFiles,
+            }),
             id: task.id, number: task.number, title: task.title, status: task.status, priority: task.priority, position: task.position,
             assigneeId: task.assigneeId, assigneeKind: task.assignee?.kind ?? null, active: isActive(project, item), blockedBy: blockers(task), runCount: runs.length, runLimit,
             next: nextStep(project, item, canWork),

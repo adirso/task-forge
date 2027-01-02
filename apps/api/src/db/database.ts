@@ -1087,6 +1087,14 @@ export const migrations: readonly Migration[] = [
       await db.run("CREATE TABLE IF NOT EXISTS merge_leases (target_key CHAR(64) PRIMARY KEY, holder CHAR(36) NOT NULL, expires_at VARCHAR(32) NOT NULL)", []);
     },
   },
+  {
+    version: "0053_expected_files",
+    async up(db, dialect) {
+      for (const table of ["tasks", "agent_plans"]) {
+        if (!(await hasColumn(db, dialect, table, "expected_files"))) await db.run(`ALTER TABLE ${table} ADD COLUMN expected_files TEXT NULL`, []);
+      }
+    },
+  },
 ];
 
 async function validateMigrationLedger(adapter: Adapter, registry: readonly Migration[]) {
