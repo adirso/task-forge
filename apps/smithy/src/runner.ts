@@ -1,3 +1,4 @@
+import { setupWorktree, cleanupWorktree, type Setup } from "./setup.js";
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { promisify } from "node:util";
@@ -86,6 +87,7 @@ export class SmithyRunner {
     private readonly heartbeatIntervalMs = 30_000,
     private readonly apiUrl = process.env.TASKFORGE_API_URL ?? "http://127.0.0.1:4000",
     private readonly sandboxPolicy: SandboxPolicy = DEFAULT_SANDBOX_POLICY,
+    private readonly setup?: Setup,
   ) { this.store = store; }
 
   async resume() {
@@ -272,6 +274,10 @@ export class SmithyRunner {
       // mapping. Inert updates/statuses must remain harmless no-ops.
       const kind = this.kind({ ...event, task: eventTask }, context.project.agentWorkflow);
       if (!kind) {
+        const repo = context.project.localRepoPath || config.repo;
+        if (repo && this.setup?.cleanup && event.event === "task.status_changed" && task.status === "DONE" && event.task?.status === task.status) {
+          await cleanupWorktree(repo, task.id, this.setup);
+        }
         this.store.markComplete(event.id, "SUCCEEDED");
         return;
       }
@@ -349,6 +355,7 @@ export class SmithyRunner {
       const repo = context.project.localRepoPath || config.repo;
       if (!repo) throw new Error("Project localRepoPath is not configured and no Smithy provider fallback repo is set");
       const cwd = await this.worktree(repo, task.branch ?? event.task?.branch ?? null, task.id);
+      if (this.setup) await setupWorktree(repo, cwd, this.setup, this.sandboxPolicy, controller.signal);
       if (this.cancelled.has(event.id)) {
         await api.request(`/api/tasks/${task.id}/updates`, { method: "POST", body: JSON.stringify({ body: "Smithy run cancelled by operator." }) }).catch(() => undefined);
         this.store.markComplete(event.id, "CANCELLED");

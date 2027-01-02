@@ -118,6 +118,7 @@ export interface SandboxInvocation {
 }
 
 type InvocationOptions = {
+  privateTemp?: boolean;
   platform?: NodeJS.Platform;
   env?: NodeJS.ProcessEnv;
   extraReadPaths?: string[];
@@ -148,8 +149,8 @@ const realPath = (value: string): string => {
 };
 const withRealPaths = (values: string[]) => uniquePaths(values.flatMap((value) => [value, realPath(path.resolve(value))]));
 
-function macProfile(cwd: string, executable: string, policy: SandboxPolicy, extraReadPaths: string[], extraWritePaths: string[], denyWritePaths: string[]) {
-  const writePaths = withRealPaths([cwd, process.env.TMPDIR ?? "/private/tmp", ...policy.writePaths, ...extraWritePaths]);
+function macProfile(cwd: string, executable: string, policy: SandboxPolicy, extraReadPaths: string[], extraWritePaths: string[], denyWritePaths: string[], privateTemp = false) {
+  const writePaths = withRealPaths([cwd, ...(privateTemp ? [] : [process.env.TMPDIR ?? "/private/tmp"]), ...policy.writePaths, ...extraWritePaths]);
   const readPaths = withRealPaths(["/System", "/usr", "/bin", "/sbin", "/Library", "/private/etc", "/private/var/db/timezone", path.dirname(executable), ...writePaths, ...policy.readPaths, ...extraReadPaths]);
   const deniedWrites = withRealPaths(denyWritePaths);
   const network = policy.networkAllow.length === 0
@@ -166,7 +167,7 @@ function macProfile(cwd: string, executable: string, policy: SandboxPolicy, extr
     "(allow sysctl-read)",
     // Providers need preferences, trust, identity, logging, and DNS services;
     // avoid the unrestricted mach-lookup capability.
-    ...["com.apple.cfprefsd.agent", "com.apple.SecurityServer", "com.apple.trustd.agent", "com.apple.system.logger", "com.apple.system.opendirectoryd.libinfo", "com.apple.dnssd.service"].map((service) => `(allow mach-lookup (global-name ${quote(service)}))`),
+    ...[...(privateTemp ? [] : ["com.apple.cfprefsd.agent", "com.apple.SecurityServer"]), "com.apple.trustd.agent", "com.apple.system.logger", "com.apple.system.opendirectoryd.libinfo", "com.apple.dnssd.service"].map((service) => `(allow mach-lookup (global-name ${quote(service)}))`),
     "(allow file-read-metadata)",
     // macOS aborts every process that cannot read the root directory entry; this exposes only its listing.
     "(allow file-read* (literal \"/\"))",
@@ -196,7 +197,7 @@ export async function buildSandboxInvocation(executable: string, args: string[],
   const denyWritePaths = options.denyWritePaths ?? [];
 
   if (backend === "sandbox-exec") {
-    const profile = macProfile(cwd, providerExecutable, policy, extraReadPaths, extraWritePaths, denyWritePaths);
+    const profile = macProfile(cwd, providerExecutable, policy, extraReadPaths, extraWritePaths, denyWritePaths, options.privateTemp);
     // Darwin cannot reliably lower RLIMIT_AS for processes using its shared
     // region. CPU is enforced here; aggregate memory/process limits are
     // enforced by executeCommand's process-group watchdog.
