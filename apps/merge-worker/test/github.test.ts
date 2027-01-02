@@ -65,3 +65,12 @@ for (const [state, expected] of [
   const { client } = fixture();
   assert.equal((await client.evidence(url, { ...pr, ...state })).mergeConflict, expected);
 });
+
+test("verified diff covers both rename paths and rejects incomplete or stale snapshots", async () => {
+  const current = { ...pr, base: { ...pr.base, sha: "b".repeat(40) }, additions: 2, deletions: 1, changed_files: 1 };
+  const file = { filename: "new.ts", previous_filename: "auth/old.ts", status: "renamed", additions: 2, deletions: 1 };
+  const client = new GithubClient("", async input => Response.json(String(input).includes("/files?") ? [file] : current));
+  assert.deepEqual(await client.diff(url, current), { paths: ["new.ts", "auth/old.ts"], files: 1, lines: 3 });
+  await assert.rejects(client.diff(url, { ...current, changed_files: 2 }), /Incomplete/);
+  await assert.rejects(client.diff(url, { ...current, head: { sha: "c".repeat(40) } }), /stale/);
+});

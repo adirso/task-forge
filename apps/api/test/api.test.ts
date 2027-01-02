@@ -2429,6 +2429,32 @@ test("inbox lists approved work until its merge is decided", async () => {
   assert.deepEqual(await f.inbox(f.ownerToken), []);
 });
 
+test("protected paths persist and surface in the owner inbox before agent review", async () => {
+  const f = await inboxFixture("RISK");
+  const reviewPolicy = {
+    requireIndependentReview: false, requiredReviewerCount: 1, allowedReviewerAgentIds: [],
+    protectedPaths: [{ pattern: "**/auth/**", reviewerAgentId: f.inboxAgentId, requireHuman: true }],
+  };
+  await f.call(f.ownerToken, "PATCH", `/projects/${f.project.id}`, { reviewPolicy });
+  const pullRequestUrl = "https://github.com/example/repo/pull/193";
+  const task = await f.createTask("Review login", { status: "IN_REVIEW", pullRequestUrl, pullRequestState: "OPEN" });
+  const token = async (name: string, permissions: string[]) =>
+    (await f.call(f.adminToken, "POST", `/users/${f.inboxAgentId}/tokens`, { name, permissions })).token;
+  const worker = await token("Merge worker", ["task:read", "task:gate:evidence", "task:gate:execute"]);
+  const approver = await token("Gate approver", ["task:gate:approve"]);
+  const headSha = "a".repeat(40);
+  const path = `/tasks/${task.id}/gate`;
+  const diff = { paths: ["auth/login.ts"], files: 1, lines: 10 };
+  assert.equal((await f.call(worker, "GET", path)).requiresDiff, true);
+  await f.call(worker, "PUT", path, { headSha, pullRequestUrl, baseRef: "main", diff,
+    requiredChecks: ["ci"], checks: [{ name: "ci", status: "PASS", headSha }] });
+  assert.deepEqual((await f.call(worker, "GET", path)).gate.risk.matched, diff.paths);
+  assert.ok((await f.inbox(f.ownerToken)).some(item => item.detail?.includes("auth/login.ts")));
+  await f.call(f.ownerToken, "POST", path + "/approve", { headSha });
+  assert.equal((await f.call(approver, "POST", path + "/approve", { headSha })).gate.approvedHeadSha, headSha);
+  await f.call(f.ownerToken, "POST", path + "/merge", { headSha });
+});
+
 test("cancelling a task revokes its pending merge until a person authorizes it again", async () => {
   const f = await inboxFixture("GATEC");
   const pullRequestUrl = "https://github.com/example/repo/pull/134";

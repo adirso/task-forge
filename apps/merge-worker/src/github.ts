@@ -1,6 +1,6 @@
 import { parseDeliveryMonitorPullRequestUrl, type TaskGate } from "@taskforge/contracts";
 
-type PullRequest = { state: string; merged: boolean; draft: boolean; mergeable?: boolean | null; mergeable_state?: string; head: { sha: string }; base: { ref: string } };
+type PullRequest = { changed_files?: number; additions?: number; deletions?: number; state: string; merged: boolean; draft: boolean; mergeable?: boolean | null; mergeable_state?: string; head: { sha: string }; base: { ref: string; sha?: string } };
 type RequiredCheck = { context: string; app_id?: number | null };
 type CheckRun = { name: string; head_sha: string; status: string; conclusion: string | null; app: { id: number }; html_url: string };
 type CommitStatus = { context: string; state: string; target_url: string | null };
@@ -38,6 +38,17 @@ export class GithubClient {
       if (items.length < 100) return all;
     }
     throw new Error("GitHub pagination limit exceeded");
+  }
+  async diff(url: string, pr: PullRequest) {
+    const { repo, number } = this.root(url);
+    const files = await this.pages(`${repo}/pulls/${number}/files`);
+    const current = await this.pullRequest(url);
+    const lines = files.reduce((sum, file) => sum + file.additions + file.deletions, 0);
+    if (current.head.sha !== pr.head.sha || current.base.ref !== pr.base.ref || !pr.base.sha || current.base.sha !== pr.base.sha ||
+        files.length !== pr.changed_files || new Set(files.map(file => file.filename)).size !== files.length ||
+        lines !== (pr.additions ?? NaN) + (pr.deletions ?? NaN)) throw new Error("Incomplete or stale GitHub diff");
+    const paths = files.flatMap(file => file.status === "renamed" ? [file.filename, file.previous_filename] : [file.filename]);
+    return { paths, files: files.length, lines };
   }
   async evidence(url: string, pr: PullRequest): Promise<Pick<TaskGate, "headSha" | "requiredChecks" | "checks"> & { pullRequestUrl: string; baseRef: string; mergeConflict?: boolean }> {
     const { repo } = this.root(url);

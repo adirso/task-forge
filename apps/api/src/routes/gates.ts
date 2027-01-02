@@ -1,6 +1,6 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
-import { agentArtifactTypeSchema } from "@taskforge/contracts";
+import { trustedDiffSchema, agentArtifactTypeSchema } from "@taskforge/contracts";
 import { db } from "../db/database.js";
 import { createUnitOfWork } from "../infrastructure/database.js";
 import { TaskGateApplicationService } from "../application/gate-service.js";
@@ -8,14 +8,14 @@ import { TaskGateApplicationService } from "../application/gate-service.js";
 const service = new TaskGateApplicationService(createUnitOfWork(db));
 const context = (request: { authUser: { id: string; kind: import("@taskforge/contracts").UserKind; role: "ADMIN" | "MEMBER"; name: string; tokenScopes: string[] | null } }) => ({ actor: { userId: request.authUser.id, kind: request.authUser.kind, role: request.authUser.role, name: request.authUser.name, tokenScopes: request.authUser.tokenScopes as import("../application/context.js").TokenScope[] | null } });
 const sha = z.string().regex(/^[0-9a-f]{7,64}$/i);
-const evidence = z.object({ pullRequestUrl: z.string().url().optional(), baseRef: z.string().trim().min(1).max(255).optional(), mergeConflict: z.boolean().optional(), headSha: sha, requiredChecks: z.array(z.string().trim().min(1).max(160)).max(100), requiredArtifactTypes: z.array(agentArtifactTypeSchema).max(9).optional(), checks: z.array(z.object({ name: z.string().trim().min(1).max(160), status: z.enum(["PASS", "FAIL", "PENDING"]), headSha: sha, detailsUrl: z.string().url().nullable().optional() })).max(200) });
+const evidence = z.object({ diff: trustedDiffSchema.optional(), pullRequestUrl: z.string().url().optional(), baseRef: z.string().trim().min(1).max(255).optional(), mergeConflict: z.boolean().optional(), headSha: sha, requiredChecks: z.array(z.string().trim().min(1).max(160)).max(100), requiredArtifactTypes: z.array(agentArtifactTypeSchema).max(9).optional(), checks: z.array(z.object({ name: z.string().trim().min(1).max(160), status: z.enum(["PASS", "FAIL", "PENDING"]), headSha: sha, detailsUrl: z.string().url().nullable().optional() })).max(200) });
 const execution = z.object({ headSha: sha, pullRequestUrl: z.string().url(), baseRef: z.string().min(1).max(255) });
 const result = execution.extend({ status: z.enum(["FAILED", "MERGED"]), error: z.enum(["GITHUB_ERROR", "HEAD_CHANGED", "POLICY_BLOCKED", "CHECKS_NOT_PASSING"]).optional() });
 const head = z.object({ headSha: sha });
 
 export async function gateRoutes(app: FastifyInstance) {
   app.addHook("preHandler", app.authenticate);
-  app.get<{ Params: { taskId: string } }>("/tasks/:taskId/gate", async (request) => ({ gate: await service.get(context(request), request.params.taskId) }));
+  app.get<{ Params: { taskId: string } }>("/tasks/:taskId/gate", async (request) => service.snapshot(context(request), request.params.taskId));
   app.put<{ Params: { taskId: string } }>("/tasks/:taskId/gate", async (request) => ({ gate: await service.record(context(request), request.params.taskId, evidence.parse(request.body)) }));
   app.post<{ Params: { taskId: string } }>("/tasks/:taskId/gate/approve", async (request) => ({ gate: await service.approve(context(request), request.params.taskId, head.parse(request.body).headSha) }));
   app.post<{ Params: { taskId: string } }>("/tasks/:taskId/gate/execute", async (request) => ({ gate: await service.execute(context(request), request.params.taskId, execution.parse(request.body)) }));
