@@ -163,6 +163,10 @@ For private GitHub repositories, use `git@github.com:owner/repo.git` and configu
 
 For agent pushes, sign in with GitHub CLI and set `SMITHY_GIT_PUSH_CREDENTIAL_HELPER='!/path/to/gh auth git-credential'` in Smithy’s `.env` using the absolute path from `command -v gh`. Restart Smithy. The helper must be executable and authenticated from the sandbox. Keep tokens out of the setting because the command is stored in local Git config. Smithy sets an HTTPS push URL for GitHub SSH clones and a host-specific helper for HTTPS access. HTTPS origins keep their push URL. Existing managed clones are updated on next use. The sandbox needs no access to `~/.ssh`, keeping private keys on the host.
 
+The task’s Agents panel shows how long the provider has been quiet. Smithy counts nonblank standard output and item starts, updates and completions, ignoring lease renewals, diagnostic stderr, usage reports and keepalives. Set `inactivityMs` on a provider in `SMITHY_PROVIDERS` to choose a limit in milliseconds. Zero disables it. Streaming `codex exec --json` commands default to 10 minutes. While a streamed command is running, the inactivity timer pauses until completion. The runtime limit still applies. Other commands default to disabled so providers can return a single final JSON result.
+
+Smithy warns in the run log at 80% of the limit. New activity resets the timer. For Codex JSON events, four consecutive identical command results or failures trigger a warning and six stop the attempt. Both limits use the usual failure, retry and escalation rules.
+
 Run Smithy on the same machine as TaskForge. Webhooks then stay on `127.0.0.1`, with nothing exposed to your network.
 
 1. Check that TaskForge's `.env` has this line, then restart TaskForge:
