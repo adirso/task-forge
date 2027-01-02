@@ -186,7 +186,12 @@ test("project lessons collect findings, failed checks and failed runs and requir
   const endpoint = url + "/lessons/" + lessons[0].id;
   const decision = { text: "Run checks", status: "APPROVED", taskType: null, path: null, role: null };
   assert.equal((await call(await issue(ownerId, null), "PATCH", endpoint, decision)).statusCode, 403);
-  await ok(jwt, "PATCH", endpoint, decision);
+  const run = await db.prepare("SELECT id, task_id FROM agent_runs WHERE project_id = ? LIMIT 1").get(project);
+  assert.ok(run);
+  await db.prepare("INSERT INTO agent_context_packs (id, run_id, task_id, project_id, version, fingerprint, content, refresh_reason, created_by_id, created_at) VALUES (?, ?, ?, ?, 1, ?, ?, 'INITIAL', ?, ?)")
+    .run(randomUUID(), run.id, run.task_id, project, "b".repeat(64), JSON.stringify({ lessons: [{ id: lessons[0].id, text: decision.text }] }), ownerId, now);
+  const reviewed = await ok(jwt, "PATCH", endpoint, decision);
+  assert.equal(reviewed.lessons.find((item: { id: string }) => item.id === lessons[0].id).uses, 1);
   await ok(jwt, "PATCH", endpoint, { ...decision, status: "REJECTED" });
   assert.equal((await call(jwt, "PATCH", endpoint, decision)).statusCode, 404);
   assert.deepEqual((await ok(jwt, "GET", "/projects/" + projectId + "/lessons")).lessons, []);

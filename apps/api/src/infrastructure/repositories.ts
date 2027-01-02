@@ -1223,7 +1223,7 @@ function createLessons(db: DatabasePort): RepositorySet["lessons"] {
       const signals = rows.map(row => ({ task: text(row.task_id), summary: text(row.summary), at: text(row.observed_at) }));
       const gates = await db.prepare("SELECT g.task_id, g.checks_json, g.updated_at FROM task_gate_evidence g JOIN tasks t ON t.id=g.task_id WHERE t.project_id=?").all(project);
       for (const gate of gates) {
-        for (const check of JSON.parse(text(gate.checks_json))) {
+        for (const check of Array.isArray(gate.checks_json) ? gate.checks_json : JSON.parse(text(gate.checks_json))) {
           if (check.status === "FAIL") signals.push({ task: text(gate.task_id), summary: check.name, at: text(gate.updated_at) });
         }
       }
@@ -1232,7 +1232,7 @@ function createLessons(db: DatabasePort): RepositorySet["lessons"] {
     async usage(project) {
       const rows = await db.prepare("SELECT run_id, task_id, created_at, content FROM agent_context_packs WHERE project_id = ? AND content LIKE ?").all(project, '%"lessons":%');
       return rows.map(row => ({ run: text(row.run_id), task: text(row.task_id), at: text(row.created_at),
-        ids: (JSON.parse(text(row.content)).lessons ?? []).map((lesson: { id: string }) => lesson.id) }));
+        ids: ((typeof row.content === "string" ? JSON.parse(row.content) : row.content).lessons ?? []).map((lesson: { id: string }) => lesson.id) }));
     },
   };
 }
