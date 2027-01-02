@@ -1,3 +1,4 @@
+import { runnerTool, verificationPolicy } from "./verification.js";
 import { createHash, randomUUID } from "node:crypto";
 import type { AgentArtifactCreate, AgentArtifactMetadata } from "@taskforge/contracts";
 import { ForbiddenError, NotFoundError, ValidationError } from "./errors.js";
@@ -50,6 +51,18 @@ export class AgentArtifactApplicationService {
       const operator = context.actor.kind === "HUMAN" && (context.actor.role === "ADMIN" || context.actor.userId === project.ownerId);
       if (!currentAgent && !operator) throw new ForbiddenError("Only the current run lease owner, project owner, or administrator can record run artifacts");
       if (currentAgent && context.actor.tokenScopes && !context.actor.tokenScopes.includes("task:artifact")) throw new ForbiddenError("The agent credential cannot record run artifacts");
+      let runnerPolicy: string | undefined;
+      if (input.type === "TOOL_OUTCOME" && input.metadata.tool === runnerTool) {
+        if (!currentAgent || context.actor.credentialRunId || (context.actor.tokenScopes && !context.actor.tokenScopes.includes("task:run"))
+          || !["IMPLEMENTATION", "FIX"].includes(run.kind)) {
+          throw new ForbiddenError("Only the runner may submit verification");
+        }
+        const handoff = await repositories.handoffs.findByRun(runId);
+        runnerPolicy = verificationPolicy(run.projectId)?.digest;
+        if (!runnerPolicy || input.name !== runnerPolicy || handoff?.status !== "PUBLISHED" || handoff.headSha !== input.headSha) {
+          throw new ValidationError("Stale runner policy or publication");
+        }
+      }
       validateMedia(input);
       const content = decode(input);
       const contentHash = createHash("sha256").update(content).digest("hex");
@@ -57,7 +70,7 @@ export class AgentArtifactApplicationService {
       const duplicate = await repositories.artifacts.findDuplicate(runId, input.type, input.headSha, contentHash);
       if (duplicate) return { artifact: duplicate, created: false };
       if (await repositories.artifacts.countForRun(runId) >= MAX_AGENT_ARTIFACTS_PER_RUN) throw new ValidationError(`Agent runs retain at most ${MAX_AGENT_ARTIFACTS_PER_RUN} artifacts`);
-      const artifact: AgentArtifactEntity = { id: this.newId(), runId, taskId: task.id, projectId: task.projectId, headSha: input.headSha.toLowerCase(), type: input.type, name: redactArtifactText(input.name), mediaType: input.mediaType.toLowerCase(), size: content.length, contentHash, metadata: redactMetadata(input.metadata) as AgentArtifactMetadata, content, createdById: context.actor.userId, createdAt: this.now() };
+      const artifact: AgentArtifactEntity = { id: this.newId(), runId, taskId: task.id, projectId: task.projectId, headSha: input.headSha.toLowerCase(), type: input.type, name: runnerPolicy ? runnerTool : redactArtifactText(input.name), mediaType: input.mediaType.toLowerCase(), size: content.length, contentHash, metadata: redactMetadata(runnerPolicy ? { ...input.metadata, runnerPolicy } : input.metadata) as AgentArtifactMetadata, content, createdById: context.actor.userId, createdAt: this.now() };
       const saved = await repositories.artifacts.create(artifact);
       const created = saved.id === artifact.id;
       if (created) await repositories.activity.record({ projectId: task.projectId, taskId: task.id, actorId: context.actor.userId, action: "agent_artifact.recorded", metadata: { artifactId: saved.id, runId, headSha: saved.headSha, type: saved.type, contentHash: saved.contentHash, size: saved.size } });

@@ -1,3 +1,5 @@
+import { requireVerification, verificationPolicy, verdict } from "./verification.js";
+import { repairVerification } from "./repair.js";
 import { mergeBase } from "./merge-target.js";
 import { createHash, randomUUID } from "node:crypto";
 import type { AgentRunDefer, AgentRunIntervention, RepairKind } from "@taskforge/contracts";
@@ -98,6 +100,7 @@ export class AgentRunApplicationService {
       if (context.actor.kind !== "AGENT") throw new ForbiddenError("Only agents can claim agent runs");
       const task = await r.tasks.findById(run.taskId);
       if (!task) throw new NotFoundError("Task");
+      if (run.kind === "REVIEW" || run.kind === "RE_REVIEW") await requireVerification(r, task, project, undefined, undefined, true);
       const { userId } = context.actor;
       if (isWaiting(run)) throw new ConflictError(`Agent run waits for ${waitsForRepair(run) ? "its automatic repair" : "a provider limit"} until ${run.retryAt}`);
       if (run.movedFromAgentId === userId && run.assignedAgentId !== userId) throw new ConflictError("Agent run moved to another agent because of a provider limit");
@@ -113,7 +116,7 @@ export class AgentRunApplicationService {
       const claimed = await r.runs.claim(runId, userId, now, new Date(Date.parse(now) + Math.max(5_000, Math.min(15 * 60_000, leaseMs))).toISOString());
       if (!claimed) throw new ValidationError("Agent run is already leased or no longer runnable");
       const targetBase = await mergeBase(r, project, task, run.kind === "IMPLEMENTATION" || run.kind === "FIX");
-      return { run: { ...(await r.runs.findById(runId))!, targetBase } };
+      return { run: { ...(await r.runs.findById(runId))!, targetBase, verification: verificationPolicy(run.projectId) } };
     });
     // Thrown only now, because an error inside the transaction would undo the wait.
     if (result.parked) throw new ConflictError(result.parked.retryAt ? `Agent run waits for a provider limit until ${result.parked.retryAt}` : "Agent run did not start because of a provider limit");
@@ -175,11 +178,26 @@ export class AgentRunApplicationService {
     });
   }
 
-  async complete(context: RequestContext, runId: string, controlVersion: number, status: "SUCCEEDED" | "FAILED", error?: string | null) { return this.unitOfWork.run(async (r) => { await r.runs.expire(this.now()); const run = await r.runs.findById(runId); if (!run) throw new NotFoundError("Agent run"); await this.authorize(r, context, run.projectId); const now = this.now(); if (run.kind === "PLAN" && status === "SUCCEEDED" && !(await r.plans.listForTask(run.taskId)).some(plan => plan.sourceRunId === run.id)) {
+  async complete(context: RequestContext, runId: string, controlVersion: number, status: "SUCCEEDED" | "FAILED", error?: string | null) { return this.unitOfWork.run(async (r) => { await r.runs.expire(this.now()); const run = await r.runs.findById(runId); if (!run) throw new NotFoundError("Agent run"); const project = await this.authorize(r, context, run.projectId); const now = this.now(); if (run.kind === "PLAN" && status === "SUCCEEDED" && !(await r.plans.listForTask(run.taskId)).some(plan => plan.sourceRunId === run.id)) {
       status = "FAILED";
       error = "Planning ended without submitting a plan";
     }
-    if (!(await r.runs.complete(runId, context.actor.userId, controlVersion, status, now, error ?? null))) { const current = await r.runs.findById(runId); if (current && (current.controlVersion !== controlVersion || current.controlState !== "ACTIVE")) throw new ConflictError("Agent run control decision superseded this worker"); throw new ValidationError("Agent run lease is stale"); } await r.tokens.revokeRunCredential(runId, now); return r.runs.findById(runId); }); }
+    const policy = verificationPolicy(run.projectId);
+    const published = policy && ["IMPLEMENTATION", "FIX"].includes(run.kind) ? await r.handoffs.findByRun(runId) : null;
+    const head = published?.status === "PUBLISHED" && published.headSha;
+    const result = head && policy ? await verdict(r, runId, head, policy.digest) : null;
+    if (head && result !== "PASS") {
+      status = "FAILED";
+      error = result === "FAIL" ? "Runner verification failed" : "Runner verification missing";
+    }
+    if (!(await r.runs.complete(runId, context.actor.userId, controlVersion, status, now, error ?? null))) { const current = await r.runs.findById(runId); if (current && (current.controlVersion !== controlVersion || current.controlState !== "ACTIVE")) throw new ConflictError("Agent run control decision superseded this worker"); throw new ValidationError("Agent run lease is stale"); } await r.tokens.revokeRunCredential(runId, now);
+    if (head && result === "FAIL") {
+      const task = await r.tasks.findById(run.taskId);
+      if (task && (await r.handoffs.latestPublished(task.id))?.runId === runId) {
+        await repairVerification(r, context, project, task, runId, head, now);
+      }
+    }
+    return r.runs.findById(runId); }); }
 
   async intervene(context: RequestContext, runId: string, requestId: string, input: AgentRunIntervention) {
     return this.unitOfWork.run(async (r) => {

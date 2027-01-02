@@ -11,6 +11,7 @@ import { AutomationEngine, AutomationFailureError } from "./automation-service.j
 import { acceptsTask, byWorkload, normalizeRepository } from "./agent-eligibility.js";
 import { decideFixEscalation, recordFixEscalation } from "./fix-escalation.js";
 import { createFixRun } from "./run-service.js";
+import { requireVerification } from "./verification.js";
 import { assertHandoffProof, assertVisualProofForTask, withVisualProofRequest } from "./visual-proof.js";
 import { managedHandOverRole, recordHandOver } from "./managed-hand-over.js";
 import { revokeMergeOnCancellation } from "./merge-authorization.js";
@@ -45,6 +46,7 @@ export class TaskApplicationService implements TaskService {
       if (task.criteria?.length && [project.agentWorkflow?.approved ?? "APPROVED", project.agentWorkflow?.reviewHandoff ?? "READY_FOR_REVIEW", project.agentWorkflow?.reReview ?? "RE_REVIEW"].includes(task.status)) {
         throw new ValidationError("Create the task before submitting criteria for review");
       }
+      await requireVerification(repositories, task, project);
       await repositories.tasks.create(task);
       await this.replaceMetadata(repositories, task, normalized.tags, normalized.dependencyIds, now);
       await repositories.activity.record({ projectId: task.projectId, taskId: task.id, actorId: context.actor.userId, action: "task.created", metadata: { title: task.title } });
@@ -55,6 +57,7 @@ export class TaskApplicationService implements TaskService {
       }
       if (task.assigneeId && task.assigneeId !== context.actor.userId) await this.notify(repositories, task.assigneeId, task, context, "TASK_ASSIGNED", "Task assigned to you");
       const automated = await this.automationEngine.apply(repositories, context, null, task, "TASK_CREATED");
+      if (automated.status !== task.status) await requireVerification(repositories, automated, project);
       if (automated.criteria?.length && automated.status !== task.status) {
         const flow = project.agentWorkflow ?? DEFAULT_AGENT_WORKFLOW;
         if ([flow.reviewHandoff, flow.reReview, flow.approved].includes(automated.status)) await assertCriteria(repositories, automated, automated.status === flow.approved);
@@ -130,6 +133,7 @@ export class TaskApplicationService implements TaskService {
       }
       if (automated.status !== existing.status) {
         const project = await repositories.projects.findById(existing.projectId);
+        if (project) await requireVerification(repositories, automated, project);
         const approvedStatus = project?.agentWorkflow?.approved ?? "APPROVED";
         if (project?.reviewPolicy && requiresDiff(project.reviewPolicy) && [approvedStatus, "APPROVED", "DONE"].includes(automated.status)) {
           const url = automated.pullRequestUrl;
@@ -312,6 +316,7 @@ export class TaskApplicationService implements TaskService {
     const shown = { ...existing, ...input };
     if (shown.branch !== handoff.branch || shown.pullRequestUrl !== handoff.pullRequestUrl || !shown.pullRequestTitle?.trim() || !shown.pullRequestState) throw new ValidationError(`Review handoff requires the task to show the branch and pull request URL, title, and state from the run's handoff. Save it again with PUT /api/runs/${run.id}/handoff, and do not change those fields in this request.`);
     await assertCriteria(repositories, existing, false, handoff.headSha);
+    await requireVerification(repositories, existing, project, handoff.headSha, run.id);
     await assertHandoffProof(repositories, run.id, handoff.headSha);
   }
 

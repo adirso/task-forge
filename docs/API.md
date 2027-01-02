@@ -256,3 +256,23 @@ The optional [Merge Worker](../apps/merge-worker/README.md) records GitHub CI ev
 `POST /tasks/:taskId/gate/execute` accepts `{ headSha, pullRequestUrl, baseRef }` and revalidates authorization, review policy, findings, artifacts, and passing checks. `POST /tasks/:taskId/gate/result` accepts that binding plus `status: FAILED | MERGED`, with optional `error: GITHUB_ERROR | HEAD_CHANGED | POLICY_BLOCKED | CHECKS_NOT_PASSING`. Both require an AGENT token explicitly scoped with `task:gate:execute`. Only a trusted worker's confirmed GitHub result changes PR state to MERGED. Failed execution is retryable through human merge authorization in the task UI. Moving a task to CANCELLED revokes a pending authorization; `gate/merge` and `gate/execute` return a validation error while the task is cancelled, and new evidence does not reopen it.
 
 `PUT /tasks/:taskId/gate` also accepts `mergeConflict: true | false`; leave it out while GitHub has not decided. With `pullRequestUrl`, failed required checks or a conflict can start an [automatic repair](AGENT_DELIVERY.md#automatic-recovery). The gate's `repair` field shows `mergeConflict`, the repairs in a row under `attempts.CHECKS` and `attempts.CONFLICT`, and `latest`: `STARTED` with the repair's `runId` (until the repair is due, that run is `PENDING` with `retryAt`), or `STOPPED` with the reason a person is needed.
+
+### Required runner verification
+
+Set `TASKFORGE_VERIFICATION` on the API to a JSON object keyed by immutable project ID.
+For example, `{"<project-id>":["npm run typecheck","npm test"]}` requires both commands.
+Omit a project to disable verification. Restart all API instances with the same settings.
+Use credential-free commands and pin the actual checks in trusted tools if project scripts
+could be modified by the branch. Smithy parses each command as an executable and arguments.
+
+The runner needs artifact access and a configured origin with a local tracking ref for
+the target branch. On publication it checks the remote SHA, creates a detached worktree,
+and runs the commands with networking disabled and a private home. Compatible
+`SMITHY_WORKTREE_SETUP.copyIgnored` dependencies and setup library read grants apply.
+Include any required offline installation in the verification commands.
+
+Poll `GET /api/runs/:id/artifacts` before handoff. Only a `TOOL_OUTCOME` with the
+server-added `metadata.runnerPolicy` for the current commands and published SHA counts.
+The summary reports failed command numbers and heuristic warnings about weakened tests
+or rules. Command output is discarded. Failures enter the existing checks repair flow
+when the run completes. Changing commands or publishing a new SHA requires fresh proof.

@@ -46,10 +46,10 @@ function describeProblem(gate: TaskGateEntity, repair: GateRepair): { kind: Repa
  * Send a pull request that fails its checks or conflicts with its target back to the agent that wrote it.
  * Every new report calls this again, so it only acts while the task waits for review or merging and nobody is working on it.
  */
-export async function repairPullRequest(r: RepositorySet, context: RequestContext, project: ProjectEntity, task: TaskEntity, gate: TaskGateEntity, now: string, feedback?: ReviewFeedback[], newId: () => string = randomUUID): Promise<TaskGateEntity> {
+export async function repairPullRequest(r: RepositorySet, context: RequestContext, project: ProjectEntity, task: TaskEntity, gate: TaskGateEntity, now: string, feedback?: ReviewFeedback[], newId: () => string = randomUUID, verification = false): Promise<TaskGateEntity> {
   const repair = gate.repair;
   if (!repair || task.pullRequestState === "CLOSED" || project.archivedAt || task.pullRequestState === "MERGED" || gate.delivery?.status === "MERGED") return gate;
-  const checks = describeProblem(gate, repair);
+  const checks = verification ? { kind: "CHECKS" as const, reason: "Runner verification failed on " + gate.headSha + ". See the verified by runner artifact." } : describeProblem(gate, repair);
   // Only an explicit snapshot can withdraw feedback. Evidence-only reports omit it.
   if (feedback) {
     const active = new Set(feedback.map(item => reviewFindingId(task, item)));
@@ -66,7 +66,9 @@ export async function repairPullRequest(r: RepositorySet, context: RequestContex
   }
   if (!feedback?.length && !checks) return gate;
   const { reviewHandoff, reviewStart, reReview, approved, fixNeeded } = project.agentWorkflow ?? DEFAULT_AGENT_WORKFLOW;
-  if (![reviewHandoff, reviewStart, reReview, approved].includes(task.status)) return gate;
+  const flow = project.agentWorkflow ?? DEFAULT_AGENT_WORKFLOW;
+  const eligible = verification ? [flow.implementationStart, flow.fixStart] : [reviewHandoff, reviewStart, reReview, approved];
+  if (!eligible.includes(task.status)) return gate;
   const runs = (await r.runs.listForTask(task.id)).filter(run => run.kind !== "PLAN");
   if (runs.some((run) => run.status === "PENDING" || run.status === "RUNNING")) return gate;
   // A person who has the task decides for themselves.
@@ -149,4 +151,18 @@ async function findObstacle(r: RepositorySet, project: ProjectEntity, task: Task
 export function reviewFindingId(task: TaskEntity, item: Pick<ReviewFeedback, "sourceId">) {
   const hash = createHash("sha256").update(JSON.stringify([task.id, task.pullRequestUrl, item.sourceId])).digest("hex");
   return `${hash.slice(0,8)}-${hash.slice(8,12)}-8${hash.slice(13,16)}-a${hash.slice(17,20)}-${hash.slice(20,32)}`;
+}
+
+export async function repairVerification(r: RepositorySet, context: RequestContext, project: ProjectEntity,
+  task: TaskEntity, runId: string, headSha: string, now: string) {
+  const previous = await r.gates.findByTask(task.id);
+  const gate: TaskGateEntity = {
+    taskId: task.id, headSha, requiredChecks: [], requiredArtifactTypes: [], checks: [],
+    approvals: [], approvedHeadSha: null, approvedById: null, approvedAt: null,
+    mergedHeadSha: null, mergedById: null, mergedAt: null, updatedAt: now,
+    ...(previous?.headSha === headSha ? previous : {}),
+    implementationRunId: runId, implementationAgentId: context.actor.userId,
+    repair: previous?.repair ?? structuredClone(NONE),
+  };
+  await repairPullRequest(r, context, project, task, gate, now, undefined, randomUUID, true);
 }
