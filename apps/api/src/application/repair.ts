@@ -57,10 +57,10 @@ export async function repairPullRequest(r: RepositorySet, context: RequestContex
   if (runs.some((run) => run.status === "PENDING" || run.status === "RUNNING")) return gate;
   // A person who has the task decides for themselves.
   const assignee = task.assigneeId ? await r.users.findById(task.assigneeId) : null;
-  if (assignee?.kind === "HUMAN") return gate;
   const implementerId = gate.implementationAgentId ?? runs.find((run) => run.executedById && ["IMPLEMENTATION", "FIX"].includes(run.kind))?.executedById;
   const implementer = implementerId ? await r.users.findById(implementerId) : null;
-  if (implementer?.kind !== "AGENT") return gate;
+  // Manual findings use normal disposition rules. FIX_NEEDED requires a published agent fix.
+  const manual = assignee?.kind === "HUMAN" || implementer?.kind !== "AGENT";
 
   // Gate recording locks the task. Stable IDs survive retries, dispositions and head changes.
   let added = 0;
@@ -71,13 +71,15 @@ export async function repairPullRequest(r: RepositorySet, context: RequestContex
       id, taskId: task.id, authorId: context.actor.userId, runId: gate.implementationRunId,
       title: "GitHub change request", severity: "P2", body: redact(item.body.replace(/\b(?:github_pat_[\w]+|Bearer\s+[^\s,;]+)/gi, "[REDACTED]")),
       filePath: item.filePath ? redact(item.filePath) : null, lineNumber: item.lineNumber,
-      disposition: "FIX_NEEDED", dispositionById: context.actor.userId, dispositionReason: "Changes requested on the pull request",
+      disposition: manual ? "OPEN" : "FIX_NEEDED", dispositionById: manual ? null : context.actor.userId,
+      dispositionReason: manual ? null : "Changes requested on the pull request",
       decisionOwnerId: null, dueAt: null, createdAt: now, updatedAt: now,
     });
     await r.activity.record({ projectId: project.id, taskId: task.id, actorId: context.actor.userId,
       action: "task.finding_created", metadata: { findingId: id, severity: "P2" } });
     added++;
   }
+  if (manual) return gate;
   const problem = added ? { kind: "REVIEW" as const, reason: `GitHub reviewers requested changes on ${gate.headSha}. Address the ${added} new findings. ${checks?.reason ?? ""}`.trim() } : checks;
   if (!problem) return gate;
   const { kind, reason } = problem;

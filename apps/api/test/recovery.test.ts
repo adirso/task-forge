@@ -529,3 +529,19 @@ test("a change request during a checks fix survives the push and schedules one r
   const { findings } = await call("GET", `/tasks/${task.id}/findings`);
   assert.deepEqual(findings.map((f: any) => [f.filePath, f.lineNumber]), [["src/index.ts", null]]);
 });
+
+test("a person can resolve GitHub feedback without an agent fix handoff", async () => {
+  const { task, smithy } = await authorizedTask(async () => succeed);
+  await call("PATCH", `/tasks/${task.id}`, { assigneeId: ownerId });
+  const feedback = [{ sourceId: "manual", body: "Update exports", filePath: "src/index.ts", lineNumber: 3 }];
+  const payload = { ...evidence(sha("a"), "PASS"), feedback };
+  for (let poll = 0; poll < 3; poll++) assert.equal((await report(task.id, payload)).gate.feedbackHandled, false);
+  const { findings } = await call("GET", `/tasks/${task.id}/findings`);
+  assert.equal(findings.length, 1);
+  assert.equal(findings[0].disposition, "OPEN");
+  await call("POST", `/findings/${findings[0].id}/disposition`, { disposition: "ACCEPTED", reason: "Verified exports" }, owner);
+  assert.equal((await report(task.id, payload)).gate.feedbackHandled, true);
+  assert.equal((await getTask(task.id)).status, "APPROVED");
+  assert.equal((await getRuns(task.id)).length, 1);
+  smithy.stop();
+});
