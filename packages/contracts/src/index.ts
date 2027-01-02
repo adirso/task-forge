@@ -327,14 +327,29 @@ export function captureStage(artifact: Pick<AgentArtifact, "name" | "metadata">)
 }
 
 export const agentPlanStatusSchema = z.enum(["PROPOSED", "APPROVED", "REJECTED"]);
-const expectedFilesSchema = z.array(z.string().trim().min(1).max(300)
-  .refine(path => !/[:\\\x00-\x1f]/.test(path) && path.split("/").every(part => part && part !== "." && part !== ".."), "Use repository-relative paths with forward slashes")).max(100).optional();
+const expectedFileSchema = z.string().trim()
+  .transform(path => path.replace(/^(?:[.]\/)+/, "").replace(/\/$/, ""))
+  .pipe(z.string().min(1).max(300))
+  .refine(path => !/[:\\\x00-\x1f]/.test(path) && path.split("/").every(part => part && part !== "." && part !== ".."), "Use repository-relative paths with forward slashes");
+const expectedFilesSchema = z.array(expectedFileSchema).max(100).optional();
+
+// A provider's advisory scope should never invalidate an otherwise usable plan.
+const plannedFilesSchema = z.unknown().transform(value => {
+  if (!Array.isArray(value)) return undefined;
+  const files: string[] = [];
+  for (const entry of value) {
+    const parsed = expectedFileSchema.safeParse(entry);
+    if (parsed.success) files.push(parsed.data);
+    if (files.length === 100) break;
+  }
+  return files.length ? files : undefined;
+}).optional();
 
 export const agentPlanItemSchema = z.object({
   key: z.string().trim().regex(/^[A-Za-z0-9_-]{1,64}$/, "Item keys may contain letters, numbers, underscores, and hyphens"),
   title: z.string().trim().min(1).max(240),
   description: z.string().trim().max(10_000).default(""),
-  expectedFiles: expectedFilesSchema,
+  expectedFiles: plannedFilesSchema,
   definitionOfDone: z.string().trim().max(10_000).default(""),
   priority: taskPrioritySchema.default("MEDIUM"),
   type: taskTypeSchema.default("FEATURE"),
@@ -347,7 +362,7 @@ export const agentPlanProposalSchema = z.object({
   sourceRunId: z.string().uuid(),
   summary: z.string().trim().min(1).max(10_000),
   risks: z.array(z.string().trim().min(1).max(1000)).max(50).default([]),
-  expectedFiles: expectedFilesSchema,
+  expectedFiles: plannedFilesSchema,
   acceptanceEvidence: z.array(z.string().trim().min(1).max(1000)).max(50).default([]),
   requiresApproval: z.boolean().default(true),
   items: z.array(agentPlanItemSchema).max(50).default([]),

@@ -21,8 +21,16 @@ function intersect(a: string[], b: string[], star: string, matches: (x: string, 
 
 export function overlaps(a: string, b: string) {
   if (a === b) return true;
-  if (!/[*?]/.test(a + b)) return false;
-  return intersect(a.split("/"), b.split("/"), "**", (x, y) =>
+  const literalA = !/[*?]/.test(a);
+  const literalB = !/[*?]/.test(b);
+  if (literalA && literalB) return a.startsWith(b + "/") || b.startsWith(a + "/");
+
+  // Literal paths also cover descendants. Explicit patterns keep their own depth.
+  const left = a.split("/");
+  const right = b.split("/");
+  if (literalA) left.push("**");
+  if (literalB) right.push("**");
+  return intersect(left, right, "**", (x, y) =>
     x === y || intersect([...x], [...y], "*", (l, r) => l === r || l === "?" || r === "?"));
 }
 
@@ -30,7 +38,9 @@ export function sharedPaths(left: string[], right: string[]) {
   const shared = new Set<string>();
   for (const a of left) for (const b of right) {
     if (!overlaps(a, b)) continue;
-    if (a === b || !/[*?]/.test(a)) shared.add(a);
+    if (a === b || a.startsWith(b + "/")) shared.add(a);
+    else if (b.startsWith(a + "/")) shared.add(b);
+    else if (!/[*?]/.test(a)) shared.add(a);
     else if (!/[*?]/.test(b)) shared.add(b);
     else shared.add([a, b].sort().join(" ∩ "));
     if (shared.size >= 10) return [...shared];

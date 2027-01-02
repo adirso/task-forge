@@ -119,7 +119,7 @@ test("an unavailable agent causes one alert after 15 minutes, and work continues
 
 test("file conflicts defer once, including overlaps within a dispatch batch", () => {
   const first = task({ fileConflict: true });
-  const second = task({ expectedFiles: ["src/**"] });
+  const second = task({ expectedFiles: ["src"] });
   const third = task({ expectedFiles: ["src/main.ts"] });
   const fourth = task({ expectedFiles: ["README.md"] });
   const state = snapshot([first, second, third, fourth]);
