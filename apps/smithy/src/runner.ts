@@ -57,7 +57,7 @@ export function planningPolicy(policy: SandboxPolicy): SandboxPolicy {
 }
 
 export async function preparePlanningLogin(cmd: string, allowed: string[], home: string, env: NodeJS.ProcessEnv, source = homedir(),
-  { codexHome = process.env.CODEX_HOME, writePaths = [] }: { codexHome?: string; writePaths?: string[] } = {}) {
+  { codexHome = process.env.CODEX_HOME, writePaths = [], filtered = false }: { filtered?: boolean; codexHome?: string; writePaths?: string[] } = {}) {
   const provider = path.basename(providerExecutable(cmd));
   if (!["claude", "codex", "cursor-agent"].includes(provider)) {
     throw new Error("Planning could not identify the provider from the command; supported: claude, codex, cursor-agent");
@@ -90,7 +90,11 @@ export async function preparePlanningLogin(cmd: string, allowed: string[], home:
     env.CODEX_HOME = path.join(home, ".codex");
     mkdirSync(env.CODEX_HOME, { recursive: true, mode: 0o700 });
     const auth = readLogin("auth.json", path.resolve(codexHome || path.join(source, ".codex")), [...allowed, ...writePaths]);
-    if (auth?.OPENAI_API_KEY) stage(".codex/auth.json", { OPENAI_API_KEY: auth.OPENAI_API_KEY });
+    if (filtered) {
+      // Do not stage a reusable key or a ChatGPT session in the disposable home.
+      env.CODEX_API_KEY ??= env.OPENAI_API_KEY ?? auth?.OPENAI_API_KEY;
+      if (!env.CODEX_API_KEY) throw new Error("Filtered Codex planning requires an API key and the @openai preset.");
+    } else if (auth?.OPENAI_API_KEY) stage(".codex/auth.json", { OPENAI_API_KEY: auth.OPENAI_API_KEY });
     else if (auth?.tokens) {
       const { access_token, id_token, account_id } = auth.tokens;
       const refreshed = Date.parse(auth.last_refresh);
@@ -579,7 +583,7 @@ export class SmithyRunner {
         try {
           policy.privateHome = home;
           const command = await preparePlanningLogin(cmd, this.sandboxPolicy.readPaths, home, env, homedir(),
-            { writePaths: this.sandboxPolicy.writePaths });
+            { writePaths: this.sandboxPolicy.writePaths, filtered: policy.networkAllow.length > 0 && policy.networkAllow[0] !== "*" });
           result = await execute(command);
         } finally { rmSync(home, { recursive: true, force: true }); }
       } else result = await execute();
