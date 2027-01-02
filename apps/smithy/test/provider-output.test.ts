@@ -78,11 +78,15 @@ test("agent logs show readable text for JSON output, even when a line arrives in
   const text = `${lines(claude)}\n`;
   assert.deepEqual(format([text.slice(0, 40), text.slice(40)]), ["Done"]);
   assert.deepEqual(format([lines(claude)]), ["Done"]);
-  assert.deepEqual(format([`${lines(...codex)}\n`]), ["Running tests", "Ran npm test (exit 0)"]);
+  assert.deepEqual(format([`${lines(...codex)}\n`]), ["Running tests", "Provider item activity", "Command in progress", "Ran npm test (exit 0)", "Provider item activity"]);
   assert.deepEqual(format([lines({ type: "turn.failed", error: { message: "Usage limit reached" } })]), ["Usage limit reached"]);
 });
 
 test("agent logs keep plain output and unknown JSON as they were", () => {
   assert.deepEqual(format(["first\nsecond\n", "partial"]), ["first\nsecond\n", "partial"]);
   assert.deepEqual(format(['{"custom":true}\n']), ['{"custom":true}\n']);
+});
+
+test("usage and keepalive events produce no activity markers", () => {
+  assert.deepEqual(format([lines({ type: "usage" }, { type: "result", usage: {} }, { type: "turn.completed", usage: {} }, { type: "ping" })]), []);
 });

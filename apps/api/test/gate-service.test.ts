@@ -207,3 +207,37 @@ test("wrong PR base reports the expected target once across sweeps", async () =>
   assert.equal(updates.length, 1);
   assert.match(updates[0].body, /Retarget the pull request to main/);
 });
+
+test("verified paths require human and additional reviewers even when omitted by the agent", async () => {
+  const policy = { ...project.reviewPolicy, protectedPaths: [{ pattern: "**/*auth*", requireHuman: true, additionalReviewers: 1 }] };
+  const { service, artifacts } = setup(policy);
+  const ci = { actor: { ...worker.actor, tokenScopes: ["task:gate:execute", "task:gate:evidence"] } };
+  const diff = { paths: ["src/AuthService.ts"], files: 1, lines: 9 };
+  artifacts.push({ type: "CHANGED_FILES", headSha: binding.headSha, metadata: { files: ["README.md"] } });
+  await service.record(human, task.id, evidence);
+  await assert.rejects(service.approve(codex, task.id, binding.headSha), /verified GitHub/);
+  await assert.rejects(service.record(human, task.id, { ...evidence, diff }), /dedicated/);
+  await service.record(ci, task.id, { ...evidence, diff });
+  assert.deepEqual((await service.snapshot(human, task.id)).gate?.risk.matched, diff.paths);
+  await assert.rejects(service.approve(codex, task.id, binding.headSha), /human approval/);
+  await service.approve(human, task.id, binding.headSha);
+  await service.record(ci, task.id, { ...evidence, diff });
+  assert.equal((await service.approve(codex, task.id, binding.headSha)).approvedHeadSha, null);
+  await assert.rejects(service.merge(human, task.id, binding.headSha), /Codex approval/);
+  await service.approve({ actor: { ...codex.actor, userId: "second" } }, task.id, binding.headSha);
+  await service.merge(human, task.id, binding.headSha);
+  await service.record(ci, task.id, { ...evidence, diff: { ...diff, lines: 10 } });
+  await assert.rejects(service.approve(codex, task.id, binding.headSha), /human approval/);
+});
+
+test("size limits and named reviewers are checked again at merge", async () => {
+  const policy = { ...project.reviewPolicy, maxChangedFiles: 1, maxChangedLines: 2, protectedPaths: [{ pattern: ".github/workflows/*.yml", reviewerAgentId: "other" }] };
+  const { service } = setup(policy);
+  const ci = { actor: { ...worker.actor, tokenScopes: ["task:gate:execute", "task:gate:evidence"] } };
+  for (const [files, lines] of [[2, 2], [1, 3], [1, 2]]) {
+    await service.record(ci, task.id, { ...evidence, diff: { paths: [".github/workflows/test.yml", "README"].slice(0, files), files, lines } });
+    if (files > 1 || lines > 2) await assert.rejects(service.approve(codex, task.id, binding.headSha), /limit/);
+  }
+  await service.approve(codex, task.id, binding.headSha);
+  await assert.rejects(service.merge(human, task.id, binding.headSha), /named reviewers/);
+});

@@ -28,6 +28,20 @@ export function runModelLabel(run: AgentRun): string | null {
   return run.escalationStatus && run.status !== "PENDING" ? "Model not reported" : null;
 }
 
+export function inactivityLabel(run: AgentRun, logs: AgentLog[], now: number): string | null {
+  if (run.status !== "RUNNING" || run.controlState !== "ACTIVE") return null;
+  let last = Date.parse(run.createdAt);
+  for (const log of logs) {
+    if (log.runId !== run.id) continue;
+    const started = log.stream === "system" && log.category === "lifecycle" && log.content.startsWith("Smithy started ");
+    if (started || (log.stream === "stdout" && log.category === "output" && log.content.trim())) {
+      last = Math.max(last, Date.parse(log.createdAt));
+    }
+  }
+  const minutes = Math.floor((now - last) / 60_000);
+  return minutes >= 1 ? `No activity for ${minutes} minute${minutes === 1 ? "" : "s"}` : null;
+}
+
 export function latestRunLog(logs: AgentLog[], runId: string): AgentLog | null {
   return runLogs(logs, runId)[0] ?? null;
 }
