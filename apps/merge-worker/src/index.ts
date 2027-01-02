@@ -17,6 +17,9 @@ const githubToken = env.MERGE_WORKER_GITHUB_TOKEN ?? (env.MERGE_WORKER_GITHUB_AP
 if (!githubToken) throw new Error("Configure dedicated Merge Worker GitHub App credentials or MERGE_WORKER_GITHUB_TOKEN");
 const checkTimeout = Number(env.MERGE_WORKER_CHECK_TIMEOUT_MINUTES ?? 120);
 if (!Number.isFinite(checkTimeout) || checkTimeout <= 0) throw new Error("Invalid check timeout");
+if (!env.MERGE_WORKER_GITHUB_BOT_LOGIN?.endsWith("[bot]")) {
+  console.warn("Merge Worker: set MERGE_WORKER_GITHUB_BOT_LOGIN to the dedicated App login including [bot]. Unverified branch updates require fresh approval.");
+}
 const github = new GithubClient(githubToken, fetch, env.MERGE_WORKER_GITHUB_BOT_LOGIN);
 const controller = new AbortController();
 process.once("SIGINT", () => controller.abort()); process.once("SIGTERM", () => controller.abort());

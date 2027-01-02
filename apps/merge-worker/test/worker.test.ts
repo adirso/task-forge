@@ -272,3 +272,27 @@ for (const reason of ["ejected", "timeout"]) test(`${reason} survives restart an
   await syncTask({ ...task, id: "second" }, next.github, next.api, sweep);
   assert.equal(next.merged(), 1);
 });
+
+for (const timeout of [true, false]) test(timeout ? "accepted update survives timeout" : "failed read after update still permits verification", async () => {
+  const f = fixture(), task = { id: "task", pullRequestUrl: url };
+  const target = "b".repeat(40);
+  f.github.target = async () => ({ sha: target, current: false, native: false, queued: false });
+  f.github.update = async () => {
+    f.pr.head.sha = "c".repeat(40);
+    if (timeout) throw new Error("timeout");
+  };
+  await syncTask(task, f.github, f.api);
+  assert.deepEqual(f.results, []);
+  if (!timeout) {
+    await assert.rejects(syncTask(task, { ...f.github, pullRequest: async () => { throw new Error("offline"); } }, f.api));
+    assert.equal(f.results[0].status, "FAILED");
+    f.gate.delivery!.status = "FAILED";
+  }
+  f.github.verifiedUpdate = async () => true;
+  let proof;
+  await syncTask(task, f.github, async (path, method, body: any) => {
+    if (body?.verifiedUpdate) proof = body.verifiedUpdate;
+    return f.api(path, method, body);
+  });
+  assert.deepEqual(proof, { previous: head, target });
+});

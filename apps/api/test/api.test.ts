@@ -3510,8 +3510,8 @@ test("recordings upload up to the 5 MB limit and stay private to the project", a
   assert.equal(tooBig.statusCode, 400, tooBig.body);
 });
 
-test("human retry uses UI proof from the reviewed head after a verified update", async () => {
-  const f = await proofFixture("PRFRETRY");
+for (const recovery of ["success", "failed read", "human retry"]) test(`verified update preserves UI proof and authorization after ${recovery}`, async () => {
+  const f = await proofFixture("PRF" + recovery.slice(0, 4).toUpperCase());
   await f.changedFiles(["apps/web/src/App.tsx"]);
   await f.capture("BEFORE");
   await f.capture("AFTER");
@@ -3528,7 +3528,17 @@ test("human retry uses UI proof from the reviewed head after a verified update",
     await f.call(token, "PUT", path, { ...evidence(f.headSha), queue: { position, reason: "target update", updateTarget: target } });
   }
   assert.equal((await f.notes()).filter(note => note.startsWith("Merge queue")).length, 1);
-  await f.call(token, "PUT", path, { ...evidence(headSha), verifiedUpdate: { previous: f.headSha, target } });
+  if (recovery !== "success") {
+    await f.call(token, "POST", path + "/result", { ...binding, headSha: f.headSha, status: "FAILED", error: "GITHUB_ERROR" });
+    if (recovery === "human retry") {
+      const retry = await f.call(f.ownerToken, "POST", path + "/merge", { headSha: f.headSha });
+      assert.equal(retry.gate.delivery.queue.updateTarget, target);
+    }
+  }
+  const carried = await f.call(token, "PUT", path, { ...evidence(headSha), verifiedUpdate: { previous: f.headSha, target } });
+  assert.equal(carried.gate.delivery.status, "WAITING");
+  assert.equal(carried.gate.delivery.error, null);
+  assert.equal(carried.gate.mergedHeadSha, headSha);
   await f.call(token, "POST", path + "/execute", { ...binding, headSha });
   await f.call(token, "POST", path + "/result", { ...binding, headSha, status: "FAILED" });
   const { gate } = await f.call(f.ownerToken, "POST", path + "/merge", { headSha });

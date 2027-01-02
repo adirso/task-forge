@@ -117,7 +117,12 @@ export async function syncTask(task: MergeTask, github: Pick<GithubClient, "pull
           lane.busy = true;
         } catch {
           const refreshed = await github.pullRequest(task.pullRequestUrl);
-          if (refreshed.head.sha === binding.headSha && refreshed.base.ref === binding.baseRef && refreshed.mergeable_state === "dirty") {
+          // A timed-out request may already have succeeded. Verify the new head next sweep.
+          if (refreshed.base.ref === binding.baseRef && refreshed.head.sha !== binding.headSha) {
+            lane.busy = true;
+            return;
+          }
+          if (refreshed.base.ref === binding.baseRef && refreshed.mergeable_state === "dirty") {
             await api(path, "PUT", { ...evidence, mergeConflict: true, queue: { position, reason: "repair" } });
           }
           throw new Error("Target update failed");
