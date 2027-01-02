@@ -1,3 +1,4 @@
+import { workPaused } from "./work-pause.js";
 import { redact } from "./context-pack-service.js";
 import type { ReviewFeedback } from "@taskforge/contracts";
 import { createHash, randomUUID } from "node:crypto";
@@ -47,6 +48,7 @@ function describeProblem(gate: TaskGateEntity, repair: GateRepair): { kind: Repa
  * Every new report calls this again, so it only acts while the task waits for review or merging and nobody is working on it.
  */
 export async function repairPullRequest(r: RepositorySet, context: RequestContext, project: ProjectEntity, task: TaskEntity, gate: TaskGateEntity, now: string, feedback?: ReviewFeedback[], newId: () => string = randomUUID): Promise<TaskGateEntity> {
+  if (await workPaused(r, task.projectId)) return gate;
   const repair = gate.repair;
   if (!repair || task.pullRequestState === "CLOSED" || project.archivedAt || task.pullRequestState === "MERGED" || gate.delivery?.status === "MERGED") return gate;
   const checks = describeProblem(gate, repair);

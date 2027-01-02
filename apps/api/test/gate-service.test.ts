@@ -254,3 +254,15 @@ test("size limits and named reviewers are checked again at merge", async () => {
   await service.approve(codex, task.id, binding.headSha);
   await assert.rejects(service.merge(human, task.id, binding.headSha), /named reviewers/);
 });
+
+test("paused projects deny merge authorization, worker lease and execution and skip repairs", async () => {
+  const { service, set, taskRecord } = setup();
+  set.runs.pauses = async () => [{ scope: project.id, at: new Date().toISOString(), actor: "Owner", reason: "maintenance", stopNow: false }];
+  const binding = { headSha: "d".repeat(40), pullRequestUrl: taskRecord.pullRequestUrl, baseRef: "main" };
+  await assert.rejects(service.merge(human, taskRecord.id, binding.headSha), /Agent work is paused/);
+  await assert.rejects(service.lease(worker, taskRecord.id, { ...binding, holder: "worker", release: false }), /Agent work is paused/);
+  await assert.rejects(service.execute(worker, taskRecord.id, binding), /Agent work is paused/);
+  const { repairPullRequest } = await import("../src/application/repair.js");
+  const gate = { repair: {} } as never;
+  assert.equal(await repairPullRequest(set, worker, project, taskRecord, gate, new Date().toISOString()), gate);
+});

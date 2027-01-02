@@ -2,7 +2,7 @@ import { setTimeout } from "node:timers/promises";
 import { readFileSync } from "node:fs";
 import { installationToken } from "./credentials.js";
 import { GithubClient } from "./github.js";
-import { needsSync, ordered, syncTask, type TaskforgeRequest } from "./worker.js";
+import { WorkPaused, needsSync, ordered, syncTask, type TaskforgeRequest } from "./worker.js";
 
 const env = process.env;
 for (const name of ["MERGE_WORKER_TASKFORGE_TOKEN", "TASKFORGE_API_URL", "TASKFORGE_PROJECT_ID"]) if (!env[name]) throw new Error(`${name} is required`);
@@ -10,6 +10,7 @@ const origin = new URL(env.TASKFORGE_API_URL!);
 if (origin.protocol !== "https:" && !["localhost", "127.0.0.1"].includes(origin.hostname)) throw new Error("TaskForge requires HTTPS");
 const api: TaskforgeRequest = async (path, method = "GET", body) => {
   const response = await fetch(new URL(path, origin), { method, redirect: "error", signal: AbortSignal.timeout(30_000), headers: { accept: "application/json", authorization: `Bearer ${env.MERGE_WORKER_TASKFORGE_TOKEN}`, "content-type": "application/json" }, ...(body ? { body: JSON.stringify(body) } : {}) });
+  if (response.status === 409 && (await response.json()).error === "Agent work is paused") throw new WorkPaused();
   if (!response.ok) throw new Error(`TaskForge request failed (${response.status})`);
   return response.json();
 };

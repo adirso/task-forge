@@ -15,6 +15,7 @@ function toIncoming({ message: sent, callback_query: press }: TelegramUpdate): A
   const base = { destination: String(message.chat.id), label: (from?.username ? `@${from.username}` : from?.first_name ?? "Telegram").slice(0, 120), messageId: String(message.message_id) };
   if (press) return { ...base, type: "ACTION", alertId: base.messageId, action: press.data ?? "", actionId: press.id };
   if (/^\/start(\s|$)/.test(message.text ?? "")) return { ...base, type: "START", code: /^\/start\s+([A-Za-z0-9_-]+)\s*$/.exec(message.text!)?.[1] ?? null };
+  if (/^\/(pause|resume|confirm)(\s|$)/i.test(message.text ?? "")) return { ...base, type: "OTHER", command: message.text };
   if (message.reply_to_message) return { ...base, type: "REPLY", alertId: String(message.reply_to_message.message_id), text: message.text ?? null };
   return { ...base, type: "OTHER" };
 }

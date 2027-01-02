@@ -1127,6 +1127,12 @@ export const migrations: readonly Migration[] = [
       )${dialect === "mysql" ? " ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci" : ""}`, []);
     },
   },
+  {
+    version: "0057_agent_work_pauses",
+    async up(executor) {
+      await executor.run("CREATE TABLE IF NOT EXISTS agent_work_pauses (scope_id VARCHAR(36) PRIMARY KEY, actor_name VARCHAR(255) NOT NULL, paused_at VARCHAR(30) NOT NULL, reason TEXT NOT NULL, stop_now INTEGER NOT NULL)", []);
+    },
+  },
 ];
 
 async function validateMigrationLedger(adapter: Adapter, registry: readonly Migration[]) {

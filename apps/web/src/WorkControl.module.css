@@ -1,0 +1,18 @@
+.bar, .banner, .dialog footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.bar { padding: 6px 20px; border-bottom: 1px solid #e1e5ea; font-size: calc(13px * var(--text-scale)); }
+.banner { flex: 1 1 420px; padding: 6px 12px; border-radius: 8px; background: #fff3ce; color: #674308; overflow-wrap: anywhere; }
+.banner span { flex: 1; min-width: 120px; }
+.bar button { padding: 6px 12px; border: 1px solid #cbd3dd; border-radius: 7px; background: white; color: #344054; font-weight: 600; cursor: pointer; }
+.bar button:hover { background: #eef2f7; }
+.dialog { margin: auto; padding: 24px; width: min(440px, 92vw); border: 0; border-radius: 14px; color: #202c40; }
+.dialog::backdrop { background: #121f3659; }
+.dialog form { display: grid; gap: 16px; font-size: calc(14px * var(--text-scale)); line-height: 1.5; }
+.dialog h2, .dialog p { margin: 0; }
+.dialog select, .dialog input[type=text] { display: block; width: 100%; padding: 9px; margin-top: 5px; border: 1px solid #b0bac6; border-radius: 6px; }
+.dialog footer button:last-child { color: white; background: #344054; }

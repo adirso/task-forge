@@ -1,3 +1,4 @@
+import { assertWorkAllowed } from "./work-pause.js";
 import { randomUUID } from "node:crypto";
 import type { AgentWorkflow, ManagementAgent, ManagementHold, ManagementSnapshot, ManagementStatus, ManagementStep, ProjectManagementPolicy, RunLimitDecision, RunLimitRequest, TaskManagementAction } from "@taskforge/contracts";
 import { assertAgentBudgetAllows } from "./agent-usage-service.js";
@@ -248,6 +249,7 @@ export class ManagementApplicationService {
     const agent = agents.get(step.agentId);
     if (!agent || agent.unavailableReason) throw new ConflictError(`${agent?.name ?? "The agent"} cannot take this task because ${agent?.unavailableReason ?? "it was removed"}`);
     if (agent.maxConcurrency !== null && agent.busyTasks >= agent.maxConcurrency) throw new ConflictError(`${agent.name} is at capacity`);
+    await assertWorkAllowed(r, project.id);
     const unclaimed = unclaimedRun(item);
     if (!unclaimed && item.runs.length >= item.runLimit) throw new ConflictError(`This task has used all ${item.runLimit} of its agent runs`);
     const { implementationQueue, reviewHandoff, fixNeeded, reReview } = project.agentWorkflow;

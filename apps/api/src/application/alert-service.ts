@@ -18,7 +18,7 @@ export type AlertIncoming = { destination: string; label: string; messageId: str
   | { type: "START"; code: string | null }
   | { type: "REPLY"; alertId: string; text: string | null }
   | { type: "ACTION"; alertId: string; action: string; actionId: string }
-  | { type: "OTHER" }
+  | { type: "OTHER"; command?: string }
 );
 
 /** One way to reach people outside the browser. Failures must be thrown as AlertSendError. */

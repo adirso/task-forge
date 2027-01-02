@@ -185,6 +185,7 @@ curl -sS -X POST "$TASKFORGE_URL/api/users/$AGENT_ID/tokens" \
 
 **No permission allows these.** They need a signed-in person or a token without a list, so a limited token cannot give itself more access or approve its own work:
 
+- **Agent work** — `PUT /agent-work/:scope`
 - **Planning runs** — `POST /tasks/:taskId/runs` with `kind: "PLAN"`
 - **Approvals:** `POST /tasks/:taskId/plans/:planId/decision`, `POST /tasks/:taskId/gate/merge`, `DELETE /tasks/:id/management/hold`, `POST /tasks/:id/management/run-limit`
 - **Accounts and tokens:** `POST /auth/password`, `PATCH /users/me`, `POST /users/:id/avatar`, `DELETE /users/:id/avatar`, `POST /users/agents`, `POST /users/integrations`, `PATCH /users/:id/capabilities`, `DELETE /users/:id`, `POST /users/:id/tokens`, `POST /users/:id/tokens/:tokenId/reveal`, `DELETE /users/tokens/:id`
@@ -256,3 +257,11 @@ The optional [Merge Worker](../apps/merge-worker/README.md) records GitHub CI ev
 `POST /tasks/:taskId/gate/execute` accepts `{ headSha, pullRequestUrl, baseRef }` and revalidates authorization, review policy, findings, artifacts, and passing checks. `POST /tasks/:taskId/gate/result` accepts that binding plus `status: FAILED | MERGED`, with optional `error: GITHUB_ERROR | HEAD_CHANGED | POLICY_BLOCKED | CHECKS_NOT_PASSING`. Both require an AGENT token explicitly scoped with `task:gate:execute`. Only a trusted worker's confirmed GitHub result changes PR state to MERGED. Failed execution is retryable through human merge authorization in the task UI. Moving a task to CANCELLED revokes a pending authorization; `gate/merge` and `gate/execute` return a validation error while the task is cancelled, and new evidence does not reopen it.
 
 `PUT /tasks/:taskId/gate` also accepts `mergeConflict: true | false`; leave it out while GitHub has not decided. With `pullRequestUrl`, failed required checks or a conflict can start an [automatic repair](AGENT_DELIVERY.md#automatic-recovery). The gate's `repair` field shows `mergeConflict`, the repairs in a row under `attempts.CHECKS` and `attempts.CONFLICT`, and `latest`: `STARTED` with the repair's `runId` (until the repair is due, that run is `PENDING` with `retryAt`), or `STOPPED` with the reason a person is needed.
+
+## Pausing agent work
+
+Use **Pause all agent work** at the top of a project. Human project owners and administrators can pause their project. Only human administrators can pause the entire workspace. Choose **Stop now** to pause running agents and revoke their credentials. Otherwise running agents may finish.
+
+`GET /api/agent-work/:scope` lists applicable pauses for a project UUID or `workspace`. Send `PUT` to that URL with `{"paused":true,"reason":"Checking the main branch","stopNow":true}`. Reasons are visible to members. Omit secrets. To lift that scope’s pause, send `{"paused":false,"reason":"Checks passed"}`. Other scopes remain in effect. Queued work continues through the normal workers. Resume stopped runs individually.
+
+In a connected private Telegram chat, send `/pause TAS --now Checking main` or `/pause workspace Checking main`. Omit `--now` to let running agents finish. Send `/resume TAS Checks passed` to lift the project pause. Confirm each command with the code the bot sends within two minutes. A restart cancels unconfirmed commands.

@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { agentRunInterventionSchema, type InboxTaskItem, type InboxItemType } from "@taskforge/contracts";
 import { alertMessageKey, type AlertAction, type AlertIncoming, type AlertLink } from "./alert-service.js";
 import type { RequestContext } from "./context.js";
@@ -15,7 +16,7 @@ const STOP = "runs:stop";
 export const RUN_LIMIT_ACTIONS: AlertAction[] = [{ id: ALLOW, label: `Allow ${ALLOW_RUNS} more runs` }, { id: STOP, label: "Stop here" }];
 
 const HOW_TO_CONNECT = "To get alerts here, open TaskForge, go to Settings > Alerts, choose Connect Telegram, and press Start from there.";
-const HOW_TO_ANSWER = "To answer an agent, reply to the alert about its question.";
+const HOW_TO_ANSWER = "To pause work, send /pause PROJECT or /pause workspace followed by an optional --now and a reason. Use /resume with a scope and reason to resume. To answer an agent, reply to the alert about its question.";
 const CLOSED = "This was already answered or is no longer waiting for you. Nothing was changed.";
 const DECIDED_IN_APP: InboxItemType[] = ["PLAN_APPROVAL", "MERGE_DECISION"];
 
@@ -40,7 +41,45 @@ export class AlertConversation {
   async respond(account: AlertChannelEntity, message: AlertIncoming): Promise<AlertResponse> {
     if (message.type === "START") return this.start(account, message.code, message);
     if (!(await this.isConnected(account, message.destination))) return { text: `This chat is not connected to TaskForge. ${HOW_TO_CONNECT}` };
+    if (message.type === "OTHER" && message.command) return this.workCommand(account, message.destination, message.command);
     return message.type === "OTHER" ? { text: HOW_TO_ANSWER } : this.answer(account, message);
+  }
+
+  private readonly confirmations = new Map<string, { userId: string; scope: string; code: string; expires: number; paused: boolean; stopNow: boolean; reason: string }>();
+
+  private async workCommand(account: AlertChannelEntity, destination: string, command: string) {
+    const key = JSON.stringify([account.accountId, destination]);
+    const pending = this.confirmations.get(key);
+    const match = /^\/(pause|resume)\s+(\S+)\s+(?:(--now)\s+)?(.{1,500})$/i.exec(command.trim());
+    const confirm = /^\/confirm\s+(\w+)$/i.exec(command.trim());
+    if (!match && !confirm) return { text: HOW_TO_ANSWER };
+    const person = await this.unitOfWork.run(async r => {
+      const id = await r.alerts.connectedUser(account.channel, destination);
+      const user = id && await r.users.findById(id);
+      if (!user || user.kind !== "HUMAN" || user.deactivatedAt) return null;
+      const project = match && match[2]!.toLowerCase() !== "workspace" ? await r.projects.findByKey(match[2]!.toUpperCase()) : null;
+      if (match && !project && match[2]!.toLowerCase() !== "workspace") return null;
+      if (match && user.role !== "ADMIN" && user.id !== project?.ownerId) return null;
+      return { user, project };
+    });
+    if (!person) return { text: "Only the project owner or an administrator can do that." };
+    const { user, project } = person;
+    if (match) {
+      const paused = match[1]!.toLowerCase() === "pause";
+      const stopNow = paused && Boolean(match[3]);
+      const code = randomUUID().slice(0, 8);
+      this.confirmations.set(key, { userId: user.id, scope: project?.id ?? "workspace", code, expires: Date.now() + 120000, paused, stopNow, reason: match[4]! });
+      return { text: `${paused ? "Pause" : "Resume"} agent work for ${project?.key ?? "the whole workspace"}?${paused ? stopNow ? " Stop active runs now." : " Active runs can finish." : ""} Send /confirm ${code} within two minutes.` };
+    }
+    if (!pending || pending !== this.confirmations.get(key) || pending.code !== confirm?.[1] || pending.expires < Date.now() || pending.userId !== user.id) return { text: CLOSED };
+    this.confirmations.delete(key);
+    try {
+      await this.runs.controlWork({ actor: { userId: user.id, name: user.name, kind: user.kind, role: user.role, tokenScopes: null } }, pending.scope, pending);
+      return { text: pending.paused ? "Agent work paused." : "Pause lifted. Individually paused runs stay paused." };
+    } catch (error) {
+      if (error instanceof ApplicationError) return { text: "Could not change agent work. Check your access in TaskForge." };
+      throw error;
+    }
   }
 
   private async start(account: AlertChannelEntity, code: string | null, { destination, label }: AlertIncoming): Promise<AlertResponse> {

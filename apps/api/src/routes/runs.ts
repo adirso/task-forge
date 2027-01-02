@@ -30,6 +30,13 @@ const idempotencyKeySchema = z.string().trim().min(1).max(180);
 
 export async function runRoutes(app: FastifyInstance, options: { forceCycleOptions?: ForceCycleDispatchOptions } = {}) {
   app.addHook("preHandler", app.authenticate);
+  const scope = z.union([z.literal("workspace"), z.string().uuid()]);
+  const control = z.object({ paused: z.boolean(), stopNow: z.boolean().default(false), reason: z.string().trim().min(1).max(500) });
+  app.get<{ Params: { scope: string } }>("/agent-work/:scope", request => service.workState(context(request), scope.parse(request.params.scope)));
+  app.put<{ Params: { scope: string } }>("/agent-work/:scope", async request => {
+    await service.controlWork(context(request), scope.parse(request.params.scope), control.parse(request.body));
+    return { ok: true };
+  });
   app.get<{ Params: { taskId: string } }>("/tasks/:taskId/runs", async (request) => service.list(context(request), request.params.taskId));
   app.post<{ Params: { taskId: string } }>("/tasks/:taskId/runs", async (request, reply) => reply.code(201).send({ run: await service.create(context(request), request.params.taskId, createSchema.parse(request.body)) }));
   app.post<{ Params: { taskId: string } }>("/tasks/:taskId/runs/force-cycle", async (request, reply) => {

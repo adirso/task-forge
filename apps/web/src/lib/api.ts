@@ -246,7 +246,19 @@ function toSummaryTask(task: Task): DashboardSummary["myTasks"][number] {
   };
 }
 
+export type WorkPause = { scope: string; actor: string; at: string; reason: string; stopNow: boolean };
+const mockPauses = new Map<string, WorkPause>();
+
 async function mockRequest<T>(path: string, options: Options = {}): Promise<T> {
+  if (path.startsWith("/agent-work/")) {
+    const scope = path.split("/")[2]!;
+    if (options.method === "PUT") {
+      const input = options.body as WorkPause & { paused: boolean };
+      if (input.paused) mockPauses.set(scope, { ...input, scope, actor: MOCK_USER.name, at: new Date().toISOString() });
+      else mockPauses.delete(scope);
+    }
+    return [...mockPauses.values()].filter(p => p.scope === scope || p.scope === "workspace") as T;
+  }
   const method = (options.method ?? "GET").toUpperCase();
   const url = new URL(`http://mock${path.startsWith("/") ? path : `/${path}`}`);
   const pathname = url.pathname;
@@ -507,6 +519,8 @@ async function request<T>(path: string, options: Options = {}): Promise<T> {
 }
 
 export const api = {
+  workState: (scope: string) => request<WorkPause[]>(`/agent-work/${scope}`),
+  controlWork: (scope: string, body: { paused: boolean; stopNow: boolean; reason: string }) => request(`/agent-work/${scope}`, { method: "PUT", body }),
   login: (email: string, password: string) => request<AuthResponse>("/auth/login", { method: "POST", body: { email, password } }),
   checkAccountLink: (token: string) => request<AccountLinkDetails>("/auth/links/check", { method: "POST", body: { token } }),
   acceptAccountLink: (input: { token: string; password: string; name?: string }) => request<AuthResponse>("/auth/links/accept", { method: "POST", body: input }),

@@ -1,3 +1,4 @@
+import { assertWorkAllowed, workPaused } from "./work-pause.js";
 import { assertRisk, requiresDiff, reviewRisk } from "./review-risk.js";
 import { createHash, randomUUID } from "node:crypto";
 import { mergeBase } from "./merge-target.js";
@@ -23,6 +24,7 @@ export class TaskGateApplicationService implements TaskGateService {
       if (!task) throw new NotFoundError("Task");
       const { reviewPolicy } = await this.authorize(r, context, task.projectId);
       const gate = await r.gates.findByTask(taskId);
+      if (await workPaused(r, task.projectId)) return { gate, workPaused: true };
       if (!requiresDiff(reviewPolicy)) return { gate };
       return { requiresDiff: true, gate: gate && { ...gate, risk: reviewRisk(reviewPolicy, gate, task.pullRequestUrl) } };
     });
@@ -164,6 +166,7 @@ export class TaskGateApplicationService implements TaskGateService {
     return this.unitOfWork.run(async (r) => {
       const task = await this.lockedTask(r, taskId); const project = await this.authorize(r, context, task.projectId);
       if (context.actor.kind !== "HUMAN" || (context.actor.role !== "ADMIN" && context.actor.userId !== project.ownerId)) throw new ForbiddenError("Only a project owner or administrator can authorize a merge");
+      await assertWorkAllowed(r, task.projectId);
       await assertCriteria(r, task, true, headSha);
       this.assertNotCancelled(task);
       const gate = await this.requireReady(r, taskId, headSha, false);
@@ -192,6 +195,7 @@ export class TaskGateApplicationService implements TaskGateService {
     return this.unitOfWork.run(async r => {
       const task = await this.lockedTask(r, taskId);
       const project = await this.authorize(r, context, task.projectId);
+      if (!input.release) await assertWorkAllowed(r, task.projectId);
       const pr = parseDeliveryMonitorPullRequestUrl(input.pullRequestUrl);
       if (!pr || task.pullRequestUrl !== input.pullRequestUrl || input.baseRef !== await mergeBase(r, project, task)) throw new ValidationError("Merge target changed");
       const target = createHash("sha256").update([pr.owner.toLowerCase(), pr.repository.toLowerCase(), input.baseRef].join("/")).digest("hex");
@@ -215,6 +219,7 @@ export class TaskGateApplicationService implements TaskGateService {
       const project = await this.authorize(r, context, task.projectId);
       this.assertWorker(context);
       this.assertNotCancelled(task);
+      await assertWorkAllowed(r, task.projectId);
       await assertCriteria(r, task, true, input.headSha);
       const gate = await this.requireReady(r, taskId, input.headSha);
       this.assertBinding(gate, task.pullRequestUrl, input);

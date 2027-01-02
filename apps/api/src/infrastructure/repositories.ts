@@ -727,6 +727,10 @@ function createAlertRepository(db: DatabasePort): AlertRepository {
       const row = await db.prepare("SELECT user_id, item_id, item_type FROM alert_deliveries WHERE message_key = ?").get(messageKey);
       return row ? { userId: text(row.user_id), itemId: text(row.item_id), itemType: row.item_type as AlertItemType } : null;
     },
+    async connectedUser(channel, destination) {
+      const rows = await db.prepare("SELECT user_id FROM alert_subscriptions WHERE channel = ? AND destination = ? LIMIT 2").all(channel, destination);
+      return rows.length === 1 ? text(rows[0]!.user_id) : null;
+    },
     async isConnected(channel, destination) { return Boolean(await db.prepare("SELECT 1 AS found FROM alert_subscriptions s JOIN users u ON u.id = s.user_id WHERE s.channel = ? AND s.destination = ? AND u.deactivated_at IS NULL LIMIT 1").get(channel, destination)); },
     async holdReader(channel, holder, now, expiresAt) {
       const held = await db.prepare("UPDATE alert_readers SET holder = ?, expires_at = ? WHERE channel = ? AND (holder = ? OR expires_at <= ?)").run(holder, expiresAt, channel, holder, now);
@@ -808,8 +812,18 @@ function createWebhookDeliveryRepository(db: DatabasePort): WebhookDeliveryRepos
       if (filters.status) { where.push("d.status = ?"); params.push(filters.status); }
       return (await db.prepare(`${adminSelect}${where.length ? ` WHERE ${where.join(" AND ")}` : ""} ORDER BY d.created_at DESC LIMIT ${queryLimit(filters.limit)}`).all(...params)).map(toWebhookDelivery);
     },
-    async listDue(now, limit) { return (await db.prepare(`SELECT id FROM webhook_deliveries WHERE status IN ('PENDING', 'RETRYING') AND next_attempt_at <= ? AND (locked_until IS NULL OR locked_until <= ?) ORDER BY next_attempt_at, created_at LIMIT ${queryLimit(limit)}`).all(now, now)).map((row) => text(row.id)); },
-    async claim(id, now, lockedUntil) { return Boolean((await db.prepare("UPDATE webhook_deliveries SET attempt_count = attempt_count + 1, last_attempt_at = ?, locked_until = ?, updated_at = ? WHERE id = ? AND status IN ('PENDING', 'RETRYING') AND next_attempt_at <= ? AND (locked_until IS NULL OR locked_until <= ?)").run(now, lockedUntil, now, id, now, now)).changes); },
+    async staggerDue(scope, now, intervalMs) {
+      const due = await db.prepare(`SELECT w.id FROM webhook_deliveries w LEFT JOIN tasks t ON t.id = w.task_id
+        WHERE (? = 'workspace' OR t.project_id = ?) AND w.status IN ('PENDING', 'RETRYING')
+        AND w.next_attempt_at <= ? AND (w.locked_until IS NULL OR w.locked_until <= ?)
+        ORDER BY w.next_attempt_at, w.created_at, w.id`).all(scope, scope, now, now);
+      const update = db.prepare("UPDATE webhook_deliveries SET next_attempt_at = ? WHERE id = ? AND next_attempt_at <= ? AND status IN ('PENDING', 'RETRYING')");
+      for (const [index, row] of due.entries()) {
+        if (index) await update.run(new Date(Date.parse(now) + index * intervalMs).toISOString(), row.id, now);
+      }
+    },
+    async listDue(now, limit) { return (await db.prepare(`SELECT id FROM webhook_deliveries WHERE status IN ('PENDING', 'RETRYING') AND NOT EXISTS (SELECT 1 FROM agent_work_pauses p WHERE p.scope_id = 'workspace' OR p.scope_id = (SELECT project_id FROM tasks WHERE id = webhook_deliveries.task_id)) AND next_attempt_at <= ? AND (locked_until IS NULL OR locked_until <= ?) ORDER BY next_attempt_at, created_at LIMIT ${queryLimit(limit)}`).all(now, now)).map((row) => text(row.id)); },
+    async claim(id, now, lockedUntil) { return Boolean((await db.prepare("UPDATE webhook_deliveries SET attempt_count = attempt_count + 1, last_attempt_at = ?, locked_until = ?, updated_at = ? WHERE id = ? AND status IN ('PENDING', 'RETRYING') AND NOT EXISTS (SELECT 1 FROM agent_work_pauses p WHERE p.scope_id = 'workspace' OR p.scope_id = (SELECT project_id FROM tasks WHERE id = webhook_deliveries.task_id)) AND next_attempt_at <= ? AND (locked_until IS NULL OR locked_until <= ?)").run(now, lockedUntil, now, id, now, now)).changes); },
     async markDelivered(id, deliveredAt, httpStatus) { await db.prepare("UPDATE webhook_deliveries SET status = 'DELIVERED', delivered_at = ?, failed_at = NULL, last_error = NULL, http_status = ?, locked_until = NULL, updated_at = ? WHERE id = ?").run(deliveredAt, httpStatus, deliveredAt, id); },
     async markRetry(id, nextAttemptAt, lastError, httpStatus, updatedAt) { await db.prepare("UPDATE webhook_deliveries SET status = 'RETRYING', next_attempt_at = ?, last_error = ?, http_status = ?, locked_until = NULL, updated_at = ? WHERE id = ?").run(nextAttemptAt, lastError, httpStatus, updatedAt, id); },
     async markFailed(id, failedAt, lastError, httpStatus) { await db.prepare("UPDATE webhook_deliveries SET status = 'FAILED', failed_at = ?, last_error = ?, http_status = ?, locked_until = NULL, updated_at = ? WHERE id = ?").run(failedAt, lastError, httpStatus, failedAt, id); },
@@ -826,6 +840,19 @@ function toAgentRun(row: Record<string, unknown>): AgentRunEntity {
 function createAgentRunRepository(db: DatabasePort): AgentRunRepository {
   const toCycleGrant = (row: Row): import("../application/models.js").AgentCycleGrantEntity => ({ taskId: text(row.task_id), priorCount: Number(row.prior_count), newLimit: Number(row.new_limit), additionalRuns: Number(row.additional_runs), requestId: text(row.request_id), smithyEventId: text(row.smithy_event_id), actorId: text(row.actor_id), createdAt: date(row.created_at) });
   return {
+    async pauses(projectId) {
+      const lock = db.dialect === "mysql" ? " FOR UPDATE" : "";
+      const rows = await db.prepare("SELECT * FROM agent_work_pauses WHERE scope_id IN ('workspace', ?)" + lock).all(projectId);
+      return rows.map(row => ({ scope: text(row.scope_id), actor: text(row.actor_name), at: text(row.paused_at), reason: text(row.reason), stopNow: Boolean(Number(row.stop_now)) }));
+    },
+    async setPause(scope, pause) {
+      await db.prepare("DELETE FROM agent_work_pauses WHERE scope_id = ?").run(scope);
+      if (pause) await db.prepare("INSERT INTO agent_work_pauses (scope_id, actor_name, paused_at, reason, stop_now) VALUES (?, ?, ?, ?, ?)").run(scope, pause.actor, pause.at, pause.reason, Number(pause.stopNow));
+    },
+    async running(scope) {
+      const lock = db.dialect === "mysql" ? " FOR UPDATE" : "";
+      return (await db.prepare("SELECT * FROM agent_runs WHERE control_state = 'ACTIVE' AND status = 'RUNNING' AND (? = 'workspace' OR project_id = ?)" + lock).all(scope, scope)).map(toAgentRun);
+    },
     async create(input) { await db.prepare("INSERT INTO agent_runs (id, task_id, project_id, requested_by_id, executed_by_id, kind, status, control_state, control_version, assigned_agent_id, input_request, input_response, input_requested_at, input_answered_at, takeover_by_id, attempt_count, max_attempts, lease_owner, lease_expires_at, heartbeat_at, timeout_at, last_error, created_at, updated_at, completed_at, context_pack_version, context_pack_fingerprint, requested_model, model, escalation_status, escalation_reason, repair_kind, repair_reason, retry_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)").run(input.id, input.taskId, input.projectId, input.requestedById, input.executedById, input.kind, input.status, input.controlState, input.controlVersion, input.assignedAgentId, input.inputRequest, input.inputResponse, input.inputRequestedAt, input.inputAnsweredAt, input.takeoverById, input.attemptCount, input.maxAttempts, input.leaseOwner, input.leaseExpiresAt, input.heartbeatAt, input.timeoutAt, input.lastError, input.createdAt, input.updatedAt, input.completedAt, input.contextPackVersion, input.contextPackFingerprint, input.requestedModel ?? null, input.model ?? null, input.escalationStatus ?? null, input.escalationReason ?? null, input.repairKind ?? null, input.repairReason ?? null, input.retryAt ?? null); return input; },
     async findById(id) { const row = await db.prepare("SELECT * FROM agent_runs WHERE id = ?").get(id); return row ? toAgentRun(row) : null; },
     async listForTask(taskId) { return (await db.prepare("SELECT * FROM agent_runs WHERE task_id = ? ORDER BY created_at DESC, id DESC").all(taskId)).map(toAgentRun); },
@@ -853,13 +880,13 @@ function createAgentRunRepository(db: DatabasePort): AgentRunRepository {
       if (!row) throw new Error("Cycle grant was not found after insert");
       return { grant: toCycleGrant(row), created: result.changes > 0 };
     },
-    async expire(now) { return (await db.prepare("UPDATE agent_runs SET status = 'FAILED', last_error = COALESCE(last_error, 'Run lease or timeout expired'), completed_at = ?, lease_owner = NULL, lease_expires_at = NULL, updated_at = ? WHERE control_state = 'ACTIVE' AND status IN ('PENDING', 'RUNNING') AND ((timeout_at IS NOT NULL AND timeout_at <= ?) OR (lease_expires_at IS NOT NULL AND lease_expires_at <= ?))").run(now, now, now, now)).changes; },
+    async expire(now) { return (await db.prepare("UPDATE agent_runs SET status = 'FAILED', last_error = COALESCE(last_error, 'Run lease or timeout expired'), completed_at = ?, lease_owner = NULL, lease_expires_at = NULL, updated_at = ? WHERE control_state = 'ACTIVE' AND status IN ('PENDING', 'RUNNING') AND (status = 'RUNNING' OR NOT EXISTS (SELECT 1 FROM agent_work_pauses WHERE scope_id IN ('workspace', agent_runs.project_id))) AND ((timeout_at IS NOT NULL AND timeout_at <= ?) OR (lease_expires_at IS NOT NULL AND lease_expires_at <= ?))").run(now, now, now, now)).changes; },
     async claim(id, owner, now, leaseExpiresAt) { return Boolean((await db.prepare("UPDATE agent_runs SET status = 'RUNNING', attempt_count = attempt_count + 1, control_version = control_version + 1, executed_by_id = ?, lease_owner = ?, lease_expires_at = ?, heartbeat_at = ?, completed_at = NULL, retry_at = NULL, updated_at = ? WHERE id = ? AND (retry_at IS NULL OR status = 'FAILED') AND control_state = 'ACTIVE' AND (assigned_agent_id IS NULL OR assigned_agent_id = ?) AND status IN ('PENDING', 'FAILED') AND attempt_count < max_attempts").run(owner, owner, leaseExpiresAt, now, now, id, owner)).changes); },
     async recordModel(id, owner, controlVersion, input, now) { return Boolean((await db.prepare("UPDATE agent_runs SET model = ?, escalation_status = ?, escalation_reason = ?, updated_at = ? WHERE id = ? AND status = 'RUNNING' AND control_state = 'ACTIVE' AND control_version = ? AND lease_owner = ?").run(input.model ?? null, input.escalationStatus ?? null, input.escalationReason ?? null, now, id, controlVersion, owner)).changes); },
     async heartbeat(id, owner, controlVersion, now, leaseExpiresAt) { return Boolean((await db.prepare("UPDATE agent_runs SET heartbeat_at = ?, lease_expires_at = ?, updated_at = ? WHERE id = ? AND status = 'RUNNING' AND control_state = 'ACTIVE' AND control_version = ? AND lease_owner = ?").run(now, leaseExpiresAt, now, id, controlVersion, owner)).changes); },
     async complete(id, owner, controlVersion, status, now, error = null) { return Boolean((await db.prepare("UPDATE agent_runs SET status = ?, last_error = ?, completed_at = ?, lease_owner = NULL, lease_expires_at = NULL, updated_at = ? WHERE id = ? AND status = 'RUNNING' AND control_state = 'ACTIVE' AND control_version = ? AND lease_owner = ?").run(status, error, now, now, id, controlVersion, owner)).changes); },
     async cancel(id, now, error = null) { return Boolean((await db.prepare("UPDATE agent_runs SET status = 'CANCELLED', last_error = ?, completed_at = ?, lease_owner = NULL, lease_expires_at = NULL, updated_at = ? WHERE id = ? AND status IN ('PENDING', 'RUNNING', 'FAILED')").run(error, now, now, id)).changes); },
-    async listWaiting() { return (await db.prepare("SELECT * FROM agent_runs WHERE status = 'PENDING' AND control_state = 'ACTIVE' AND retry_at IS NOT NULL ORDER BY retry_at, id").all()).map(toAgentRun); },
+    async listWaiting() { return (await db.prepare("SELECT * FROM agent_runs WHERE status = 'PENDING' AND control_state = 'ACTIVE' AND retry_at IS NOT NULL AND NOT EXISTS (SELECT 1 FROM agent_work_pauses WHERE scope_id IN ('workspace', agent_runs.project_id)) ORDER BY retry_at, id LIMIT 5").all()).map(toAgentRun); },
     async findIntervention(requestId) {
       const row = await db.prepare("SELECT * FROM agent_run_interventions WHERE request_id = ?").get(requestId);
       return row ? { requestId: text(row.request_id), runId: text(row.run_id), actorId: text(row.actor_id), action: row.action as import("@taskforge/contracts").AgentRunInterventionAction, payloadHash: text(row.payload_hash), resultVersion: Number(row.result_version), createdAt: date(row.created_at) } : null;

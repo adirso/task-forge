@@ -1,3 +1,4 @@
+import { assertWorkAllowed } from "./work-pause.js";
 import { mergeBase } from "./merge-target.js";
 import { createHash, randomUUID } from "node:crypto";
 import type { AgentRunDefer, AgentRunIntervention, RepairKind } from "@taskforge/contracts";
@@ -18,6 +19,7 @@ export function createFixRun(r: RepositorySet, context: RequestContext, task: Ta
 
 /** Queue a run for the task's assignee to claim. */
 export async function createQueuedRun(r: RepositorySet, context: RequestContext, task: TaskEntity, kind: AgentRunEntity["kind"], escalation: FixEscalation | null, now: string, newId: () => string, repair: { kind: RepairKind; reason: string; startsAt: string } | null = null): Promise<AgentRunEntity> {
+  await assertWorkAllowed(r, task.projectId);
   const assignee = task.assigneeId ? await r.users.findById(task.assigneeId) : null;
   const run = await r.runs.create({ id: newId(), taskId: task.id, projectId: task.projectId, requestedById: context.actor.userId, executedById: null, kind, status: "PENDING", controlState: "ACTIVE", controlVersion: 0, assignedAgentId: escalation?.agentId ?? (assignee?.kind === "AGENT" ? assignee.id : null), inputRequest: null, inputResponse: null, inputRequestedAt: null, inputAnsweredAt: null, takeoverById: null, attemptCount: 0, maxAttempts: 3, leaseOwner: null, leaseExpiresAt: null, heartbeatAt: null, timeoutAt: null, lastError: null, createdAt: now, updatedAt: now, completedAt: null, contextPackVersion: 0, contextPackFingerprint: null, requestedModel: escalation?.model ?? null, model: null, escalationStatus: escalation?.outcome ?? null, escalationReason: escalation?.reason ?? null, repairKind: repair?.kind ?? null, repairReason: repair?.reason ?? null, retryAt: repair?.startsAt ?? null });
   await persistInitialContextPack(r, run, context.actor.userId, now, newId);
@@ -47,6 +49,7 @@ export class AgentRunApplicationService {
       // The same step is already waiting, so a repeated event must not start it twice.
       const waiting = (await r.runs.listForTask(taskId)).find((run) => isWaiting(run) && run.kind === input.kind && run.assignedAgentId === task.assigneeId);
       if (waiting) return waiting;
+      await assertWorkAllowed(r, task.projectId);
       await assertAgentBudgetAllows(r, task);
       const cycle = await r.runs.cycleState(taskId);
       if (!planning && cycle.count >= cycle.limit) throw new ValidationError("Task has reached the maximum autonomous delivery cycle limit");
@@ -70,6 +73,7 @@ export class AgentRunApplicationService {
       if (!task) throw new NotFoundError("Task");
       const project = await this.authorize(r, context, task.projectId);
       if (context.actor.kind !== "HUMAN" || (context.actor.role !== "ADMIN" && context.actor.userId !== project.ownerId)) throw new ForbiddenError("Only a project owner or administrator can force an additional delivery cycle");
+      await assertWorkAllowed(r, task.projectId);
       const existing = await r.runs.findCycleGrant(requestId);
       let result;
       if (existing) {
@@ -101,6 +105,7 @@ export class AgentRunApplicationService {
       const { userId } = context.actor;
       if (isWaiting(run)) throw new ConflictError(`Agent run waits for ${waitsForRepair(run) ? "its automatic repair" : "a provider limit"} until ${run.retryAt}`);
       if (run.movedFromAgentId === userId && run.assignedAgentId !== userId) throw new ConflictError("Agent run moved to another agent because of a provider limit");
+      await assertWorkAllowed(r, task.projectId);
       await assertAgentBudgetAllows(r, task);
       if (run.controlState !== "ACTIVE") throw new ValidationError("Agent run is paused or waiting for operator input");
       if (run.assignedAgentId && run.assignedAgentId !== userId) throw new ForbiddenError("Agent run is assigned to another agent");
@@ -181,6 +186,38 @@ export class AgentRunApplicationService {
     }
     if (!(await r.runs.complete(runId, context.actor.userId, controlVersion, status, now, error ?? null))) { const current = await r.runs.findById(runId); if (current && (current.controlVersion !== controlVersion || current.controlState !== "ACTIVE")) throw new ConflictError("Agent run control decision superseded this worker"); throw new ValidationError("Agent run lease is stale"); } await r.tokens.revokeRunCredential(runId, now); return r.runs.findById(runId); }); }
 
+  async workState(context: RequestContext, scope: string) {
+    return this.unitOfWork.run(async r => {
+      if (scope !== "workspace") await this.authorize(r, context, scope);
+      return r.runs.pauses(scope);
+    });
+  }
+
+  async controlWork(context: RequestContext, scope: string, input: { paused: boolean; stopNow: boolean; reason: string }) {
+    return this.unitOfWork.run(async r => {
+      const actor = context.actor;
+      const project = scope === "workspace" ? null : await this.authorize(r, context, scope);
+      if (actor.kind !== "HUMAN" || (actor.role !== "ADMIN" && actor.userId !== project?.ownerId)) throw new ForbiddenError("Only a project owner or workspace administrator can control agent work");
+      const previous = (await r.runs.pauses(scope)).find(p => p.scope === scope);
+      if (!input.paused && !previous) return;
+      const state = { scope, actor: actor.name ?? actor.userId, at: this.now(), reason: redact(input.reason), stopNow: input.paused && input.stopNow };
+      if (!input.paused) await r.webhookDeliveries.staggerDue(scope, state.at, 2000);
+      await r.runs.setPause(scope, input.paused ? state : null);
+      if (state.stopNow) {
+        for (const run of await r.runs.running(scope)) {
+          const target = project ?? await this.authorize(r, context, run.projectId);
+          const input = { action: "PAUSE" as const, controlVersion: run.controlVersion };
+          const hash = createHash("sha256").update(JSON.stringify({ runId: run.id, ...input })).digest("hex");
+          await this.applyIntervention(r, context, target, run, this.newId(), input, hash);
+        }
+      }
+      const projects = project ? [project] : await r.projects.listAccessible(actor.userId, true, "all");
+      for (const target of projects) {
+        await r.activity.record({ projectId: target.id, actorId: actor.userId, action: input.paused ? "agent_work.paused" : "agent_work.resumed", metadata: state });
+      }
+    });
+  }
+
   async intervene(context: RequestContext, runId: string, requestId: string, input: AgentRunIntervention) {
     return this.unitOfWork.run(async (r) => {
       const run = await r.runs.findById(runId);
@@ -216,6 +253,7 @@ export class AgentRunApplicationService {
     if (run.controlVersion !== input.controlVersion) throw new ConflictError("Agent run changed; refresh it before applying this intervention");
 
     const now = this.now();
+    if (["RETRY", "RESUME", "ANSWER", "REASSIGN"].includes(input.action)) await assertWorkAllowed(r, run.projectId);
     const update: Parameters<typeof r.runs.applyIntervention>[2] = {};
     let dispatchAgentId: string | null = null;
     let grantedAttempts = 0;

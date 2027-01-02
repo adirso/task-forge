@@ -1,3 +1,4 @@
+import { assertWorkAllowed } from "./work-pause.js";
 import { assertCriteria, changeCriteria, numberCriteria } from "./criteria.js";
 import { assertRisk, requiresDiff, reviewRisk } from "./review-risk.js";
 import { randomUUID } from "node:crypto";
@@ -170,6 +171,7 @@ export class TaskApplicationService implements TaskService {
     return this.unitOfWork.run(async (repositories) => {
       assertTokenScope(context, "task:claim");
       const project = await this.assertProjectAccess(repositories, context);
+      await assertWorkAllowed(repositories, context.projectId);
       if (options?.runId && !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(options.runId)) throw new ValidationError("runId must be a valid UUID");
       const run = options?.runId ? await repositories.runs.findById(options.runId) : null;
       if (options?.runId && (!run || run.projectId !== context.projectId)) throw new ValidationError("runId must reference a run in this project");

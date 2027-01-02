@@ -1616,6 +1616,70 @@ test("agent observability API exposes run health fields alongside logs", async (
   assert.equal(typeof logs.json().page.hasMore, "boolean");
 });
 
+test("workspace and project pauses overlap, block dispatch and fence active credentials", async () => {
+  const headers = { authorization: `Bearer ${jwtToken}` };
+  const agent = { authorization: `Bearer ${createJwt({ id: agentId, kind: "AGENT", role: "MEMBER" })}` };
+  const project = await app.inject({ method: "POST", url: "/api/projects", headers, payload: { key: "HALT", name: "Pause controls", color: "#654321" } });
+  const id = project.json().project.id;
+  await db.prepare("INSERT OR IGNORE INTO project_members (project_id, user_id, role, created_at) VALUES (?, ?, 'MEMBER', ?)").run(id, agentId, new Date().toISOString());
+  const created = await app.inject({ method: "POST", url: `/api/projects/${id}/tasks`, headers, payload: { title: "Pause test", assigneeId: agentId } });
+  const path = `/api/tasks/${created.json().task.id}/runs`;
+  const start = () => app.inject({ method: "POST", url: path, headers, payload: { kind: "IMPLEMENTATION" } });
+  const runId = (await start()).json().run.id;
+  const claim = () => app.inject({ method: "POST", url: `/api/runs/${runId}/claim`, headers: agent, payload: {} });
+  const control = (scope: string, paused: boolean, stopNow = false, auth = headers) => app.inject({
+    method: "PUT", url: `/api/agent-work/${scope}`, headers: auth, payload: { paused, stopNow, reason: "Broken main" }
+  });
+  assert.equal((await claim()).statusCode, 200);
+  assert.equal((await app.inject({ method: "POST", url: `/api/runs/${runId}/credential`, headers: agent })).statusCode, 200);
+  try {
+    assert.equal((await control(id, true, false, agent)).statusCode, 403);
+    assert.equal((await control(id, true)).statusCode, 200);
+    assert.equal((await start()).statusCode, 409);
+    assert.equal((await claim()).statusCode, 409);
+    const forced = await app.inject({ method: "POST", url: path + "/force-cycle", headers: { ...headers, "idempotency-key": randomUUID() } });
+    assert.match(forced.body, /Agent work is paused/);
+    const phases = await app.inject({ method: "GET", url: `/api/projects/${id}/phases`, headers });
+    const merge = await app.inject({ method: "POST", url: `/api/projects/${id}/phases/${phases.json().phases[0].id}/merge-to-main`, headers });
+    assert.match(merge.body, /Agent work is paused/);
+    assert.equal((await app.inject({ method: "POST", url: `/api/projects/${id}/tasks/claim`, headers: agent, payload: {} })).statusCode, 409);
+    const credential = () => db.prepare("SELECT revoked_at FROM agent_run_credentials WHERE run_id = ?").get(runId);
+    assert.equal((await credential())?.revoked_at, null);
+    assert.equal((await control("workspace", true, true)).statusCode, 200);
+    const { createRepositories } = await import("../src/infrastructure/repositories.js");
+    const { webhookDeliveries } = createRepositories(db);
+    const now = new Date().toISOString();
+    const queued = [randomUUID(), randomUUID()];
+    for (const delivery of queued) {
+      await db.prepare("INSERT INTO webhook_deliveries (id, agent_id, task_id, event_type, payload, status, attempt_count, next_attempt_at, created_at, updated_at) VALUES (?, ?, ?, 'task.assigned', '{}', 'RETRYING', 1, ?, ?, ?)").run(delivery, agentId, created.json().task.id, now, now, now);
+      assert.equal(await webhookDeliveries.claim(delivery, now, now), false);
+    }
+    assert.deepEqual(await webhookDeliveries.listDue(now, 100), []);
+    await db.prepare("UPDATE webhook_deliveries SET status = 'FAILED' WHERE id = ?").run(queued[0]);
+    const retry = await app.inject({ method: "POST", url: `/api/users/webhook-deliveries/${queued[0]}/retry`, headers });
+    assert.match(retry.body, /Agent work is paused/);
+    await db.prepare("UPDATE webhook_deliveries SET status = 'RETRYING' WHERE id = ?").run(queued[0]);
+    assert.ok((await credential())?.revoked_at);
+    const state = await app.inject({ method: "GET", url: `/api/agent-work/${id}`, headers });
+    assert.equal(state.json().length, 2);
+    assert.equal(state.json()[0].reason, "Broken main");
+    assert.equal((await control(id, false, false, agent)).statusCode, 403);
+    assert.equal((await control(id, false)).statusCode, 200);
+    assert.equal((await start()).statusCode, 409);
+    for (const action of ["RESUME", "RETRY", "REASSIGN", "ANSWER"]) {
+      const response = await app.inject({ method: "POST", url: `/api/runs/${runId}/interventions`, headers: { ...headers, "idempotency-key": randomUUID() }, payload: { action, controlVersion: 2, agentId, input: "continue" } });
+      assert.match(response.body, /Agent work is paused/);
+    }
+  } finally {
+    await control(id, false);
+    await control("workspace", false);
+  }
+  const deliveries = await db.prepare("SELECT DISTINCT next_attempt_at FROM webhook_deliveries WHERE task_id = ? AND status = 'RETRYING'").all(created.json().task.id);
+  assert.ok(deliveries.length >= 2);
+  assert.equal((await db.prepare("SELECT control_state FROM agent_runs WHERE id = ?").get(runId))?.control_state, "PAUSED");
+  assert.equal((await start()).statusCode, 201);
+});
+
 test("structured run interventions are authorized, idempotent, audited, and fence stale workers", async () => {
   await db.prepare("INSERT OR IGNORE INTO project_members (project_id, user_id, role, created_at) VALUES (?, ?, 'MEMBER', ?)").run(projectId, agentId, new Date().toISOString());
   const webhook = await app.inject({ method: "PATCH", url: `/api/users/${agentId}/webhook`, headers: { authorization: `Bearer ${jwtToken}` }, payload: { webhookUrl: "https://agent.example/agents/codex" } });
