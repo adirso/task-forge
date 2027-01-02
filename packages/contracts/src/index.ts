@@ -531,7 +531,7 @@ export type ProjectArchiveFilter = (typeof PROJECT_ARCHIVE_FILTERS)[number];
 export const projectListQuerySchema = z.object({ archived: z.enum(PROJECT_ARCHIVE_FILTERS).default("active") });
 
 export const phaseCreateSchema = z.object({
-  number: z.number().int().min(1).max(10000),
+  number: z.number().int().min(1).max(10000).optional(),
   goal: z.string().trim().min(1).max(1000),
   isActive: z.boolean().default(false),
 });
