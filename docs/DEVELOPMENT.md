@@ -10,6 +10,8 @@ apps/
   web/        React/Vite client
   smithy/     Optional signed Beta runner for configured agent commands
   one-above-all/ Optional service that runs a project's active phase
+  merge-worker/ Optional worker that merges authorized pull requests
+  delivery-monitor/ Optional worker that closes tasks after GitHub merges
   mcp/        Optional MCP server that gives agents typed TaskForge tools
 packages/
   contracts/  Shared Zod validation and TypeScript domain types
@@ -31,6 +33,7 @@ npm run db:seed    # Idempotent demo seed
 npm run admin:bootstrap # Create or rotate the production administrator
 npm run test:e2e     # Browser regression suite (install Chromium once first)
 npm run test:e2e:install
+npm run media:readme # Re-create the README screenshots and demo; needs Chromium and ffmpeg
 npm run test:docker  # Build and check the Docker image; add "-- mysql" for MySQL
 ```
 

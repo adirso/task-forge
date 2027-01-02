@@ -1,6 +1,6 @@
 {
   "name": "taskforge",
-  "version": "0.1.85",
+  "version": "0.1.86",
   "private": true,
   "license": "MIT",
   "workspaces": [
@@ -23,6 +23,7 @@
     "test:version": "node --test scripts/check-version.test.mjs",
     "test:release-tag": "node --test scripts/release-tag.test.mjs",
     "test:docker": "node scripts/docker-smoke.mjs",
+    "media:readme": "node --import tsx scripts/readme-media/index.mjs",
     "test:e2e": "playwright test",
     "test:e2e:install": "playwright install chromium",
     "dev:merge-worker": "npm run dev -w @taskforge/merge-worker",

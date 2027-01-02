@@ -112,7 +112,7 @@ Migrations cannot be undone. To go back, check out the previous version and rest
 
 ### Connect Smithy
 
-Smithy is not in the image: it needs your agent tools, their sign-ins, and the sandbox of the computer it runs on. Run it from a clone with Node.js, as described in the [README](../README.md#-connect-your-agents), and use `http://127.0.0.1:8080` as the TaskForge address.
+Smithy is not in the image: it needs your agent tools, their sign-ins, and the sandbox of the computer it runs on. Run it from a clone with Node.js, as described in the [Smithy guide](SMITHY.md), and use `http://127.0.0.1:8080` as the TaskForge address.
 
 Smithy listens only on `127.0.0.1`, which inside a container means the container itself:
 

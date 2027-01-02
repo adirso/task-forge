@@ -23,6 +23,11 @@ GITHUB_PRIVATE_KEY=<private-key>
 
 Grant the TaskForge token `task:read`, `task:update:status`, `task:update:notes` and `task:update:branch`. For projects with protected paths or diff limits, also grant the dedicated monitor `task:delivery:confirm` to close externally merged PRs. Keep this scope off reviewer and implementation tokens.
 
+`TASKFORGE_API_URL` is the server origin. Startup checks project access with a
+read. Write permissions are checked when used; `task:update:branch` covers
+pull request state updates. Instead of the three GitHub App settings, you can
+set `GITHUB_TOKEN` to a token with pull request read access.
+
 The GitHub App needs repository **Metadata: read**, **Contents: read**, and
 **Pull requests: read** only. Install it only on repositories that should be
 monitored. Do not put tokens or private keys in source control, updates, or
