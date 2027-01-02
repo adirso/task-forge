@@ -35,6 +35,7 @@ export class InboxApplicationService {
             const task = await repositories.tasks.findById(entry.taskId);
             const risk = reviewRisk(policy, gate, task?.pullRequestUrl ?? null);
             if (risk.matched.length && (risk.humanPending || gate?.approvedHeadSha || task?.status === "APPROVED")) {
+              if (risk.humanPending && gate?.delivery?.firstSeenAt) entry.waitingSince = gate.delivery.firstSeenAt;
               entry.detail = "Protected files • " + risk.matched.join(", ");
               tasks.push({ ...entry, reason: risk.humanPending ? "Protected files need your approval" : REASONS[entry.type], id: entry.type + ":" + entry.sourceId });
               continue;

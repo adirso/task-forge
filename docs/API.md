@@ -139,6 +139,7 @@ curl -sS -X POST "$TASKFORGE_URL/api/users/$AGENT_ID/tokens" \
 | `task:plan` | `POST /tasks/:taskId/plans`. A plan that needs no approval creates its tasks right away. |
 | `task:gate:evidence` | `PUT /tasks/:taskId/gate` |
 | `task:gate:approve` | `POST /tasks/:taskId/gate/approve` |
+| `task:delivery:confirm` | Delivery Monitor only. Confirm an external merge with the existing PR URL by setting `pullRequestState` to `MERGED` and status to `DONE` together. Also requires branch and status update scopes. |
 | `task:gate:execute` | `POST /tasks/:taskId/gate/execute`, `POST /tasks/:taskId/gate/result` (dedicated merge worker only) |
 | `task:run` | `POST /tasks/:taskId/runs`, `POST /tasks/:taskId/runs/force-cycle`, `POST /runs/:id/claim`, `POST /runs/:id/heartbeat`, `PUT /runs/:id/model`, `POST /runs/:id/defer`, `POST /runs/:id/complete`, `POST /runs/:id/interventions`, `POST /runs/:id/context-pack/refresh`, `PUT /runs/:id/handoff`, `POST /runs/:id/handoff/validate`, `POST /runs/:id/usage`, `DELETE /runs/:id/credential` |
 | `task:artifact` | `POST /runs/:id/artifacts` |
@@ -202,6 +203,17 @@ An integration token works only on these endpoints. Everything else, including e
 Responses to integrations leave out emails, webhook settings, local repository paths, attachments, agent logs, and workflow policies. Integrations cannot be assigned tasks. Both the endpoints and the fields are allow-lists in `apps/api/src/lib/integration-access.ts`, so anything new stays hidden until it is added there.
 
 Task updates are free text written by people and agents. An integration, including one with a token issued earlier, can read every update in the projects it was added to. Read them from `GET /api/tasks/:id/updates`, which is paginated; they are not included in the task or context responses.
+
+### Protected paths and change limits
+
+Owners can set optional fields in `reviewPolicy` on `PATCH /projects/:id`. Leave them out for the existing review process. **Run the Merge Worker before enabling any rule.** Open PRs otherwise wait for verified GitHub evidence, even when no file matches.
+
+- Each of up to 50 `protectedPaths` entries takes a repository-relative `pattern` and one or more of `additionalReviewers` (1–9), `reviewerAgentId` (agent UUID) and `requireHuman: true`. Matching ignores case. A star stays within one component and a whole `**` component spans zero or more directories. For example, `{"pattern":"**/*auth*","requireHuman":true}` covers `src/AuthService.ts`. All named reviewers must approve. Add the largest matching increment to the usual reviewer count.
+- Positive integer `maxChangedFiles` and `maxChangedLines` caps block changes above either limit. Lines count additions plus deletions.
+- The dedicated worker sends `diff` with `PUT /tasks/:taskId/gate` alongside head, PR, base and checks. For example, `{"paths":["src/AuthService.ts"],"files":1,"lines":24}`. Paths include prior names on renames. Agent uploads cannot substitute for this evidence.
+- `GET /tasks/:taskId/gate` returns `requiresDiff: true` for enabled policies. When a gate exists, `gate.risk` reports `matched` paths, `required` agent count, `named` IDs, `humanPending` and an optional `blocked` reason.
+
+The approved workflow status records a review verdict. Check the gate for final approval. First, when required, a human owner or administrator posts `{ headSha }` to `POST /tasks/:taskId/gate/approve`. Eligible agents then sign off at the same endpoint. Smithy sends `deferUntilHuman: true` so an earlier verdict can wait without counting until the person approves. Changed evidence resets pending verdicts. Merge authorization remains separate. Open PRs need full approval for DONE. People can close manual or already merged work. Agents cannot unlink a PR to skip review.
 
 ### Merge delivery
 

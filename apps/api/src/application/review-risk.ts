@@ -27,7 +27,7 @@ export function reviewRisk(policy: ProjectReviewPolicy, gate: TaskGate | null, u
   const diff = gate?.delivery?.pullRequestUrl === url ? gate?.delivery?.diff : undefined;
   const matched = new Set<string>();
   const rules = (policy.protectedPaths ?? []).filter(rule => {
-    const hits = diff?.paths.filter(path => matches(rule.pattern, path, "/")) ?? [];
+    const hits = diff?.paths.filter(path => matches(rule.pattern.toLowerCase(), path.toLowerCase(), "/")) ?? [];
     hits.forEach(path => matched.add(path));
     return hits.length > 0;
   });

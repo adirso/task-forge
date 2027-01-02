@@ -701,6 +701,7 @@ export const TOKEN_SCOPES = [
   "task:gate:evidence",
   "task:gate:approve",
   "task:gate:execute",
+  "task:delivery:confirm",
   "task:plan",
   "task:artifact",
   "task:run",
@@ -1258,7 +1259,7 @@ export interface TaskGate {
   approvedHeadSha: string | null; approvedById: string | null; approvedAt: string | null;
   mergedHeadSha: string | null; mergedById: string | null; mergedAt: string | null; updatedAt: string;
   risk?: { matched: string[]; required: number; named: string[]; humanPending: boolean; blocked?: string };
-  delivery?: { diff?: TrustedDiff; humanApprovedBy?: string; pullRequestUrl: string; baseRef: string; status: "WAITING" | "FAILED" | "MERGED"; error: string | null; confirmedAt: string | null } | null;
+  delivery?: { diff?: TrustedDiff; firstSeenAt?: string; pendingReviewers?: string[]; humanApprovedBy?: string; pullRequestUrl: string; baseRef: string; status: "WAITING" | "FAILED" | "MERGED"; error: string | null; confirmedAt: string | null } | null;
   repair?: GateRepair | null;
 }
 /** Automatic repairs of this pull request after failed checks or merge conflicts. */

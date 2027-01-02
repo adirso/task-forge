@@ -209,10 +209,10 @@ test("wrong PR base reports the expected target once across sweeps", async () =>
 });
 
 test("verified paths require human and additional reviewers even when omitted by the agent", async () => {
-  const policy = { ...project.reviewPolicy, protectedPaths: [{ pattern: "**/auth/**", requireHuman: true, additionalReviewers: 1 }] };
+  const policy = { ...project.reviewPolicy, protectedPaths: [{ pattern: "**/*auth*", requireHuman: true, additionalReviewers: 1 }] };
   const { service, artifacts } = setup(policy);
   const ci = { actor: { ...worker.actor, tokenScopes: ["task:gate:execute", "task:gate:evidence"] } };
-  const diff = { paths: ["src/auth/login.ts"], files: 1, lines: 9 };
+  const diff = { paths: ["src/AuthService.ts"], files: 1, lines: 9 };
   artifacts.push({ type: "CHANGED_FILES", headSha: binding.headSha, metadata: { files: ["README.md"] } });
   await service.record(human, task.id, evidence);
   await assert.rejects(service.approve(codex, task.id, binding.headSha), /verified GitHub/);
