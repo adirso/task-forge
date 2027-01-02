@@ -28,6 +28,7 @@ export function ManagementSettings({ agents, policy, workflowEnabled, onChange }
             {agents.map((agent) => <option key={agent.id} value={agent.id} disabled={taken.includes(agent.id)}>{agent.name}</option>)}
           </select></label>;
         })}
+        <label><input type="checkbox" checked={policy.preferDisjointFiles ?? false} onChange={event => onChange({ ...policy, preferDisjointFiles: event.target.checked })} />Prefer ready tasks without file overlaps</label>
         <label>Tasks at once<input aria-label="One Above All tasks at once" type="number" min={1} max={10} required value={policy.maxActiveTasks || ""} onChange={(event) => onChange({ ...policy, maxActiveTasks: Number(event.target.value) })} /></label>
       </div>}
       <small>{policy ? "Unassigned Backlog tasks in the active phase start by themselves, in priority order. Fixes go back to the implementer and re-reviews to the reviewer. The manager is the agent the service signs in as. You still approve merges." : "Off by default. The service starts Backlog tasks in the active phase and hands them between your implementer and reviewer."}</small>

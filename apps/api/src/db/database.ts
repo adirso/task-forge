@@ -1076,7 +1076,27 @@ export const migrations: readonly Migration[] = [
     },
   },
   {
-    version: "0051_review_provider",
+    version: "0051_gate_diff_capacity",
+    async up(db, dialect) {
+      if (dialect === "mysql") await db.run("ALTER TABLE task_gate_evidence MODIFY delivery_json MEDIUMTEXT NULL", []);
+    },
+  },
+  {
+    version: "0052_merge_leases",
+    async up(db) {
+      await db.run("CREATE TABLE IF NOT EXISTS merge_leases (target_key CHAR(64) PRIMARY KEY, holder CHAR(36) NOT NULL, expires_at VARCHAR(32) NOT NULL)", []);
+    },
+  },
+  {
+    version: "0053_expected_files",
+    async up(db, dialect) {
+      for (const table of ["tasks", "agent_plans"]) {
+        if (!(await hasColumn(db, dialect, table, "expected_files"))) await db.run(`ALTER TABLE ${table} ADD COLUMN expected_files TEXT NULL`, []);
+      }
+    },
+  },
+  {
+    version: "0054_review_provider",
     async up(db, dialect) {
       for (const table of ["agent_runs", "task_gate_approvals"]) {
         if (!(await hasColumn(db, dialect, table, "provider"))) {
@@ -1086,8 +1106,11 @@ export const migrations: readonly Migration[] = [
     },
   },
   {
-    version: "0052_moved_run_provider",
+    version: "0055_moved_run_provider",
     async up(db, dialect) {
+      if (!(await hasColumn(db, dialect, "agent_runs", "prior_contributors"))) {
+        await db.run("ALTER TABLE agent_runs ADD COLUMN prior_contributors TEXT NULL", []);
+      }
       if (!(await hasColumn(db, dialect, "agent_runs", "moved_from_provider"))) {
         await db.run("ALTER TABLE agent_runs ADD COLUMN moved_from_provider VARCHAR(120) NULL", []);
       }

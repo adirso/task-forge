@@ -9,8 +9,13 @@ export const providerFallback = "Review provider fallback. A different provider 
 export function contributorProviders(runs: AgentRunEntity[]) {
   return runs.flatMap(run => {
     if (!["IMPLEMENTATION", "FIX"].includes(run.kind)) return [];
-    return [...(run.movedFromAgentId ? [run.movedFromProvider] : []), ...(run.executedById ? [run.provider] : [])];
+    return [...(run.priorContributors ?? []).map(item => item.provider), ...(run.movedFromAgentId ? [run.movedFromProvider] : []), ...(run.executedById ? [run.provider] : [])];
   });
+}
+
+export function contributed(runs: AgentRunEntity[], id: string) {
+  return runs.some(run => ["IMPLEMENTATION", "FIX"].includes(run.kind) &&
+    (run.executedById === id || run.movedFromAgentId === id || run.priorContributors?.some(item => item.agentId === id)));
 }
 
 export function providerMismatch(authors: (string | null | undefined)[], reviewer?: string | null) {
@@ -23,7 +28,7 @@ export function providerMismatch(authors: (string | null | undefined)[], reviewe
 export async function chooseReviewer(r: RepositorySet, projectId: string, policy: ProjectReviewPolicy, runs: AgentRunEntity[], candidates: string[], explicitId?: string) {
   const changes = runs.filter(run => run.kind === "IMPLEMENTATION" || run.kind === "FIX");
   const authors = contributorProviders(changes);
-  const independent = candidates.filter(id => !changes.some(run => run.executedById === id || run.movedFromAgentId === id)
+  const independent = candidates.filter(id => !contributed(changes, id)
     && (!policy.allowedReviewerAgentIds.length || policy.allowedReviewerAgentIds.includes(id)));
   for (const id of independent) {
     const provider = await r.runs.latestProvider(projectId, id);

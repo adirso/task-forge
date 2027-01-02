@@ -110,7 +110,13 @@ export class AgentRunApplicationService {
       if (run.kind !== "PLAN" && agent?.cooldownUntil && agent.cooldownUntil > now && task.assigneeId === userId && ["PENDING", "FAILED"].includes(run.status)) {
         return { parked: await parkRun(r, project, task, run, { agentId: userId, until: agent.cooldownUntil, reason: agent.cooldownReason ?? "The provider's limit is not over yet.", attempted: false }, now, this.newId) };
       }
-      const claimed = await r.runs.claim(runId, userId, now, new Date(Date.parse(now) + Math.max(5_000, Math.min(15 * 60_000, leaseMs))).toISOString());
+      // A retry or reassignment replaces both labels. Preserve the previous attempt in the same conditional write.
+      const prior = [...run.priorContributors ?? []];
+      if (run.executedById && ["IMPLEMENTATION", "FIX"].includes(run.kind)) {
+        prior.push({ agentId: run.executedById, provider: run.provider ?? null });
+      }
+      const expires = new Date(Date.parse(now) + Math.max(5_000, Math.min(15 * 60_000, leaseMs))).toISOString();
+      const claimed = await r.runs.claim(runId, userId, now, expires, run.controlVersion, prior);
       if (!claimed) throw new ValidationError("Agent run is already leased or no longer runnable");
       const targetBase = await mergeBase(r, project, task, run.kind === "IMPLEMENTATION" || run.kind === "FIX");
       return { run: { ...(await r.runs.findById(runId))!, targetBase } };

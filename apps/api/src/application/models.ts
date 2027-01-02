@@ -100,6 +100,7 @@ export interface AgentRunEntity {
   /** Provider limits this run has met. */
   retryCount?: number;
   /** The agent whose provider limit moved this run to the agent it is assigned to now. */
+  priorContributors?: { agentId: string; provider: string | null }[];
   movedFromProvider?: string | null;
   movedFromAgentId?: string | null;
   repairKind?: RepairKind | null;
@@ -133,6 +134,7 @@ export interface AgentPlanEntity {
   status: AgentPlanStatus;
   summary: string;
   risks: string[];
+  expectedFiles?: string[];
   acceptanceEvidence: string[];
   requiresApproval: boolean;
   items: AgentPlanItem[];
@@ -383,6 +385,8 @@ export interface TaskEntity {
   number: number;
   title: string;
   description: string;
+  expectedFiles?: string[];
+  fileWarnings?: Array<{ number: number; title: string; paths: string[] }>;
   definitionOfDone: string;
   status: TaskStatus;
   priority: TaskPriority;

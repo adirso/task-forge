@@ -1,3 +1,4 @@
+import { assertRisk, requiresDiff, reviewRisk } from "./review-risk.js";
 import { randomUUID } from "node:crypto";
 import { DEFAULT_AGENT_WORKFLOW, DEFAULT_DEPENDENCY_RESOLUTION_STATUSES, TASK_CLAIM_SOURCE_STATUSES, TASK_CLAIM_TARGET_STATUS, TASK_REVIEW_STATUSES, type AgentRoutingRequest, type TaskStatus } from "@taskforge/contracts";
 import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from "./errors.js";
@@ -21,7 +22,7 @@ export class TaskApplicationService implements TaskService {
   async list(context: ProjectContext, filters: TaskFilters | undefined, page: PageRequest) { return this.unitOfWork.run(async (repositories) => { await this.assertProjectAccess(repositories, context); return repositories.tasks.listByProject(context.projectId, filters, page); }); }
 
   private BRANCH_FIELDS = new Set(["branch", "pullRequestUrl", "pullRequestTitle", "pullRequestState"] as const);
-  private META_FIELDS = new Set(["title", "description", "definitionOfDone", "priority", "type", "assigneeId", "parentId", "dueDate", "estimatePoints", "phaseId", "tags", "dependencyIds"] as const);
+  private META_FIELDS = new Set(["title", "description", "definitionOfDone", "expectedFiles", "priority", "type", "assigneeId", "parentId", "dueDate", "estimatePoints", "phaseId", "tags", "dependencyIds"] as const);
 
 
   async get(context: RequestContext, taskId: string) { return this.unitOfWork.run(async (repositories) => { const task = await this.requireTask(repositories, taskId); await this.assertProjectAccess(repositories, context, task.projectId); return task; }); }
@@ -43,6 +44,9 @@ export class TaskApplicationService implements TaskService {
       await repositories.activity.record({ projectId: task.projectId, taskId: task.id, actorId: context.actor.userId, action: "task.created", metadata: { title: task.title } });
       if (task.assigneeId && task.assigneeId !== context.actor.userId) await this.notify(repositories, task.assigneeId, task, context, "TASK_ASSIGNED", "Task assigned to you");
       const automated = await this.automationEngine.apply(repositories, context, null, task, "TASK_CREATED");
+      if (automated.pullRequestUrl && (automated.pullRequestState !== "MERGED" || context.actor.kind !== "HUMAN") && project.reviewPolicy && requiresDiff(project.reviewPolicy) && [project.agentWorkflow?.approved, "APPROVED", "DONE"].includes(automated.status)) {
+        assertRisk(project.reviewPolicy, null, automated.pullRequestUrl);
+      }
       if (automated.assigneeId && automated.assigneeId !== context.actor.userId) await enqueueTaskAssignedWebhook(repositories, automated, context, this.newId, this.now);
       return repositories.tasks.findById ? await repositories.tasks.findById(automated.id) ?? automated : automated;
     }, (error) => this.persistAutomationFailure(error));
@@ -68,6 +72,10 @@ export class TaskApplicationService implements TaskService {
         }
         if (context.actor.kind === "AGENT") await this.assertAgentHandoff(repositories, context, project, existing, input);
       }
+      if (context.actor.kind === "AGENT" && existing.pullRequestUrl && input.pullRequestUrl !== undefined && !input.pullRequestUrl) {
+        const project = await repositories.projects.findById(existing.projectId);
+        if (project && requiresDiff(project.reviewPolicy)) throw new ValidationError("Only a person can unlink a pull request under review policy");
+      }
       await this.validateRelations(repositories, existing.projectId, taskId, input, existing.assigneeId);
       const { tags, dependencyIds, runId, ...fields } = input;
       const now = this.now();
@@ -89,7 +97,25 @@ export class TaskApplicationService implements TaskService {
       const automated = await this.automationEngine.apply(repositories, context, existing, { ...task, updatedAt: now }, "TASK_UPDATED");
       await revokeMergeOnCancellation(repositories, context, existing, automated, now);
       if (automated.status !== existing.status) {
-        const approvedStatus = (await repositories.projects.findById(existing.projectId))?.agentWorkflow?.approved ?? "APPROVED";
+        const project = await repositories.projects.findById(existing.projectId);
+        const approvedStatus = project?.agentWorkflow?.approved ?? "APPROVED";
+        if (project?.reviewPolicy && requiresDiff(project.reviewPolicy) && [approvedStatus, "APPROVED", "DONE"].includes(automated.status)) {
+          const url = automated.pullRequestUrl;
+          if (url) {
+            const gate = await repositories.gates.findByTask(taskId);
+            const confirmed = automated.pullRequestState === "MERGED" && (
+              context.actor.kind === "HUMAN" ||
+              (context.actor.tokenScopes?.includes("task:delivery:confirm") && input.pullRequestState === "MERGED" && existing.pullRequestUrl === url) ||
+              (gate?.delivery?.pullRequestUrl === url && gate.delivery.status === "MERGED")
+            );
+            // Smithy signs the reviewed head after the workflow verdict. Only the gate certifies quorum.
+            if (!confirmed && automated.status === "DONE") assertRisk(project.reviewPolicy, gate, url);
+            else if (!confirmed) {
+              const { blocked } = reviewRisk(project.reviewPolicy, gate, url);
+              if (blocked) throw new ValidationError(blocked);
+            }
+          }
+        }
         if (automated.status === approvedStatus) await assertVisualProofForTask(repositories, taskId);
       }
       const escalated = automated.status !== existing.status ? await this.escalateFixRequest(repositories, context, automated, assigneeChanged && context.actor.kind === "HUMAN") : null;
@@ -109,8 +135,12 @@ export class TaskApplicationService implements TaskService {
           && automated.assignee?.kind !== "HUMAN") {
           const explicit = input.assigneeId && input.assigneeId === automated.assigneeId && context.actor.kind === "HUMAN"
             && (context.actor.role === "ADMIN" || project.ownerId === context.actor.userId);
-          return this.routeReview(repositories, context, project, automated, managedRole,
+          const routed = await this.routeReview(repositories, context, project, automated, managedRole,
             explicit ? { overrideAgentId: input.assigneeId!, requiredSkills: [] } : undefined, true);
+          if (routed.status !== existing.status && routed.assignee?.kind === "AGENT" && routed.assigneeId !== context.actor.userId) {
+            await enqueueTaskStatusWebhook(repositories, routed, existing.status, context, runId ?? null, this.newId, this.now);
+          }
+          return routed;
         }
       }
       if (managedRole && automated.assigneeId !== context.actor.userId) await recordHandOver(repositories, automated, managedRole, this.now());
@@ -150,6 +180,7 @@ export class TaskApplicationService implements TaskService {
     const members = (await repositories.memberships.list(project.id)).filter(member => member.kind === "AGENT");
     const counts = await repositories.tasks.activeAssignmentCounts(members.map(member => member.id));
     const candidates: string[] = [];
+    const busyAgents: string[] = [];
     const waiting: string[] = [];
     for (const member of members.sort(byWorkload(counts))) {
       if (input?.overrideAgentId && member.id !== input.overrideAgentId) continue;
@@ -158,18 +189,21 @@ export class TaskApplicationService implements TaskService {
       if (!profile && input?.requiredSkills?.length) continue;
       if (profile && !supportsTask(member, task, normalizeRepository(project.repoUrl ?? "") ?? "", input?.requiredSkills ?? [])) continue;
       const busy = profile && (counts.get(member.id) ?? 0) - Number(member.id === task.assigneeId) >= profile.maxConcurrency;
-      if (busy || (member.cooldownUntil && member.cooldownUntil > now) || await agentUnavailableReason(repositories, project, member.id)) {
+      if ((member.cooldownUntil && member.cooldownUntil > now) || await agentUnavailableReason(repositories, project, member.id)) {
         waiting.push(member.id);
         continue;
       }
-      if (member.id === task.assigneeId) candidates.unshift(member.id);
+      if (busy) busyAgents.push(member.id);
+      else if (member.id === task.assigneeId) candidates.unshift(member.id);
       else candidates.push(member.id);
     }
     const choice = await chooseReviewer(repositories, project.id, project.reviewPolicy, await repositories.runs.listForTask(task.id),
-      [...candidates, ...waiting], input?.overrideAgentId);
+      [...candidates, ...busyAgents, ...waiting], input?.overrideAgentId);
     if (choice && waiting.includes(choice.id)) {
-      if (input) throw new ConflictError("The requested reviewer is temporarily unavailable or at capacity");
-      return task;
+      const message = "Review is waiting because the selected reviewer is unavailable. Retry routing when they return or choose another reviewer.";
+      await postTaskNote(repositories, context, task.id, message, now, this.newId);
+      await this.notify(repositories, project.ownerId, task, context, "REVIEW_REQUESTED", message);
+      return repositories.tasks.update(task.id, { assigneeId: project.ownerId });
     }
     if (!choice) {
       if (input?.overrideAgentId) throw new ValidationError("The requested reviewer is unavailable or does not meet the project review policy");

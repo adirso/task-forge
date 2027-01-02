@@ -1,11 +1,19 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { formatCountdown, formatNextAttempt, getRunHealth, latestRunLog, runModelLabel, runIsWaitingForInput, runLogs } from "../src/lib/runObservability.js";
+import { formatCountdown, formatNextAttempt, getRunHealth, inactivityLabel, latestRunLog, runModelLabel, runIsWaitingForInput, runLogs } from "../src/lib/runObservability.js";
 import type { AgentLog, AgentRun } from "../src/lib/api.js";
 
 const now = Date.parse("2026-08-25T12:00:00.000Z");
 const run = (overrides: Partial<AgentRun> = {}): AgentRun => ({ id: "run-1", taskId: "task-1", projectId: "project-1", requestedById: "agent-1", executedById: "agent-1", kind: "IMPLEMENTATION", status: "RUNNING", controlState: "ACTIVE", controlVersion: 1, assignedAgentId: "agent-1", inputRequest: null, inputResponse: null, inputRequestedAt: null, inputAnsweredAt: null, takeoverById: null, attemptCount: 1, maxAttempts: 3, leaseOwner: "smithy", leaseExpiresAt: "2026-08-25T12:02:00.000Z", heartbeatAt: "2026-08-25T11:59:30.000Z", timeoutAt: "2026-08-25T12:10:00.000Z", lastError: null, createdAt: "2026-08-25T11:58:00.000Z", updatedAt: "2026-08-25T11:59:30.000Z", completedAt: null, ...overrides });
 const log = (content: string, sequence: number): AgentLog => ({ id: `log-${sequence}`, taskId: "task-1", runId: "run-1", provider: "codex", stream: "stdout", category: "output", sequence, eventId: null, content, createdAt: `2026-08-25T11:${59 - sequence}:00.000Z` });
+
+test("activity age ignores fresh heartbeats, warnings and other runs", () => {
+  const logs = [log("working", 1), { ...log("warning", 0), stream: "system" as const }, { ...log("busy", 0), runId: "other" }];
+  assert.equal(inactivityLabel(run(), logs, now), "No activity for 2 minutes");
+  assert.equal(inactivityLabel(run(), [], now), "No activity for 2 minutes");
+  assert.equal(inactivityLabel(run(), [log("done", 0)], now), "No activity for 1 minute");
+  assert.equal(inactivityLabel(run({ status: "FAILED" }), logs, now), null);
+});
 
 test("classifies active and waiting-for-input runs", () => {
   assert.equal(getRunHealth(run(), now).kind, "LIVE");

@@ -1,3 +1,4 @@
+import { sharedPaths } from "@taskforge/contracts";
 import type { ManagementSnapshot, ManagementTask, TaskManagementAction } from "@taskforge/contracts";
 
 const SECOND = 1_000;
@@ -25,7 +26,10 @@ export function decide(snapshot: ManagementSnapshot, unavailableSince: ReadonlyM
   let active = snapshot.tasks.filter((task) => task.active).length;
   let implementerAway = false;
 
-  for (const task of [...snapshot.tasks].sort((a, b) => Number(a.status === "BACKLOG") - Number(b.status === "BACKLOG"))) {
+  const queue = [...snapshot.tasks].sort((a, b) => Number(a.status === "BACKLOG") - Number(b.status === "BACKLOG"));
+  const initialLength = queue.length;
+  const selected: string[] = [];
+  for (const [index, task] of queue.entries()) {
     const { latestRun: run, dispatch, next } = task;
     if (task.assigneeKind === "HUMAN" || (task.hold && task.hold.kind !== "AGENT_WAIT")) continue;
     const add = (action: TaskManagementAction["action"], extra: object = {}) => {
@@ -74,6 +78,12 @@ export function decide(snapshot: ManagementSnapshot, unavailableSince: ReadonlyM
     if (!waiting || (run?.completedAt && now - Date.parse(run.completedAt) < SETTLE_MS)) continue;
     const starting = task.status === "BACKLOG" || task.status === workflow.implementationQueue;
     if (starting && (implementerAway || task.blockedBy.length || active - Number(task.active) >= policy.maxActiveTasks)) continue;
+    // Defer at most once. Revisit conflicts in priority order with any spare capacity.
+    if (starting && policy.preferDisjointFiles && index < initialLength &&
+        (task.fileConflict || sharedPaths(selected, task.expectedFiles ?? []).length)) {
+      queue.push(task);
+      continue;
+    }
     // An unclaimed run is offered again, which does not use another one.
     if (task.runCount >= task.runLimit && run?.status !== "PENDING") { add("REQUEST_RUNS"); continue; }
     if (next.holdReason) { hold(next.holdReason); continue; }
@@ -85,6 +95,7 @@ export function decide(snapshot: ManagementSnapshot, unavailableSince: ReadonlyM
     const agent = agents.get(next.agentId);
     if (agent && agent.maxConcurrency !== null && agent.busyTasks >= agent.maxConcurrency) continue;
     add("DISPATCH");
+    if (starting && policy.preferDisjointFiles) selected.push(...task.expectedFiles ?? []);
     if (agent) agent.busyTasks += 1;
     if (!task.active) active += 1;
   }

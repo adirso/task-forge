@@ -1,3 +1,4 @@
+import { warnings } from "../application/file-scope.js";
 import { randomUUID } from "node:crypto";
 import { DEFAULT_DEPENDENCY_RESOLUTION_STATUSES, DEFAULT_PROJECT_REVIEW_POLICY, DEFAULT_PROJECT_STATUSES, TASK_STATUSES, agentBudgetLimitsSchema, agentCapabilityProfileSchema, agentWorkflowSchema, dependencyResolutionStatusesSchema, projectEscalationPolicySchema, projectManagementPolicySchema, projectReviewPolicySchema, type AgentArtifactMetadata, type AgentArtifactType, type AgentUsageBreakdown, type AgentUsageReport, type AgentUsageTotals, type AlertItemType, type RunLimitRequest, type TaskStatus } from "@taskforge/contracts";
 import type { AccountLinkEntity, UserCredentials, ActivityEntity, AlertSubscriptionEntity, BackupScheduleEntity, InboxEntryEntity, FinishedPhaseEntity, AgentArtifactEntity, AgentArtifactSummary, AgentBudgetEntity, AgentContextPackEntity, AgentHandoffEntity, AgentLastActiveEntity, AgentLogEntity, AgentPlanEntity, AgentRunCredentialEntity, AgentRunEntity, AgentUsageEventEntity, ApiTokenEntity, AttachmentEntity, AutomationEntity, DeliveryMonitorHealthEntity, NotificationEntity, PageRequest, PhaseEntity, ProjectEntity, ProjectTrackedTimeEntity, ReportingTaskEntity, TaskDependencyEntity, TaskDispatchEntity, TaskHoldEntity, TaskEntity, TaskFindingEntity, TaskGateEntity, TaskStatusCountEntity, TaskTagEntity, TaskUpdateEntity, UserEntity, WebhookDeliveryEntity } from "../application/models.js";
@@ -107,7 +108,7 @@ function toPhase(row: Row): PhaseEntity {
 function toTask(row: Row): TaskEntity {
   return {
     id: text(row.id), projectId: text(row.project_id), number: Number(row.number), title: text(row.title), description: text(row.description),
-    definitionOfDone: text(row.definition_of_done), status: row.status as TaskEntity["status"], priority: row.priority as TaskEntity["priority"],
+    expectedFiles: JSON.parse(String(row.expected_files ?? "[]")), definitionOfDone: text(row.definition_of_done), status: row.status as TaskEntity["status"], priority: row.priority as TaskEntity["priority"],
     type: (row.type as TaskEntity["type"]) ?? "FEATURE",
     assigneeId: nullableText(row.assignee_id), creatorId: text(row.creator_id), parentId: nullableText(row.parent_id), branch: nullableText(row.branch),
     dueDate: nullableText(row.due_date), estimatePoints: row.estimate_points == null ? null : Number(row.estimate_points), phaseId: nullableText(row.phase_id),
@@ -167,19 +168,41 @@ function toAutomation(row: Row): AutomationEntity {
   return { id: text(row.id), projectId: text(row.project_id), name: text(row.name), enabled: Boolean(row.enabled), trigger: row.trigger as AutomationEntity["trigger"], actorType: row.actor_type as AutomationEntity["actorType"], actorId: nullableText(row.actor_id), service: nullableText(row.service), conditions: parse(row.conditions), actions: parse(row.actions), createdAt: date(row.created_at), updatedAt: date(row.updated_at) };
 }
 
+async function projectScopes(db: DatabasePort, tasks: TaskEntity[]) {
+  const projects = [...new Set(tasks.map(task => task.projectId))];
+  const where = `t.project_id IN (${projects.map(() => "?").join(",")}) AND t.status NOT IN ('DONE','FAILED','CANCELLED') AND (t.pull_request_state IS NULL OR t.pull_request_state <> 'MERGED')`;
+  const rows = await db.prepare(`SELECT t.id, t.project_id, t.number, t.title, t.status, t.assignee_id, t.expected_files, a.head_sha, a.metadata_json FROM tasks t LEFT JOIN agent_artifacts a ON t.id = a.task_id AND a.artifact_type = 'CHANGED_FILES' WHERE ${where} ORDER BY a.created_at DESC, a.id DESC`).all(...projects);
+  const heads = new Map<string, string>();
+  const changed = new Map<string, string[]>();
+  const peers = new Map<string, TaskEntity>();
+  for (const row of rows) {
+    const id = text(row.id), head = text(row.head_sha);
+    if (!peers.has(id)) peers.set(id, toTask(row));
+    if (!row.metadata_json) continue;
+    if (heads.has(id) && heads.get(id) !== head) continue;
+    heads.set(id, head);
+    const metadata = typeof row.metadata_json === "string" ? JSON.parse(row.metadata_json) : row.metadata_json;
+    const files = changed.get(id) ?? [];
+    files.push(...metadata.files);
+    changed.set(id, files);
+  }
+  return { peers: [...peers.values()], changed };
+}
+
 async function hydrateTasks(db: DatabasePort, tasks: TaskEntity[]): Promise<TaskEntity[]> {
   if (!tasks.length) return [];
   const ids = tasks.map((task) => task.id);
   const placeholders = ids.map(() => "?").join(",");
   const assigneeIds = [...new Set(tasks.map((task) => task.assigneeId).filter((id): id is string => Boolean(id)))];
   const phaseIds = [...new Set(tasks.map((task) => task.phaseId).filter((id): id is string => Boolean(id)))];
-  const [tagRows, dependencyRows, attachmentRows, assigneeRows, phaseRows, durationRows] = await Promise.all([
+  const [tagRows, dependencyRows, attachmentRows, assigneeRows, phaseRows, durationRows, scopes] = await Promise.all([
     db.prepare(`SELECT tg.*, tt.task_id AS hydrated_task_id FROM tags tg JOIN task_tags tt ON tt.tag_id = tg.id WHERE tt.task_id IN (${placeholders}) ORDER BY tg.name`).all(...ids),
     db.prepare(`SELECT td.task_id, td.depends_on_task_id, dep.project_id, p.\`key\` AS project_key, p.dependency_resolution_statuses, dep.number, dep.title, dep.status FROM task_dependencies td JOIN tasks dep ON dep.id = td.depends_on_task_id JOIN projects p ON p.id = dep.project_id WHERE td.task_id IN (${placeholders}) ORDER BY dep.number`).all(...ids),
     db.prepare(`SELECT a.*, u.id AS uploaded_user_id, u.email AS uploaded_email, u.name AS uploaded_name, u.kind AS uploaded_kind, u.role AS uploaded_role, u.avatar_url AS uploaded_avatar_url, u.created_at AS uploaded_created_at FROM task_attachments a JOIN users u ON u.id = a.uploaded_by_id WHERE a.task_id IN (${placeholders}) ORDER BY a.created_at DESC, a.id`).all(...ids),
     assigneeIds.length ? db.prepare(`SELECT * FROM users WHERE id IN (${assigneeIds.map(() => "?").join(",")})`).all(...assigneeIds) : Promise.resolve([]),
     phaseIds.length ? db.prepare(`SELECT * FROM phases WHERE id IN (${phaseIds.map(() => "?").join(",")})`).all(...phaseIds) : Promise.resolve([]),
     db.prepare(`SELECT task_id, status, entered_at, exited_at, duration_seconds FROM task_status_history WHERE task_id IN (${placeholders}) ORDER BY entered_at, id`).all(...ids),
+    projectScopes(db, tasks),
   ]);
   const grouped = <T>(rows: T[], key: (row: T) => string) => {
     const result = new Map<string, T[]>();
@@ -207,6 +230,7 @@ async function hydrateTasks(db: DatabasePort, tasks: TaskEntity[]): Promise<Task
     const blockers = taskDependencies.filter((dependency) => dependency.isBlocking);
     return {
       ...task,
+      fileWarnings: warnings(task, scopes.peers, scopes.changed),
       tags: (tags.get(task.id) ?? []).map(toTag),
       dependencies: taskDependencies,
       blockedReason: blockers.length ? `Waiting for dependencies: ${blockers.map((dependency) => `${dependency.projectKey}-${dependency.number} (${dependency.status})`).join(", ")}` : null,
@@ -356,11 +380,12 @@ function createTaskRepository(db: DatabasePort): TaskRepository {
       return toPage(mapped, page, (task) => [task.status, task.position, task.createdAt, task.id]);
     },
     async allocateNumber(projectId, status) { const project = await db.prepare(`SELECT next_task_number FROM projects WHERE id = ?${db.dialect === "mysql" ? " FOR UPDATE" : ""}`).get(projectId); if (!project) throw new Error("Project not found"); const positionRow = await db.prepare("SELECT COALESCE(MAX(position), -1) + 1 AS next FROM tasks WHERE project_id = ? AND status = ?").get(projectId, status); const position = Number(positionRow?.next ?? 0); await db.prepare("UPDATE projects SET next_task_number = next_task_number + 1, updated_at = ? WHERE id = ?").run(new Date().toISOString(), projectId); return { number: Number(project.next_task_number), position }; },
-    async create(input) { if (input.phaseId && !terminalStatuses.has(input.status)) await noteUnfinishedWork(input.phaseId); await db.prepare(`INSERT INTO tasks (id, project_id, number, title, description, definition_of_done, status, priority, type, assignee_id, creator_id, parent_id, branch, due_date, estimate_points, phase_id, pull_request_url, pull_request_title, pull_request_state, position, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(input.id, input.projectId, input.number, input.title, input.description, input.definitionOfDone, input.status, input.priority, input.type, input.assigneeId, input.creatorId, input.parentId, input.branch, input.dueDate, input.estimatePoints, input.phaseId, input.pullRequestUrl, input.pullRequestTitle, input.pullRequestState, input.position, input.createdAt, input.updatedAt); if (!terminalStatuses.has(input.status) && !durationExcludedStatuses.has(input.status)) await db.prepare("INSERT INTO task_status_history (id, task_id, status, entered_at, exited_at, duration_seconds) VALUES (?, ?, ?, ?, ?, ?)").run(randomUUID(), input.id, input.status, input.createdAt, null, null); return (await hydrateTasks(db, [input]))[0]!; },
+    async create(input) { if (input.phaseId && !terminalStatuses.has(input.status)) await noteUnfinishedWork(input.phaseId); await db.prepare(`INSERT INTO tasks (id, project_id, number, title, description, definition_of_done, expected_files, status, priority, type, assignee_id, creator_id, parent_id, branch, due_date, estimate_points, phase_id, pull_request_url, pull_request_title, pull_request_state, position, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(input.id, input.projectId, input.number, input.title, input.description, input.definitionOfDone, JSON.stringify(input.expectedFiles ?? []), input.status, input.priority, input.type, input.assigneeId, input.creatorId, input.parentId, input.branch, input.dueDate, input.estimatePoints, input.phaseId, input.pullRequestUrl, input.pullRequestTitle, input.pullRequestState, input.position, input.createdAt, input.updatedAt); if (!terminalStatuses.has(input.status) && !durationExcludedStatuses.has(input.status)) await db.prepare("INSERT INTO task_status_history (id, task_id, status, entered_at, exited_at, duration_seconds) VALUES (?, ?, ?, ?, ?, ?)").run(randomUUID(), input.id, input.status, input.createdAt, null, null); return (await hydrateTasks(db, [input]))[0]!; },
     async update(id, input) {
       const existing = await db.prepare("SELECT * FROM tasks WHERE id = ?").get(id); if (!existing) throw new Error("Task not found");
       const columns: Record<string, string> = { title: "title", description: "description", definitionOfDone: "definition_of_done", status: "status", priority: "priority", type: "type", assigneeId: "assignee_id", parentId: "parent_id", branch: "branch", dueDate: "due_date", estimatePoints: "estimate_points", phaseId: "phase_id", pullRequestUrl: "pull_request_url", pullRequestTitle: "pull_request_title", pullRequestState: "pull_request_state", position: "position" }; const fields: string[] = []; const values: unknown[] = [];
       for (const [key, column] of Object.entries(columns)) if (key in input) { fields.push(`${column} = ?`); values.push(input[key as keyof typeof input] ?? null); }
+      if (input.expectedFiles) { fields.push("expected_files = ?"); values.push(JSON.stringify(input.expectedFiles)); }
       const phaseId = "phaseId" in input ? input.phaseId ?? null : nullableText(existing.phase_id);
       if (phaseId && !terminalStatuses.has(input.status ?? String(existing.status)) && (terminalStatuses.has(String(existing.status)) || phaseId !== existing.phase_id)) await noteUnfinishedWork(phaseId);
       const changedAt = new Date().toISOString(); if (fields.length) { fields.push("updated_at = ?"); values.push(changedAt, id); await db.prepare(`UPDATE tasks SET ${fields.join(", ")} WHERE id = ?`).run(...values); }
@@ -586,7 +611,7 @@ function createInboxRepository(db: DatabasePort): InboxRepository {
       return (await Promise.all([
         list("AGENT_QUESTION", `${run}, r.input_request AS detail, COALESCE(r.input_requested_at, r.updated_at) AS waiting_since`, "JOIN agent_runs r ON r.task_id = t.id", "r.control_state = 'WAITING_FOR_INPUT'"),
         list("PLAN_APPROVAL", `pl.id AS source_id, ${noRun}, pl.summary AS detail, pl.created_at AS waiting_since`, "JOIN agent_plans pl ON pl.task_id = t.id", `pl.status = 'PROPOSED' AND ${open}`),
-        list("MERGE_DECISION", `t.id AS source_id, ${noRun}, NULL AS detail, CASE WHEN t.status = 'APPROVED' THEN ${statusSince} ELSE g.approved_at END AS waiting_since`, "LEFT JOIN task_gate_evidence g ON g.task_id = t.id", "(t.status = 'APPROVED' OR (t.status IN ('READY_FOR_REVIEW', 'IN_REVIEW', 'RE_REVIEW') AND g.approved_head_sha = g.head_sha)) AND g.merged_head_sha IS NULL AND COALESCE(t.pull_request_state, '') NOT IN ('MERGED', 'CLOSED')"),
+        list("MERGE_DECISION", `t.id AS source_id, ${noRun}, NULL AS detail, CASE WHEN t.status = 'APPROVED' THEN ${statusSince} ELSE COALESCE(g.approved_at, g.updated_at) END AS waiting_since`, "LEFT JOIN task_gate_evidence g ON g.task_id = t.id", "(t.status = 'APPROVED' OR (t.status IN ('READY_FOR_REVIEW', 'IN_REVIEW', 'RE_REVIEW') AND (g.approved_head_sha = g.head_sha OR (p.review_policy LIKE '%\"pattern\"%' AND g.delivery_json IS NOT NULL)))) AND g.merged_head_sha IS NULL AND COALESCE(t.pull_request_state, '') NOT IN ('MERGED', 'CLOSED')"),
         list("PENDING_DECISION", `t.id AS source_id, ${noRun}, NULL AS detail, ${statusSince} AS waiting_since`, "", "t.status = 'PENDING_DECISION'"),
         ...([["TASK_STUCK", "<> 'RUN_LIMIT'"], ["RUN_LIMIT_REQUEST", "= 'RUN_LIMIT'"]] as const).map(([type, kind]) => list(type, `h.id AS source_id, ${noRun}, h.reason AS detail, h.request, h.kind AS hold_kind, h.held_at AS waiting_since`, "JOIN task_holds h ON h.task_id = t.id", `h.kind ${kind} AND h.stopped_at IS NULL AND h.released_at IS NULL AND ${managed} AND ${open}`)),
         // Planning cannot supersede a delivery failure. The manager retries failures itself and holds the task when it cannot.
@@ -775,7 +800,7 @@ function createWebhookDeliveryRepository(db: DatabasePort): WebhookDeliveryRepos
 }
 
 function toAgentRun(row: Record<string, unknown>): AgentRunEntity {
-  return { id: text(row.id), taskId: text(row.task_id), projectId: text(row.project_id), requestedById: text(row.requested_by_id), executedById: nullableText(row.executed_by_id), kind: row.kind as AgentRunEntity["kind"], status: row.status as AgentRunEntity["status"], controlState: (row.control_state ?? "ACTIVE") as AgentRunEntity["controlState"], controlVersion: Number(row.control_version ?? 0), assignedAgentId: nullableText(row.assigned_agent_id), inputRequest: nullableText(row.input_request), inputResponse: nullableText(row.input_response), inputRequestedAt: nullableText(row.input_requested_at), inputAnsweredAt: nullableText(row.input_answered_at), takeoverById: nullableText(row.takeover_by_id), attemptCount: Number(row.attempt_count), maxAttempts: Number(row.max_attempts), leaseOwner: nullableText(row.lease_owner), leaseExpiresAt: nullableText(row.lease_expires_at), heartbeatAt: nullableText(row.heartbeat_at), timeoutAt: nullableText(row.timeout_at), lastError: nullableText(row.last_error), createdAt: date(row.created_at), updatedAt: date(row.updated_at), completedAt: nullableText(row.completed_at), contextPackVersion: Number(row.context_pack_version ?? 0), contextPackFingerprint: nullableText(row.context_pack_fingerprint), requestedModel: nullableText(row.requested_model), provider: nullableText(row.provider), model: nullableText(row.model), escalationStatus: (row.escalation_status ?? null) as AgentRunEntity["escalationStatus"], escalationReason: nullableText(row.escalation_reason), retryAt: nullableText(row.retry_at), retryReason: nullableText(row.retry_reason), retryCount: Number(row.retry_count ?? 0), movedFromProvider: nullableText(row.moved_from_provider), movedFromAgentId: nullableText(row.moved_from_agent_id), repairKind: nullableText(row.repair_kind) as AgentRunEntity["repairKind"], repairReason: nullableText(row.repair_reason) };
+  return { id: text(row.id), taskId: text(row.task_id), projectId: text(row.project_id), requestedById: text(row.requested_by_id), executedById: nullableText(row.executed_by_id), kind: row.kind as AgentRunEntity["kind"], status: row.status as AgentRunEntity["status"], controlState: (row.control_state ?? "ACTIVE") as AgentRunEntity["controlState"], controlVersion: Number(row.control_version ?? 0), assignedAgentId: nullableText(row.assigned_agent_id), inputRequest: nullableText(row.input_request), inputResponse: nullableText(row.input_response), inputRequestedAt: nullableText(row.input_requested_at), inputAnsweredAt: nullableText(row.input_answered_at), takeoverById: nullableText(row.takeover_by_id), attemptCount: Number(row.attempt_count), maxAttempts: Number(row.max_attempts), leaseOwner: nullableText(row.lease_owner), leaseExpiresAt: nullableText(row.lease_expires_at), heartbeatAt: nullableText(row.heartbeat_at), timeoutAt: nullableText(row.timeout_at), lastError: nullableText(row.last_error), createdAt: date(row.created_at), updatedAt: date(row.updated_at), completedAt: nullableText(row.completed_at), contextPackVersion: Number(row.context_pack_version ?? 0), contextPackFingerprint: nullableText(row.context_pack_fingerprint), requestedModel: nullableText(row.requested_model), provider: nullableText(row.provider), model: nullableText(row.model), escalationStatus: (row.escalation_status ?? null) as AgentRunEntity["escalationStatus"], escalationReason: nullableText(row.escalation_reason), retryAt: nullableText(row.retry_at), retryReason: nullableText(row.retry_reason), retryCount: Number(row.retry_count ?? 0), priorContributors: row.prior_contributors ? JSON.parse(String(row.prior_contributors)) : [], movedFromProvider: nullableText(row.moved_from_provider), movedFromAgentId: nullableText(row.moved_from_agent_id), repairKind: nullableText(row.repair_kind) as AgentRunEntity["repairKind"], repairReason: nullableText(row.repair_reason) };
 }
 
 function createAgentRunRepository(db: DatabasePort): AgentRunRepository {
@@ -813,7 +838,9 @@ function createAgentRunRepository(db: DatabasePort): AgentRunRepository {
       return { grant: toCycleGrant(row), created: result.changes > 0 };
     },
     async expire(now) { return (await db.prepare("UPDATE agent_runs SET status = 'FAILED', last_error = COALESCE(last_error, 'Run lease or timeout expired'), completed_at = ?, lease_owner = NULL, lease_expires_at = NULL, updated_at = ? WHERE control_state = 'ACTIVE' AND status IN ('PENDING', 'RUNNING') AND ((timeout_at IS NOT NULL AND timeout_at <= ?) OR (lease_expires_at IS NOT NULL AND lease_expires_at <= ?))").run(now, now, now, now)).changes; },
-    async claim(id, owner, now, leaseExpiresAt) { return Boolean((await db.prepare("UPDATE agent_runs SET status = 'RUNNING', provider = NULL, attempt_count = attempt_count + 1, control_version = control_version + 1, executed_by_id = ?, lease_owner = ?, lease_expires_at = ?, heartbeat_at = ?, completed_at = NULL, retry_at = NULL, updated_at = ? WHERE id = ? AND (retry_at IS NULL OR status = 'FAILED') AND control_state = 'ACTIVE' AND (assigned_agent_id IS NULL OR assigned_agent_id = ?) AND status IN ('PENDING', 'FAILED') AND attempt_count < max_attempts").run(owner, owner, leaseExpiresAt, now, now, id, owner)).changes); },
+    async claim(id, owner, now, leaseExpiresAt, controlVersion, prior) {
+      return Boolean((await db.prepare("UPDATE agent_runs SET prior_contributors = ?, status = 'RUNNING', provider = NULL, attempt_count = attempt_count + 1, control_version = control_version + 1, executed_by_id = ?, lease_owner = ?, lease_expires_at = ?, heartbeat_at = ?, completed_at = NULL, retry_at = NULL, updated_at = ? WHERE id = ? AND (retry_at IS NULL OR status = 'FAILED') AND control_state = 'ACTIVE' AND (assigned_agent_id IS NULL OR assigned_agent_id = ?) AND status IN ('PENDING', 'FAILED') AND attempt_count < max_attempts AND control_version = ?").run(JSON.stringify(prior), owner, owner, leaseExpiresAt, now, now, id, owner, controlVersion)).changes);
+    },
     async recordModel(id, owner, controlVersion, input, now) { return Boolean((await db.prepare("UPDATE agent_runs SET provider = ?, model = ?, escalation_status = ?, escalation_reason = ?, updated_at = ? WHERE id = ? AND status = 'RUNNING' AND control_state = 'ACTIVE' AND control_version = ? AND lease_owner = ?").run(input.provider ?? null, input.model ?? null, input.escalationStatus ?? null, input.escalationReason ?? null, now, id, controlVersion, owner)).changes); },
     async heartbeat(id, owner, controlVersion, now, leaseExpiresAt) { return Boolean((await db.prepare("UPDATE agent_runs SET heartbeat_at = ?, lease_expires_at = ?, updated_at = ? WHERE id = ? AND status = 'RUNNING' AND control_state = 'ACTIVE' AND control_version = ? AND lease_owner = ?").run(now, leaseExpiresAt, now, id, controlVersion, owner)).changes); },
     async complete(id, owner, controlVersion, status, now, error = null) { return Boolean((await db.prepare("UPDATE agent_runs SET status = ?, last_error = ?, completed_at = ?, lease_owner = NULL, lease_expires_at = NULL, updated_at = ? WHERE id = ? AND status = 'RUNNING' AND control_state = 'ACTIVE' AND control_version = ? AND lease_owner = ?").run(status, error, now, now, id, controlVersion, owner)).changes); },
@@ -873,13 +900,25 @@ function toTaskGate(row: Row, approvals: TaskGateEntity["approvals"] = []): Task
 
 function createTaskGateRepository(db: DatabasePort): TaskGateRepository {
   return {
+    async acquire(target, holder, now, expires) {
+      const insert = db.dialect === "mysql" ? "INSERT IGNORE" : "INSERT OR IGNORE";
+      await db.prepare(`${insert} INTO merge_leases (target_key, holder, expires_at) VALUES (?, ?, ?)`).run(target, holder, expires);
+      await db.prepare("UPDATE merge_leases SET holder = ?, expires_at = ? WHERE target_key = ? AND expires_at <= ?").run(holder, expires, target, now);
+      const row = await db.prepare("SELECT holder FROM merge_leases WHERE target_key = ?").get(target);
+      return row?.holder === holder;
+    },
+    async release(target, holder) {
+      await db.prepare("DELETE FROM merge_leases WHERE target_key = ? AND holder = ?").run(target, holder);
+    },
     async findByTask(taskId) { const row = await db.prepare("SELECT * FROM task_gate_evidence WHERE task_id = ?").get(taskId); if (!row) return null; const approvals = await db.prepare("SELECT reviewer_id, approved_at, provider FROM task_gate_approvals WHERE task_id = ? AND head_sha = ? ORDER BY approved_at, reviewer_id").all(taskId, row.head_sha); return toTaskGate(row, approvals.map((approval) => ({ provider: nullableText(approval.provider), reviewerId: text(approval.reviewer_id), approvedAt: text(approval.approved_at) }))); },
     async save(input) {
       const existing = await db.prepare("SELECT task_id, head_sha, approved_head_sha FROM task_gate_evidence WHERE task_id = ?").get(input.taskId);
       const values = [input.headSha, JSON.stringify(input.requiredChecks), JSON.stringify(input.requiredArtifactTypes ?? []), JSON.stringify(input.checks), input.implementationRunId, input.implementationAgentId, input.approvedHeadSha, input.approvedById, input.approvedAt, input.mergedHeadSha, input.mergedById, input.mergedAt, input.updatedAt, JSON.stringify(input.delivery ?? null), input.repair ? JSON.stringify(input.repair) : null, input.taskId];
       if (existing) await db.prepare("UPDATE task_gate_evidence SET head_sha = ?, required_checks = ?, required_artifact_types = ?, checks_json = ?, implementation_run_id = ?, implementation_agent_id = ?, approved_head_sha = ?, approved_by_id = ?, approved_at = ?, merged_head_sha = ?, merged_by_id = ?, merged_at = ?, updated_at = ?, delivery_json = ?, repair_json = ? WHERE task_id = ?").run(...values);
       else await db.prepare("INSERT INTO task_gate_evidence (head_sha, required_checks, required_artifact_types, checks_json, implementation_run_id, implementation_agent_id, approved_head_sha, approved_by_id, approved_at, merged_head_sha, merged_by_id, merged_at, updated_at, delivery_json, repair_json, task_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)").run(...values);
-      if (existing && (text(existing.head_sha) !== input.headSha || (nullableText(existing.approved_head_sha) !== null && input.approvedHeadSha === null))) await db.prepare("DELETE FROM task_gate_approvals WHERE task_id = ?").run(input.taskId);
+      if (existing && text(existing.head_sha) !== input.headSha && input.approvedHeadSha === input.headSha && input.delivery?.reviewedHead) {
+        await db.prepare("UPDATE task_gate_approvals SET head_sha = ? WHERE task_id = ? AND head_sha = ?").run(input.headSha, input.taskId, existing.head_sha);
+      } else if (existing && (text(existing.head_sha) !== input.headSha || (nullableText(existing.approved_head_sha) !== null && input.approvedHeadSha === null))) await db.prepare("DELETE FROM task_gate_approvals WHERE task_id = ?").run(input.taskId);
       return this.findByTask(input.taskId) as Promise<TaskGateEntity>;
     },
     async invalidateApprovals(taskId) { await db.prepare("DELETE FROM task_gate_approvals WHERE task_id = ?").run(taskId); },
@@ -894,8 +933,8 @@ function createTaskGateRepository(db: DatabasePort): TaskGateRepository {
       const eligibilityParams: unknown[] = [taskId, headSha];
       if (policy.excludedReviewerId) { eligibility.push("reviewer_id <> ?"); eligibilityParams.push(policy.excludedReviewerId); }
       if (policy.allowedReviewerIds.length) { eligibility.push(`reviewer_id IN (${policy.allowedReviewerIds.map(() => "?").join(", ")})`); eligibilityParams.push(...policy.allowedReviewerIds); }
-      const count = Number((await db.prepare(`SELECT COUNT(*) AS count FROM task_gate_approvals WHERE ${eligibility.join(" AND ")}`).get(...eligibilityParams))?.count ?? 0);
-      if (count >= policy.requiredReviewerCount) await db.prepare("UPDATE task_gate_evidence SET approved_head_sha = head_sha, approved_by_id = ?, approved_at = ?, updated_at = ? WHERE task_id = ? AND head_sha = ?").run(actorId, now, now, taskId, headSha);
+      const reviewers = new Set((await db.prepare(`SELECT reviewer_id FROM task_gate_approvals WHERE ${eligibility.join(" AND ")}`).all(...eligibilityParams)).map(row => text(row.reviewer_id)));
+      if (reviewers.size >= policy.requiredReviewerCount && policy.named?.every(id => reviewers.has(id)) !== false) await db.prepare("UPDATE task_gate_evidence SET approved_head_sha = head_sha, approved_by_id = ?, approved_at = ?, updated_at = ? WHERE task_id = ? AND head_sha = ?").run(actorId, now, now, taskId, headSha);
       else await db.prepare("UPDATE task_gate_evidence SET approved_head_sha = NULL, approved_by_id = NULL, approved_at = NULL, updated_at = ? WHERE task_id = ? AND head_sha = ?").run(now, taskId, headSha);
       return this.findByTask(taskId);
     },
@@ -933,7 +972,7 @@ function toAgentPlan(row: Row): AgentPlanEntity {
   const parse = <T>(value: unknown, fallback: T): T => { try { return (typeof value === "string" ? JSON.parse(value) : value) as T; } catch { return fallback; } };
   return {
     id: text(row.id), taskId: text(row.task_id), sourceRunId: text(row.source_run_id), version: Number(row.version), status: row.status as AgentPlanEntity["status"], summary: text(row.summary),
-    risks: parse(row.risks, []), acceptanceEvidence: parse(row.acceptance_evidence, []), requiresApproval: Boolean(row.requires_approval), items: parse(row.items, []), createdTaskIds: parse(row.created_task_ids, {}),
+    expectedFiles: row.expected_files ? parse<string[]>(row.expected_files, []) : undefined, risks: parse(row.risks, []), acceptanceEvidence: parse(row.acceptance_evidence, []), requiresApproval: Boolean(row.requires_approval), items: parse(row.items, []), createdTaskIds: parse(row.created_task_ids, {}),
     idempotencyKey: text(row.idempotency_key), proposedById: text(row.proposed_by_id), reviewedById: nullableText(row.reviewed_by_id), reviewComment: nullableText(row.review_comment), createdAt: date(row.created_at), reviewedAt: nullableText(row.reviewed_at),
   };
 }
@@ -945,7 +984,7 @@ function createAgentPlanRepository(db: DatabasePort): AgentPlanRepository {
     async findById(id) { const row = await db.prepare("SELECT * FROM agent_plans WHERE id = ?").get(id); return row ? toAgentPlan(row) : null; },
     async findByIdempotency(sourceRunId, key) { const row = await db.prepare(`SELECT * FROM agent_plans WHERE source_run_id = ? AND idempotency_key = ?${db.dialect === "mysql" ? " FOR UPDATE" : ""}`).get(sourceRunId, key); return row ? toAgentPlan(row) : null; },
     async nextVersion(taskId) { const row = await db.prepare("SELECT COALESCE(MAX(version), 0) + 1 AS version FROM agent_plans WHERE task_id = ?").get(taskId); return Number(row?.version ?? 1); },
-    async create(input) { await db.prepare("INSERT INTO agent_plans (id, task_id, source_run_id, version, status, summary, risks, acceptance_evidence, requires_approval, items, created_task_ids, idempotency_key, proposed_by_id, reviewed_by_id, review_comment, created_at, reviewed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)").run(input.id, input.taskId, input.sourceRunId, input.version, input.status, input.summary, JSON.stringify(input.risks), JSON.stringify(input.acceptanceEvidence), input.requiresApproval ? 1 : 0, JSON.stringify(input.items), JSON.stringify(input.createdTaskIds), input.idempotencyKey, input.proposedById, input.reviewedById, input.reviewComment, input.createdAt, input.reviewedAt); return input; },
+    async create(input) { await db.prepare("INSERT INTO agent_plans (id, task_id, source_run_id, version, status, summary, risks, acceptance_evidence, expected_files, requires_approval, items, created_task_ids, idempotency_key, proposed_by_id, reviewed_by_id, review_comment, created_at, reviewed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)").run(input.id, input.taskId, input.sourceRunId, input.version, input.status, input.summary, JSON.stringify(input.risks), JSON.stringify(input.acceptanceEvidence), JSON.stringify(input.expectedFiles) ?? null, input.requiresApproval ? 1 : 0, JSON.stringify(input.items), JSON.stringify(input.createdTaskIds), input.idempotencyKey, input.proposedById, input.reviewedById, input.reviewComment, input.createdAt, input.reviewedAt); return input; },
     async decide(id, expectedStatus, input) { const result = await db.prepare("UPDATE agent_plans SET status = ?, created_task_ids = ?, reviewed_by_id = ?, review_comment = ?, reviewed_at = ? WHERE id = ? AND status = ?").run(input.status, JSON.stringify(input.createdTaskIds), input.reviewedById, input.reviewComment, input.reviewedAt, id, expectedStatus); return Boolean(result.changes); },
   };
 }

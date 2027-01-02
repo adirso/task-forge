@@ -200,7 +200,7 @@ export interface AgentRunRepository {
   findCycleGrant(requestId: string): Promise<AgentCycleGrantEntity | null>;
   grantCycle(input: AgentCycleGrantEntity): Promise<{ grant: AgentCycleGrantEntity; created: boolean }>;
   expire(now: string): Promise<number>;
-  claim(id: string, owner: string, now: string, leaseExpiresAt: string): Promise<boolean>;
+  claim(id: string, owner: string, now: string, leaseExpiresAt: string, controlVersion: number, prior: NonNullable<AgentRunEntity["priorContributors"]>): Promise<boolean>;
   heartbeat(id: string, owner: string, controlVersion: number, now: string, leaseExpiresAt: string): Promise<boolean>;
   complete(id: string, owner: string, controlVersion: number, status: "SUCCEEDED" | "FAILED" | "CANCELLED", now: string, error?: string | null): Promise<boolean>;
   cancel(id: string, now: string, error?: string | null): Promise<boolean>;
@@ -253,10 +253,12 @@ export interface AgentPlanRepository {
 }
 export interface DeliveryMonitorRepository { health(now: string, pollIntervalMs: number): Promise<DeliveryMonitorHealthEntity>; taskCheckpoint(taskId: string): Promise<Record<string, unknown> | null>; }
 export interface TaskGateRepository {
+  acquire(target: string, holder: string, now: string, expires: string): Promise<boolean>;
+  release(target: string, holder: string): Promise<void>;
   findByTask(taskId: string): Promise<TaskGateEntity | null>;
   save(input: TaskGateEntity): Promise<TaskGateEntity>;
   invalidateApprovals(taskId: string): Promise<void>;
-  approve(taskId: string, headSha: string, actorId: string, policy: { requiredReviewerCount: number; excludedReviewerId: string | null; allowedReviewerIds: string[]; provider?: string | null }, now: string): Promise<TaskGateEntity | null>;
+  approve(taskId: string, headSha: string, actorId: string, policy: { requiredReviewerCount: number; excludedReviewerId: string | null; named?: string[]; allowedReviewerIds: string[]; provider?: string | null }, now: string): Promise<TaskGateEntity | null>;
   merge(taskId: string, headSha: string, actorId: string, now: string): Promise<TaskGateEntity | null>;
   /** Clears an authorization GitHub has not confirmed as merged. Returns the head it covered, or null when there was none. */
   revokeMergeAuthorization(taskId: string, now: string): Promise<string | null>;
