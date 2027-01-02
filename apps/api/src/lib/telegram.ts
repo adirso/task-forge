@@ -1,9 +1,23 @@
-import { AlertSendError, type AlertChannel, type AlertLink } from "../application/alert-service.js";
+import { AlertSendError, type AlertAction, type AlertChannel, type AlertIncoming } from "../application/alert-service.js";
 
 const API = "https://api.telegram.org";
 const TIMEOUT_MS = 10_000;
 
-type TelegramUpdate = { update_id: number; message?: { text?: string; chat?: { id: number; type: string }; from?: { username?: string; first_name?: string } } };
+type TelegramUser = { username?: string; first_name?: string };
+type TelegramMessage = { message_id: number; text?: string; chat?: { id: number; type: string }; from?: TelegramUser; reply_to_message?: { message_id: number } };
+type TelegramUpdate = { update_id: number; message?: TelegramMessage; callback_query?: { id: string; data?: string; from?: TelegramUser; message?: TelegramMessage } };
+
+/** Only private chats count: a group would show one person's alerts to everyone in it, and let them answer. */
+function toIncoming({ message: sent, callback_query: press }: TelegramUpdate): AlertIncoming | null {
+  const message = press ? press.message : sent;
+  if (message?.chat?.type !== "private") return null;
+  const from = press ? press.from : message.from;
+  const base = { destination: String(message.chat.id), label: (from?.username ? `@${from.username}` : from?.first_name ?? "Telegram").slice(0, 120), messageId: String(message.message_id) };
+  if (press) return { ...base, type: "ACTION", alertId: base.messageId, action: press.data ?? "", actionId: press.id };
+  if (/^\/start(\s|$)/.test(message.text ?? "")) return { ...base, type: "START", code: /^\/start\s+([A-Za-z0-9_-]+)\s*$/.exec(message.text!)?.[1] ?? null };
+  if (message.reply_to_message) return { ...base, type: "REPLY", alertId: String(message.reply_to_message.message_id), text: message.text ?? null };
+  return { ...base, type: "OTHER" };
+}
 
 /**
  * Sends alerts through a Telegram bot. The token is part of every request address, so nothing from
@@ -20,26 +34,26 @@ export class TelegramChannel implements AlertChannel {
 
   linkUrl(accountName: string, code: string) { return `https://t.me/${encodeURIComponent(accountName)}?start=${code}`; }
 
-  async collectLinks(token: string, handle: (links: AlertLink[]) => Promise<void>) {
-    let offset: number | undefined;
-    for (let batch = 0; batch < 10; batch += 1) {
-      // Asking from `offset` tells Telegram to drop everything before it, so a batch is only dropped once handled.
-      const updates = await this.call<TelegramUpdate[]>(token, "getUpdates", { timeout: 0, allowed_updates: ["message"], ...(offset === undefined ? {} : { offset }) });
-      if (!updates.length) return;
-      await handle(updates.flatMap(({ message }) => {
-        const code = /^\/start ([A-Za-z0-9_-]+)$/.exec(message?.text ?? "")?.[1];
-        // A group would show one person's alerts to everyone in it.
-        if (!code || message?.chat?.type !== "private") return [];
-        const label = message.from?.username ? `@${message.from.username}` : message.from?.first_name ?? "Telegram";
-        return [{ code, destination: String(message.chat.id), label: label.slice(0, 120) }];
-      }));
-      offset = updates.at(-1)!.update_id + 1;
-    }
+  async read(token: string, cursor: string | null) {
+    // Asking from an offset tells Telegram to drop everything before it.
+    const updates = await this.call<TelegramUpdate[]>(token, "getUpdates", { timeout: 0, allowed_updates: ["message", "callback_query"], ...(cursor === null ? {} : { offset: Number(cursor) + 1 }) });
+    return updates.map((update) => ({ cursor: String(update.update_id), message: toIncoming(update) }));
   }
 
-  async send(token: string, destination: string, text: string) {
+  async send(token: string, destination: string, text: string, { replyTo, actions }: { replyTo?: string; actions?: AlertAction[] } = {}) {
     // Plain text: no markup to escape, and Telegram still makes the address tappable.
-    await this.call(token, "sendMessage", { chat_id: destination, text, link_preview_options: { is_disabled: true } });
+    const sent = await this.call<{ message_id?: number } | undefined>(token, "sendMessage", {
+      chat_id: destination, text, link_preview_options: { is_disabled: true },
+      ...(replyTo ? { reply_parameters: { message_id: Number(replyTo), allow_sending_without_reply: true } } : {}),
+      ...(actions ? { reply_markup: { inline_keyboard: [actions.map(({ id, label }) => ({ text: label, callback_data: id }))] } } : {}),
+    });
+    return sent?.message_id === undefined ? null : String(sent.message_id);
+  }
+
+  async confirmAction(token: string, actionId: string) { await this.call(token, "answerCallbackQuery", { callback_query_id: actionId }); }
+
+  async removeActions(token: string, destination: string, messageId: string) {
+    await this.call(token, "editMessageReplyMarkup", { chat_id: destination, message_id: Number(messageId), reply_markup: { inline_keyboard: [] } });
   }
 
   private async call<T>(token: string, method: string, body: Record<string, unknown> = {}): Promise<T> {

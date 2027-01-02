@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { resolve } from "node:path";
 
 test("main imports styles/global.css instead of styles.css", () => {
@@ -70,4 +70,22 @@ test("styles/global.css does not contain App or page-exclusive selectors", () =>
   ]) {
     assert.equal(css.includes(selector.trimEnd()), false, selector);
   }
+});
+
+test("Large text scales font sizes instead of zooming the page", () => {
+  const css = readFileSync(resolve("src/styles/global.css"), "utf8");
+  assert.doesNotMatch(css, /\bzoom\s*:/);
+  assert.match(css, /html\[data-text-size="large"\]\s*\{\s*--text-scale:\s*1\.\d+;/);
+});
+
+test("every stylesheet font size is at least 11px and follows the text scale", () => {
+  // Small avatars are a fixed 22px circle, so their initials keep one size.
+  const fixed = new Set(["Avatar.module.css: 11px"]);
+  const files = readdirSync(resolve("src"), { recursive: true, encoding: "utf8" }).filter((file) => file.endsWith(".css"));
+  const problems = files.flatMap((file) => [...readFileSync(resolve("src", file), "utf8").matchAll(/(?<![\w-])font(?:-size)?:\s*([^;}]+)/g)].flatMap(([, value]) => {
+    const size = value!.match(/(\d+(?:\.\d+)?)px/);
+    if (!size || fixed.has(`${file.split(/[\\/]/).pop()}: ${value!.trim()}`)) return [];
+    return Number(size[1]) >= 11 && value!.includes("var(--text-scale)") ? [] : [`${file}: ${value}`];
+  }));
+  assert.deepEqual(problems, []);
 });

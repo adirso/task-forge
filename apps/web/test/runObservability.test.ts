@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { formatCountdown, getRunHealth, latestRunLog, runModelLabel, runIsWaitingForInput, runLogs } from "../src/lib/runObservability.js";
+import { formatCountdown, formatNextAttempt, getRunHealth, latestRunLog, runModelLabel, runIsWaitingForInput, runLogs } from "../src/lib/runObservability.js";
 import type { AgentLog, AgentRun } from "../src/lib/api.js";
 
 const now = Date.parse("2026-08-25T12:00:00.000Z");
@@ -20,6 +20,23 @@ test("classifies timeout, failure, and completion states", () => {
   assert.equal(getRunHealth(run({ status: "FAILED", lastError: "Provider exited" }), now).kind, "FAILED");
   assert.equal(getRunHealth(run({ status: "SUCCEEDED" }), now).kind, "COMPLETED");
   assert.equal(formatCountdown("2026-08-25T12:01:00.000Z", now), "1m remaining");
+});
+
+test("shows why a run waits for a provider limit and when it continues", () => {
+  const health = getRunHealth(run({ status: "PENDING", retryAt: "2026-08-25T12:12:00.000Z", retryReason: "Usage limit reached.", timeoutAt: "2026-08-25T11:00:00.000Z" }), now);
+  assert.equal(health.label, "Waiting for provider limit");
+  assert.match(health.detail, /^Next attempt at .+ \(in 12m\)\. Usage limit reached\.$/);
+  assert.equal(health.stale, false);
+  assert.equal(formatNextAttempt("2026-08-25T11:59:00.000Z", now), "in a moment");
+  assert.match(formatNextAttempt("2026-08-27T12:00:00.000Z", now), /27.*in 48h 0m/);
+});
+
+test("shows why a repair is scheduled and when it starts", () => {
+  const repair = { status: "PENDING", retryAt: "2026-08-25T12:05:00.000Z", repairKind: "CHECKS", repairReason: "Required checks failed." } as const;
+  const health = getRunHealth(run(repair), now);
+  assert.equal(health.label, "Repair scheduled");
+  assert.match(health.detail, /^Next attempt at .+ \(in 5m\)\. Required checks failed\.$/);
+  assert.equal(getRunHealth(run({ ...repair, retryReason: "Usage limit reached." }), now).label, "Waiting for provider limit");
 });
 
 test("selects the latest provider output for a run", () => {

@@ -18,7 +18,7 @@
   color: #0c66e4;
   padding: 1px 6px;
   border-radius: 9px;
-  font-size: 10px;
+  font-size: calc(11px * var(--text-scale));
 }
 .artifactList {
   display: grid;
@@ -51,15 +51,15 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 11px;
+  font-size: calc(12px * var(--text-scale));
 }
 .artifact small {
   color: #6b778c;
-  font-size: 9px;
+  font-size: calc(12px * var(--text-scale));
 }
 .artifact code {
   color: #44546f;
-  font-size: 9px;
+  font-size: calc(12px * var(--text-scale));
 }
 .artifact svg {
   width: 13px;
@@ -80,10 +80,10 @@
   color: #bf2600;
 }
 .forceCycle strong {
-  font-size: 11px;
+  font-size: calc(12px * var(--text-scale));
 }
 .forceCycle small {
-  font-size: 9px;
+  font-size: calc(12px * var(--text-scale));
   line-height: 1.45;
 }
 .forceCycle :global(.button) {
@@ -112,10 +112,10 @@
 }
 .empty strong {
   color: #42526e;
-  font-size: 13px;
+  font-size: calc(13px * var(--text-scale));
 }
 .empty small {
-  font-size: 11px;
+  font-size: calc(12px * var(--text-scale));
   line-height: 1.45;
 }
 .runs {
@@ -130,11 +130,11 @@
   color: #6b778c;
   padding: 1px 6px;
   border-radius: 9px;
-  font-size: 10px;
+  font-size: calc(11px * var(--text-scale));
 }
 .runs :global(.section-heading) small {
   color: #6554c0;
-  font-size: 9px;
+  font-size: calc(12px * var(--text-scale));
   font-weight: 600;
 }
 .runList {
@@ -160,17 +160,17 @@
 }
 .runItemHeader strong {
   color: #253858;
-  font-size: 10px;
+  font-size: calc(12px * var(--text-scale));
 }
 .runItemHeader time {
   color: #a5adba;
-  font-size: 9px;
+  font-size: calc(12px * var(--text-scale));
   margin-left: auto;
 }
 .runStatus, .runHealth {
   border-radius: 4px;
   padding: 2px 5px;
-  font-size: 8px;
+  font-size: calc(11px * var(--text-scale));
   font-weight: 750;
 }
 .statusRunning {
@@ -214,7 +214,7 @@
   align-items: center;
   gap: 8px;
   color: #6b778c;
-  font-size: 9px;
+  font-size: calc(12px * var(--text-scale));
 }
 .waiting {
   color: #974f0c;
@@ -224,7 +224,7 @@
   flex-wrap: wrap;
   gap: 8px;
   color: #7a869a;
-  font-size: 9px;
+  font-size: calc(12px * var(--text-scale));
 }
 .runModel {
   color: #42526e;
@@ -236,7 +236,7 @@
   border-left: 3px solid #8777d9;
   background: #faf9ff;
   color: #42526e;
-  font-size: 10px;
+  font-size: calc(12px * var(--text-scale));
   line-height: 1.4;
   padding: 6px 8px;
   overflow-wrap: anywhere;
@@ -249,7 +249,7 @@
 }
 .outputTimeline > small {
   color: #8993a4;
-  font-size: 8px;
+  font-size: calc(12px * var(--text-scale));
 }
 .timelineEntry {
   display: grid;
@@ -259,7 +259,7 @@
 }
 .timelineEntry > span {
   color: #7a869a;
-  font-size: 8px;
+  font-size: calc(12px * var(--text-scale));
 }
 .timelineEntry pre {
   max-height: 56px;
@@ -268,7 +268,7 @@
   color: #42526e;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  font: 9px/1.4 ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font: calc(12px * var(--text-scale))/1.4 ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 }
 .runError {
   margin: 0;
@@ -276,12 +276,12 @@
   background: #ffebe6;
   color: #bf2600;
   padding: 6px 7px;
-  font-size: 10px;
+  font-size: calc(12px * var(--text-scale));
   white-space: pre-wrap;
 }
 .runsEmpty {
   color: #8993a4;
-  font-size: 11px;
+  font-size: calc(12px * var(--text-scale));
   text-align: center;
   padding: 10px;
   margin: 0;
@@ -298,11 +298,11 @@
   color: #6b778c;
   padding: 1px 6px;
   border-radius: 9px;
-  font-size: 10px;
+  font-size: calc(11px * var(--text-scale));
 }
 .logs :global(.section-heading) small {
   color: #8993a4;
-  font-size: 9px;
+  font-size: calc(12px * var(--text-scale));
 }
 .logList {
   display: grid;
@@ -325,7 +325,7 @@
   align-items: center;
   gap: 7px;
   color: #b3bac5;
-  font-size: 9px;
+  font-size: calc(12px * var(--text-scale));
 }
 .logEntry header strong {
   color: #c0b6f2;
@@ -339,11 +339,11 @@
   color: #deebff;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  font: 10px/1.45 ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font: calc(12px * var(--text-scale))/1.45 ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 }
 .logsEmpty {
   color: #8993a4;
-  font-size: 11px;
+  font-size: calc(12px * var(--text-scale));
   text-align: center;
   padding: 10px;
   margin: 0;
@@ -366,12 +366,12 @@
 }
 .inputRequest strong {
   color: #6f4e00;
-  font-size: 9px;
+  font-size: calc(12px * var(--text-scale));
 }
 .inputRequest p {
   margin: 0;
   color: #42526e;
-  font-size: 10px;
+  font-size: calc(12px * var(--text-scale));
   white-space: pre-wrap;
 }
 .inputRequest textarea {
@@ -393,13 +393,16 @@
 .controls :global(.button) {
   min-height: 28px;
   padding: 5px 8px;
-  font-size: 9px;
+  font-size: calc(12px * var(--text-scale));
+}
+.reassign {
+  display: contents;
 }
 .controls label {
   display: grid;
   gap: 2px;
   color: #6b778c;
-  font-size: 8px;
+  font-size: calc(12px * var(--text-scale));
 }
 .controls select {
   min-height: 28px;
@@ -407,7 +410,7 @@
   border: 1px solid #dfe1e6;
   border-radius: 5px;
   background: white;
-  font-size: 9px;
+  font-size: calc(12px * var(--text-scale));
 }
 .providerProgress {
   display: flex;
@@ -431,11 +434,11 @@
 }
 .providerProgress strong {
   color: #403294;
-  font-size: 10px;
+  font-size: calc(12px * var(--text-scale));
 }
 .providerProgress small {
   color: #7a869a;
-  font-size: 9px;
+  font-size: calc(12px * var(--text-scale));
 }
 .providerProgress pre {
   max-height: 70px;
@@ -444,10 +447,31 @@
   color: #42526e;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  font: 9px/1.4 ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font: calc(12px * var(--text-scale))/1.4 ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 }
 
 @media (max-width: 650px) {
+  .root > * { min-width: 0; }
+  .root :global(.section-heading) { flex-wrap: wrap; gap: 4px 10px; }
+  .root small, .root :global(.section-heading) small, .root pre, .root code, .root time,
+  .runItemHeader strong, .healthDetail, .runItemMeta, .escalation, .timelineEntry > span, .runError,
+  .artifact strong, .providerProgress strong, .inputRequest strong, .logEntry header { font-size: calc(12px * var(--text-scale)); }
+
+  .forceCycle { flex-direction: column; align-items: stretch; }
+  .forceCycle strong { font-size: calc(13px * var(--text-scale)); }
+
+  .runItemHeader, .healthDetail, .logEntry header { flex-wrap: wrap; }
+  .runItemHeader { gap: 6px; }
+  .runStatus, .runHealth { font-size: calc(11px * var(--text-scale)); }
+
+  .controls { gap: 8px; }
+  .controls :global(.button) { flex: 1 1 auto; min-height: 44px; font-size: calc(13px * var(--text-scale)); }
+  .reassign { flex: 1 1 100%; min-width: 0; display: flex; align-items: end; gap: 8px; }
+  .reassign :global(.button) { flex: 0 0 auto; padding: 5px 16px; }
+  .controls label { flex: 1 1 auto; min-width: 0; font-size: calc(12px * var(--text-scale)); }
+  .controls select { width: 100%; max-width: none; min-height: 44px; }
+
   .artifact { grid-template-columns: minmax(0, 1fr) auto; }
+  .inputRequest p { font-size: calc(14px * var(--text-scale)); }
   .artifact code { grid-column: 1 / -1; overflow-wrap: anywhere; }
 }

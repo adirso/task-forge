@@ -1,4 +1,4 @@
-import { useEffect, useState, type DragEvent, type FormEvent } from "react";
+import { useEffect, useRef, useState, type DragEvent, type FormEvent } from "react";
 import type { ActivityEvent, AgentArtifact, AgentPlan, AgentRunInterventionAction, Attachment, Task, TaskCreate, TaskNote } from "@taskforge/contracts";
 import { Activity, Check, FileText, Link2, ListTree, Sparkles, Terminal, Trash2, X } from "lucide-react";
 import { api, type AgentCycleState, type AgentLog, type AgentRun } from "../../lib/api";
@@ -8,13 +8,18 @@ import { SendToAI } from "../SendToAI";
 import { selectAIPromptMode, type AIPromptMode } from "../../lib/aiPrompt";
 import { canForceCycle, FORCE_CYCLE_FAILURE_MESSAGE, forceCycleRequestId } from "../../lib/cycleLimit";
 import type { TaskModalProps, TaskModalTab } from "./types";
+import { MergePanel } from "./parts/MergePanel";
 import { DetailsPanel } from "./parts/DetailsPanel";
 import { UpdatesPanel } from "./parts/UpdatesPanel";
 import { PlansPanel } from "./parts/PlansPanel";
 import { AgentsPanel } from "./parts/AgentsPanel";
+import { isManagedTask } from "../../lib/management";
+import { useKeyboardInset } from "../../lib/useKeyboardInset";
+import { ManagementNotice } from "./parts/ManagementNotice";
+import { RecoveryNotice } from "./parts/RecoveryNotice";
 import styles from "./TaskModal.module.css";
 
-export function TaskModal({ task, initialStatus, defaultPhaseId, project, currentUser, members, phases, availableTags, tasks, onClose, onSave, onDelete, onRouted, onPlanApplied }: TaskModalProps) {
+export function TaskModal({ task, initialStatus, defaultPhaseId, project, currentUser, members, phases, availableTags, tasks, managementHold = null, covered = false, onManagementChanged, onClose, onSave, onDelete, onRouted, onPlanApplied }: TaskModalProps) {
   const [form, setForm] = useState<TaskCreate>({ title: "", description: "", definitionOfDone: "", status: initialStatus, priority: "MEDIUM", type: "FEATURE", assigneeId: null, parentId: null, branch: null, dueDate: null, estimatePoints: null, phaseId: defaultPhaseId, pullRequestUrl: null, pullRequestTitle: null, pullRequestState: null, tags: [], dependencyIds: [] });
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
@@ -30,6 +35,28 @@ export function TaskModal({ task, initialStatus, defaultPhaseId, project, curren
   const [agentLogs, setAgentLogs] = useState<AgentLog[]>([]);
   const [artifacts, setArtifacts] = useState<AgentArtifact[]>([]);
   const [plans, setPlans] = useState<AgentPlan[]>([]);
+  const [choosingPlanner, setChoosingPlanner] = useState(false);
+  const [startingPlan, setStartingPlan] = useState(false);
+  const [planner, setPlanner] = useState("");
+  const planners = members.filter(member => member.kind === "AGENT" && member.webhookUrl && member.webhookSecretConfigured && !member.deactivatedAt);
+  const deliveryRun = runs.find(run => run.kind !== "PLAN");
+  const planningRun = runs.find(run => run.kind === "PLAN");
+  const busy = planningRun && ["PENDING", "RUNNING"].includes(planningRun.status);
+
+  async function startPlan() {
+    if (!task || !planner || startingPlan) return;
+    setStartingPlan(true);
+    setError("");
+    try {
+      const { run } = await api.startPlan(task.id, planner);
+      setRuns(current => [run, ...current.filter(item => item.id !== run.id)]);
+      setChoosingPlanner(false);
+      setTab("plans");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not start planning");
+    } finally { setStartingPlan(false); }
+  }
+
   const [reviewingPlan, setReviewingPlan] = useState<string | null>(null);
   const [updateBody, setUpdateBody] = useState("");
   const [postingUpdate, setPostingUpdate] = useState(false);
@@ -41,6 +68,30 @@ export function TaskModal({ task, initialStatus, defaultPhaseId, project, curren
   const [observedAt, setObservedAt] = useState(() => Date.now());
   const [routingSkills, setRoutingSkills] = useState("");
   const [routing, setRouting] = useState(false);
+  const backdrop = useRef<HTMLDivElement>(null);
+  const dialog = useRef<HTMLFormElement>(null);
+  const tabList = useRef<HTMLElement>(null);
+  useKeyboardInset(backdrop);
+
+  // An existing task opens without a focused field on phones, so move focus into the dialog itself.
+  useEffect(() => {
+    if (!dialog.current?.contains(document.activeElement)) dialog.current?.focus({ preventScroll: true });
+  }, []);
+
+  useEffect(() => {
+    if (aiMode || covered) return;
+    function closeOnEscape(event: KeyboardEvent) {
+      if (event.key === "Escape" && !event.defaultPrevented && !event.isComposing) onClose();
+    }
+    window.addEventListener("keydown", closeOnEscape);
+    return () => window.removeEventListener("keydown", closeOnEscape);
+  }, [aiMode, covered, onClose]);
+
+  useEffect(() => {
+    const list = tabList.current;
+    const active = list?.querySelector<HTMLElement>('[aria-selected="true"]');
+    if (list && active) list.scrollTo({ left: active.offsetLeft - (list.clientWidth - active.offsetWidth) / 2 });
+  }, [tab]);
 
   useEffect(() => {
     const previousOverflow = document.body.style.overflow;
@@ -169,8 +220,8 @@ export function TaskModal({ task, initialStatus, defaultPhaseId, project, curren
   const tasksById = new Map(tasks.map((candidate) => [candidate.id, candidate]));
 
   return (
-    <div className="modal-backdrop" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <form className={styles.root} role="dialog" aria-modal="true" aria-labelledby="task-modal-title" onSubmit={submit}>
+    <div ref={backdrop} className={`modal-backdrop ${styles.backdrop}`} onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+      <form ref={dialog} tabIndex={-1} className={styles.root} role="dialog" aria-modal="true" aria-labelledby="task-modal-title" onSubmit={submit}>
         <header>
           <div className={styles.headerCopy}>
             <span className="modal-kicker">{task ? `${project.key}-${task.number}` : `New task in ${project.name}`}</span>
@@ -178,19 +229,31 @@ export function TaskModal({ task, initialStatus, defaultPhaseId, project, curren
           </div>
           <div className={styles.headerActions}>
             {task && <>
+              {canControlRuns && <button type="button" className={styles.sendToAI} aria-expanded={choosingPlanner} disabled={!!busy || startingPlan} onClick={() => setChoosingPlanner(!choosingPlanner)}><ListTree /> Plan with agent</button>}
               <button type="button" className={styles.sendToAI} onClick={() => setAIMode(selectAIPromptMode(project, task))}><Sparkles /> Send to AI</button>
               <button type="button" className={styles.copyLink} onClick={() => copyTaskLink().catch(() => setError("Could not copy task link"))}>{linkCopied ? <Check /> : <Link2 />}{linkCopied ? "Copied" : "Copy link"}</button>
             </>}
-            <button type="button" className="icon-button" onClick={onClose} aria-label="Close"><X /></button>
+            <button type="button" className={`icon-button ${styles.close}`} onClick={onClose} aria-label="Close"><X /></button>
           </div>
         </header>
-        <nav className={styles.tabs} role="tablist" aria-label="Task sections">
-          <button type="button" role="tab" aria-selected={tab === "details"} className={tab === "details" ? "active" : ""} onClick={() => setTab("details")}><FileText /> Details & information</button>
-          <button type="button" role="tab" aria-selected={tab === "updates"} className={tab === "updates" ? "active" : ""} onClick={() => setTab("updates")} disabled={!task}><Activity /> Updates & activity{task ? <b>{updates.length + activity.length}</b> : null}</button>
-          <button type="button" role="tab" aria-selected={tab === "plans"} className={tab === "plans" ? "active" : ""} onClick={() => setTab("plans")} disabled={!task}><ListTree /> Plans{task ? <b>{plans.length}</b> : null}</button>
-          <button type="button" role="tab" aria-selected={tab === "agents"} className={tab === "agents" ? "active" : ""} onClick={() => setTab("agents")} disabled={!task}><Terminal /> Agents{task ? <b>{runs.length || agentLogs.length ? `${runs.length}${runningAgents ? ` · ${runningAgents} live` : ""}` : "0"}</b> : null}</button>
+        {choosingPlanner && canControlRuns && <div className={styles.planner}>
+          {planners.length ? <>
+            <select aria-label="Planning agent" value={planner} onChange={event => setPlanner(event.target.value)}>
+              <option value="">Choose an agent</option>
+              {planners.map(agent => <option key={agent.id} value={agent.id}>{agent.name}</option>)}
+            </select>
+            <button type="button" className="button button-primary" disabled={!planner || startingPlan || !!busy} onClick={startPlan}>Start planning</button>
+          </> : <span>No project agent has a configured runner webhook.</span>}
+        </div>}
+        <nav ref={tabList} className={styles.tabs} role="tablist" aria-label="Task sections">
+          <button type="button" role="tab" aria-selected={tab === "details"} className={tab === "details" ? styles.active : ""} onClick={() => setTab("details")}><FileText /> <span>Details<span className={styles.tabDetail}> & information</span></span></button>
+          <button type="button" role="tab" aria-selected={tab === "updates"} className={tab === "updates" ? styles.active : ""} onClick={() => setTab("updates")} disabled={!task}><Activity /> <span>Updates<span className={styles.tabDetail}> & activity</span></span>{task ? <b>{updates.length + activity.length}</b> : null}</button>
+          {(plans.length > 0 || planningRun) && <button type="button" role="tab" aria-selected={tab === "plans"} className={tab === "plans" ? styles.active : ""} onClick={() => setTab("plans")} disabled={!task}><ListTree /> Plans{plans.length > 0 && <b>{plans.length}</b>}</button>}
+          <button type="button" role="tab" aria-selected={tab === "agents"} className={tab === "agents" ? styles.active : ""} onClick={() => setTab("agents")} disabled={!task}><Terminal /> Agents{task ? <b>{runs.length || agentLogs.length ? `${runs.length}${runningAgents ? ` · ${runningAgents} live` : ""}` : "0"}</b> : null}</button>
         </nav>
         <div className={styles.body}>
+          {task && isManagedTask(project, phases, task) && <ManagementNotice key={managementHold?.id} taskId={task.id} taskKey={`${project.key}-${task.number}`} hold={managementHold} canDecide={currentUser.role === "ADMIN" || project.ownerId === currentUser.id} onChanged={onManagementChanged} />}
+          {task && <RecoveryNotice run={deliveryRun} members={members} observedAt={observedAt} busy={controllingRun === deliveryRun?.id} canControl={canControlRuns} onRetryNow={(run) => void controlRun(run, "RESUME")} />}
           {tab === "details" && (
             <DetailsPanel
               task={task}
@@ -215,7 +278,9 @@ export function TaskModal({ task, initialStatus, defaultPhaseId, project, curren
               onDownloadAttachment={downloadAttachment}
               onRemoveAttachment={removeAttachment}
               onAutoRoute={autoRoute}
-            />
+            >
+              {task?.pullRequestUrl && <MergePanel key={task.id} task={task} project={project} currentUser={currentUser} />}
+            </DetailsPanel>
           )}
           {tab === "updates" && task && (
             <UpdatesPanel
@@ -232,14 +297,18 @@ export function TaskModal({ task, initialStatus, defaultPhaseId, project, curren
             />
           )}
           {tab === "plans" && task && (
-            <PlansPanel
+            <>
+            {busy && <p role="status">Planning with {members.find(member => member.id === planningRun.assignedAgentId)?.name ?? "agent"}…</p>}
+            {planningRun?.status === "FAILED" && <p role="alert">Planning failed. {planningRun.lastError || "No reason supplied."}</p>}
+            {plans.length > 0 && <PlansPanel
               project={project}
               plans={plans}
               tasksById={tasksById}
               canControlRuns={canControlRuns}
               reviewingPlan={reviewingPlan}
               onReviewPlan={reviewPlan}
-            />
+            />}
+            </>
           )}
           {tab === "agents" && task && (
             <AgentsPanel

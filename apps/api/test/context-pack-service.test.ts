@@ -1,3 +1,4 @@
+import { mergeBase } from "../src/application/merge-target.js";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { AgentContextPackApplicationService, persistInitialContextPack } from "../src/application/context-pack-service.js";
@@ -37,6 +38,7 @@ function fixture() {
     memberships: { isMember: async (_projectId: string, userId: string) => userId !== "outsider" },
     tasks: { findById: async (id: string) => id === task.id ? task : null },
     updates: { listForTask: async () => { reverse = !reverse; return { items: reverse ? [...updates].reverse() : updates, page: { hasMore: false, nextCursor: null } }; } },
+    plans: { listForTask: async () => [] },
     findings: { listForTask: async () => [
       { id: "finding-safe", taskId: task.id, runId: null, authorId: "reviewer", severity: "P1", title: "Approved fix", body: "secret=finding-secret", filePath: "src/context.ts", lineNumber: 9, disposition: "ACCEPTED", dispositionById: "owner-1", dispositionReason: "token=decision-secret", decisionOwnerId: null, dueAt: null, createdAt: now, updatedAt: now },
       { id: "finding-unsafe", taskId: task.id, runId: null, authorId: "reviewer", severity: "P2", title: "Unsafe path", body: "Review", filePath: "../private.env", lineNumber: null, disposition: "OPEN", dispositionById: null, dispositionReason: null, decisionOwnerId: null, dueAt: null, createdAt: now, updatedAt: now },
@@ -101,4 +103,28 @@ test("context packs retain decisions beyond the first history page", async () =>
   assert.equal(pack.content.history.summary.totalUpdates, 501);
   assert.equal(pack.content.history.summary.omittedUpdates, 460);
   assert.equal(pack.content.history.decisions[0]?.id, "older-decision");
+});
+
+test("phase context predicts the branch recorded at claim without changing stored packs", async () => {
+  const { repositories } = fixture();
+  const phaseProject = { ...project, mergeTarget: "phase" as const };
+  repositories.projects.findById = async () => phaseProject;
+  const phase = { id: task.phaseId!, number: 13, projectId: project.id, isActive: true, branchName: null, goal: "", createdAt: now, updatedAt: now };
+  let writes = 0;
+  repositories.phases = {
+    findById: async () => phase,
+    update: async (id, input) => {
+      assert.equal(id, phase.id);
+      writes++;
+      return Object.assign(phase, input);
+    },
+  } as RepositorySet["phases"];
+  const pack = await persistInitialContextPack(repositories, run, "owner-1", now, () => "phase-pack");
+  assert.equal(pack.content.project.targetBase, "phase/tas-13");
+  assert.equal(writes, 0);
+  for (let i = 0; i < 2; i++) assert.equal(await mergeBase(repositories, phaseProject, task, true), "phase/tas-13");
+  assert.equal(writes, 1);
+  phase.isActive = false;
+  assert.equal(await mergeBase(repositories, phaseProject, task, true), null);
+  assert.equal(await mergeBase(repositories, project, task, true), "main");
 });

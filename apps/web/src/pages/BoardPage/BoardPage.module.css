@@ -31,12 +31,12 @@
 }
 
 .noActive strong {
-  font-size: 12px;
+  font-size: calc(12px * var(--text-scale));
 }
 
 .noActive span {
   color: #7a869a;
-  font-size: 10px;
+  font-size: calc(12px * var(--text-scale));
 }
 
 .empty {
@@ -57,11 +57,11 @@
 
 .empty strong {
   color: #253858;
-  font-size: 14px;
+  font-size: calc(14px * var(--text-scale));
 }
 
 .empty span {
-  font-size: 11px;
+  font-size: calc(12px * var(--text-scale));
 }
 
 .empty :global(.button) {

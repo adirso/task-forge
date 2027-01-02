@@ -6,4 +6,5 @@ export interface InboxPageProps {
   loadFailed: boolean;
   onRefresh: () => void;
   onResolved: (id: string) => void;
+  onPhaseStarted: (projectId: string) => void;
 }

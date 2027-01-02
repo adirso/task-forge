@@ -26,7 +26,7 @@ export function PlansPanel({ project, plans, tasksById, canControlRuns, reviewin
                 </span>
                 <b className={`${styles.status} ${planStatusClass[plan.status.toLowerCase()] ?? ""}`}>{plan.status}</b>
               </header>
-              <p>{plan.summary}</p>
+              <p style={{ whiteSpace: "pre-wrap" }}>{plan.summary}</p>
               {plan.risks.length > 0 && <div><strong>Risks</strong><ul>{plan.risks.map((risk) => <li key={risk}>{risk}</li>)}</ul></div>}
               {plan.acceptanceEvidence.length > 0 && <div><strong>Acceptance evidence</strong><ul>{plan.acceptanceEvidence.map((evidence) => <li key={evidence}>{evidence}</li>)}</ul></div>}
               <div className={styles.items}>
@@ -67,7 +67,7 @@ export function PlansPanel({ project, plans, tasksById, canControlRuns, reviewin
               {plan.status === "PROPOSED" && canControlRuns && (
                 <footer>
                   <button type="button" className="button button-danger-quiet" disabled={reviewingPlan === plan.id} onClick={() => void onReviewPlan(plan, "REJECT")}>Reject</button>
-                  <button type="button" className="button button-primary" disabled={reviewingPlan === plan.id} onClick={() => void onReviewPlan(plan, "APPROVE")}>Approve &amp; create tasks</button>
+                  <button type="button" className="button button-primary" disabled={reviewingPlan === plan.id} onClick={() => void onReviewPlan(plan, "APPROVE")}>{plan.items.length ? "Approve & create tasks" : "Approve"}</button>
                 </footer>
               )}
             </article>

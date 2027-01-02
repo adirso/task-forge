@@ -12,15 +12,19 @@ export interface Setup {
   copyIgnored: string[];
   networkAllow: string[];
   cleanup: boolean;
+  disposableIgnored: string[];
 }
 
 const protectedNames = [
   /^\.(?:env|git|npm|yarnrc|netrc|pypirc|ssh|aws|docker|gnupg|config|auth|kube|azure|vault|htpasswd)/i,
   /\.env(?:\.|$)|^id_(?:rsa|ed25519|ecdsa|dsa)|\.(?:key|pem|p12|pfx|jks|kdbx)$/i,
-  /^\.?(?:credentials?|secrets?|passwords?|tokens?|auth)$/i,
-  /(?:credential|secret|password|token|auth).*\.(?:json|ya?ml|txt|ini|toml|xml|conf|properties)$/i,
 ];
-const sensitive = (name: string) => protectedNames.some(pattern => pattern.test(name));
+const credentialFiles = [
+  /^\.?(?:credentials?|secrets?|passwords?|tokens?|auth)$/i,
+  /(?:^|[._-])(?:credentials?|secrets?|passwords?|token|auth|access[_-]?tokens?|service[_-]?account)(?:[._-].*)?\.(?:json|ya?ml|txt|ini|toml|xml|conf|properties)$/i,
+];
+const sensitive = (name: string, directory = false) => protectedNames.some(pattern => pattern.test(name))
+  || (!directory && credentialFiles.some(pattern => pattern.test(name)));
 
 export function parseSetup(raw?: string): Setup | undefined {
   if (!raw) return;
@@ -28,15 +32,15 @@ export function parseSetup(raw?: string): Setup | undefined {
   let value;
   try { value = JSON.parse(raw); } catch { throw invalid; }
   if (!value || typeof value !== "object" || Array.isArray(value)) throw invalid;
-  const { commands = [], copyIgnored = [], networkAllow = [], cleanup = false } = value;
-  for (const list of [commands, copyIgnored, networkAllow]) {
+  const { commands = [], copyIgnored = [], disposableIgnored = [], networkAllow = [], cleanup = false } = value;
+  for (const list of [commands, copyIgnored, disposableIgnored, networkAllow]) {
     if (!Array.isArray(list) || list.some(item => typeof item !== "string" || !item.trim())) throw invalid;
   }
-  for (const folder of copyIgnored) {
-    if (folder.split("/").some((part: string) => !/^[\w.@-]+$/.test(part) || [".", "..", ".smithy-worktrees"].includes(part.toLowerCase()) || sensitive(part))) throw invalid;
+  for (const folder of [...copyIgnored, ...disposableIgnored]) {
+    if (folder.split("/").some((part: string) => !/^[\w.@-]+$/.test(part) || [".", "..", ".smithy-worktrees"].includes(part.toLowerCase()) || sensitive(part, true))) throw invalid;
   }
   if (typeof cleanup !== "boolean") throw invalid;
-  return { commands, copyIgnored, cleanup, networkAllow: parseSandboxPolicy(JSON.stringify({ networkAllow })).networkAllow };
+  return { commands, copyIgnored, disposableIgnored, cleanup, networkAllow: parseSandboxPolicy(JSON.stringify({ networkAllow })).networkAllow };
 }
 
 const run = promisify(execFile);
@@ -88,20 +92,32 @@ async function seed(repo: string, cwd: string, folder: string) {
   if (await git(repo, "ls-files", "--", folder)) throw new Error("Tracked cache");
   await mkdir(path.dirname(dst), { recursive: true });
   const staging = await mkdtemp(path.join(cwd, ".smithy-copy-"));
+  let skipped = 0;
   try {
     await cp(src, path.join(staging, "cache"), {
       recursive: true, mode: constants.COPYFILE_FICLONE, verbatimSymlinks: true, force: false,
       async filter(file) {
-        if (sensitive(path.basename(file))) return false;
         const stat = await lstat(file);
-        if (!stat.isSymbolicLink()) return stat.isDirectory() || stat.isFile();
-        // Preserve relative package binaries, never links to host files.
-        const link = await readlink(file);
-        const resolved = await realpath(file).catch(() => "");
-        return !path.isAbsolute(link) && path.resolve(path.dirname(file), link).startsWith(src + path.sep)
-          && resolved.startsWith(src + path.sep) && !path.relative(src, resolved).split(path.sep).some(part => sensitive(part));
+        if (!sensitive(path.basename(file), stat.isDirectory())) {
+          if (stat.isDirectory() || stat.isFile()) return true;
+          if (stat.isSymbolicLink()) {
+            const link = await readlink(file);
+            const target = path.resolve(path.dirname(file), link);
+            const relative = path.relative(repo, target);
+            const mapped = path.join(cwd, relative);
+            // Keep package binaries and workspace links only when neither
+            // checkout redirects the target through another symlink.
+            if (link === path.relative(path.dirname(file), target) && target.startsWith(repo + path.sep)
+                && !relative.split(path.sep).some(part => sensitive(part) || part === ".smithy-worktrees")
+                && await realpath(file).catch(() => "") === target
+                && (target.startsWith(src + path.sep) || await realpath(mapped).catch(() => "") === mapped)) return true;
+          }
+        }
+        skipped++;
+        return false;
       },
     });
+    if (skipped) console.warn("Smithy skipped %d protected or unsupported cache entries", skipped);
     await rename(path.join(staging, "cache"), dst);
   } finally { await rm(staging, { recursive: true, force: true }); }
 }
@@ -117,8 +133,25 @@ export async function setupWorktree(repo: string, cwd: string, setup: Setup, san
     const previous = await exists(marker);
     if (previous?.isFile() && await readFile(marker, "utf8") === key) return;
     if (previous) await rm(marker);
-    for (const folder of setup.copyIgnored) await seed(repo, cwd, folder);
-    const policy: SandboxPolicy = { ...sandbox, mode: "required", networkAllow: setup.networkAllow, readPaths: [], writePaths: [], environmentAllow: [] };
+    if (setup.copyIgnored.length) {
+      stage = "cache validation (base and worktree lockfiles differ, rebuild the base cache or use install commands)";
+      if (await fingerprint(repo, setup) !== key) throw new Error();
+      // Keep provenance across failed command retries. Never delete an
+      // existing tree that might contain local work.
+      const stamp = marker + "-cache";
+      const known = (await exists(stamp))?.isFile() && await readFile(stamp, "utf8") === key;
+      stage = "cache validation (stale or unknown cache, move existing copyIgnored folders aside)";
+      if (!known) {
+        for (const folder of setup.copyIgnored) {
+          if (await exists(path.join(cwd, folder))) throw new Error();
+        }
+        await rm(stamp, { force: true });
+        await writeFile(stamp, key, { flag: "wx" });
+      }
+      stage = "cache preparation";
+      for (const folder of setup.copyIgnored) await seed(repo, cwd, folder);
+    }
+    const policy: SandboxPolicy = { ...sandbox, browser: false, mode: "required", networkAllow: setup.networkAllow, readPaths: [], writePaths: [], environmentAllow: [] };
     const home = await mkdtemp(path.join(cwd, ".smithy-home-"));
     try {
       for (const [index, command] of setup.commands.entries()) {
@@ -145,15 +178,22 @@ export async function cleanupWorktree(repo: string, taskId: string, setup: Setup
   if (!setup.cleanup || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(taskId)) return false;
   try {
     const cwd = path.join(await realpath(repo), ".smithy-worktrees", taskId);
-    if (await realpath(cwd) !== cwd) return false;
+    if (await realpath(cwd) !== cwd) return retained("unexpected checkout path");
     await markerPath(repo, cwd);
     const status = await git(cwd, "status", "--porcelain", "-z", "--untracked-files=all", "--ignored=matching", "--ignore-submodules=none");
     for (const entry of status.split("\0").filter(Boolean)) {
-      if (!setup.copyIgnored.some(folder => entry === "!! " + folder + "/")) return false;
+      if (![...setup.copyIgnored, ...setup.disposableIgnored].some(folder => entry === "!! " + folder + "/")) {
+        return retained("local changes or undeclared ignored files");
+      }
     }
     const head = await git(cwd, "rev-parse", "HEAD");
-    if (!await git(cwd, "for-each-ref", "--contains=" + head, "--format=%(refname)", "refs/remotes/")) return false;
+    if (!await git(cwd, "for-each-ref", "--contains=" + head, "--format=%(refname)", "refs/remotes/")) return retained("HEAD is absent from remote-tracking refs");
     await git(repo, "worktree", "remove", cwd);
     return true;
-  } catch { return false; }
+  } catch { return retained("could not verify or remove checkout"); }
+
+  function retained(reason: string) {
+    console.warn("Smithy retained worktree %s: %s", taskId, reason);
+    return false;
+  }
 }

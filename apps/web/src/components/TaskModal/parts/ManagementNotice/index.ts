@@ -1,0 +1,1 @@
+export { ManagementNotice } from "./ManagementNotice";

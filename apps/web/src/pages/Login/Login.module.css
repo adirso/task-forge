@@ -1,5 +1,6 @@
 .page {
   min-height: 100vh;
+  min-height: 100dvh;
   display: grid;
   grid-template-columns: 1.08fr 0.92fr;
   background: white;
@@ -51,11 +52,11 @@
   text-transform: uppercase;
   letter-spacing: 0.1em;
   font-weight: 700;
-  font-size: 9px;
+  font-size: calc(11px * var(--text-scale));
 }
 
 .pitch h1 {
-  font-size: clamp(42px, 5vw, 70px);
+  font-size: calc(clamp(42px, 5vw, 70px) * var(--text-scale));
   line-height: 0.98;
   letter-spacing: -3px;
   margin: 20px 0 25px;
@@ -64,7 +65,7 @@
 .pitch > p {
   color: #b9c3db;
   line-height: 1.7;
-  font-size: 14px;
+  font-size: calc(14px * var(--text-scale));
   max-width: 520px;
 }
 
@@ -73,7 +74,7 @@
   gap: 13px;
   margin-top: 34px;
   color: #e7ebf5;
-  font-size: 12px;
+  font-size: calc(12px * var(--text-scale));
 }
 
 .points span {
@@ -91,7 +92,7 @@
   position: relative;
   z-index: 1;
   color: #8e9ab6;
-  font-size: 10px;
+  font-size: calc(12px * var(--text-scale));
   max-width: 430px;
 }
 
@@ -111,21 +112,21 @@
 .card h2 {
   margin: 0 0 -10px;
   color: #172b4d;
-  font-size: 27px;
+  font-size: calc(27px * var(--text-scale));
   letter-spacing: -0.7px;
 }
 
 .card > p {
   margin: 0 0 13px;
   color: #7a869a;
-  font-size: 12px;
+  font-size: calc(12px * var(--text-scale));
 }
 
 .card label {
   display: grid;
   gap: 7px;
   color: #42526e;
-  font-size: 12px;
+  font-size: calc(12px * var(--text-scale));
   font-weight: 650;
 }
 
@@ -138,7 +139,7 @@
   color: #172b4d;
   outline: none;
   padding: 10px 11px;
-  font-size: 12px;
+  font-size: calc(12px * var(--text-scale));
 }
 
 .card input:focus {
@@ -154,7 +155,7 @@
 .card .help {
   margin: 0;
   color: #6b778c;
-  font-size: 12px;
+  font-size: calc(12px * var(--text-scale));
 }
 
 .demoHint {
@@ -165,7 +166,7 @@
   border-radius: 7px;
   display: grid;
   gap: 3px;
-  font-size: 10px;
+  font-size: calc(12px * var(--text-scale));
   color: #6b778c;
 }
 

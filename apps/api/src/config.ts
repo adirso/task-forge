@@ -25,6 +25,10 @@ export const config = {
   databaseUrl: process.env.DATABASE_URL,
   jwtSecret,
   tokenEncryptionKey: secret("TOKEN_ENCRYPTION_KEY") ?? jwtSecret,
+  /** Folder for daily backups. Unset turns the schedule off. */
+  backupDirectory: process.env.BACKUP_DIR?.trim() ? path.resolve(repoRoot, process.env.BACKUP_DIR.trim()) : null,
+  backupKeep: Number(process.env.BACKUP_KEEP?.trim() || 7),
+  backupIncludeSecrets: process.env.BACKUP_INCLUDE_SECRETS === "true",
   /** Built web app to serve from the API. Unset when Vite or another web server does it. */
   webRoot: process.env.WEB_ROOT ? path.resolve(repoRoot, process.env.WEB_ROOT) : undefined,
   corsOrigins: (process.env.CORS_ORIGIN ?? "http://localhost:5173,http://127.0.0.1:5173")
@@ -47,6 +51,10 @@ if (!(["sqlite", "mysql"] as const).includes(config.databaseDriver)) {
 
 if (config.databaseDriver === "mysql" && !config.databaseUrl) {
   throw new Error("DATABASE_URL is required when DATABASE_DRIVER=mysql");
+}
+
+if (!Number.isInteger(config.backupKeep) || config.backupKeep < 1) {
+  throw new Error("BACKUP_KEEP must be a whole number of at least 1");
 }
 
 if (config.isProduction && config.jwtSecret.startsWith("development-only")) {

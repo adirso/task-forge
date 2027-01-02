@@ -97,7 +97,7 @@ export function IntegrationsSection({ integrations, onCreated, onDeleted, onSucc
       <div className={styles.heading}>
         <div>
           <h2>Integrations</h2>
-          <p>Give another service read-only access to projects, phases, and tasks. It can never change anything.</p>
+          <p>Give another service read-only access to projects, phases, tasks, and task updates. It can never change anything.</p>
         </div>
         <button type="button" className="button button-secondary" aria-expanded={showForm} onClick={() => setShowForm((open) => !open)}><Plus /> {showForm ? "Close" : "New integration"}</button>
       </div>
@@ -123,7 +123,7 @@ export function IntegrationsSection({ integrations, onCreated, onDeleted, onSucc
               <h3>{selected.name}</h3>
               <button type="button" className="button button-secondary" disabled={busy} onClick={remove}><Trash2 /> Delete</button>
             </header>
-            <p className={styles.hint}>It sees only the projects you add it to. Open a project&apos;s members to add or remove it. Emails, comments, attachments, and agent logs are never shared.</p>
+            <p className={styles.hint}>It sees only the projects you add it to. Open a project&apos;s members to add or remove it. It can read every task update in those projects. Emails, attachments, and agent logs are never shared.</p>
 
             <form className={styles.form} onSubmit={issue} aria-label="Issue integration token">
               <label>Token name<input value={tokenName} onChange={(event) => setTokenName(event.target.value)} minLength={2} maxLength={120} required /></label>

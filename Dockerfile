@@ -12,6 +12,8 @@ COPY apps/web/package.json apps/web/
 COPY apps/mcp/package.json apps/mcp/
 COPY apps/smithy/package.json apps/smithy/
 COPY apps/delivery-monitor/package.json apps/delivery-monitor/
+COPY apps/merge-worker/package.json apps/merge-worker/
+COPY apps/one-above-all/package.json apps/one-above-all/
 COPY packages/contracts/package.json packages/contracts/
 
 FROM manifests AS build
@@ -42,7 +44,7 @@ COPY --from=build /app/packages/contracts/dist packages/contracts/dist
 COPY --from=build /app/apps/api/package.json apps/api/
 COPY --from=build /app/apps/api/dist apps/api/dist
 COPY --from=build /app/apps/web/dist apps/web/dist
-RUN install -d -o node -g node -m 700 /data
+RUN install -d -o node -g node -m 700 /data /backups
 USER node
 EXPOSE 4000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --start-interval=2s --retries=3 \

@@ -12,7 +12,7 @@ assert.ok(["sqlite", "mysql"].includes(driver), "Choose sqlite or mysql");
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const port = process.env.SMOKE_PORT ?? "18080";
 const url = `http://127.0.0.1:${port}`;
-const env = { ...process.env, TASKFORGE_PORT: port, TASKFORGE_BIND: "127.0.0.1", TASKFORGE_MYSQL_PASSWORD: randomBytes(24).toString("hex") };
+const env = { ...process.env, TASKFORGE_PORT: port, TASKFORGE_BIND: "127.0.0.1", TASKFORGE_MYSQL_PASSWORD: randomBytes(24).toString("hex"), TASKFORGE_BACKUP_DIR: "backups" };
 const files = ["-f", "compose.yaml", ...(driver === "mysql" ? ["-f", "compose.mysql.yaml"] : [])];
 
 const docker = (args, options = {}) => execFileSync("docker", args, { cwd: root, env, encoding: "utf8", timeout: 600_000, stdio: ["ignore", "pipe", "inherit"], ...options });
@@ -60,6 +60,13 @@ try {
   assert.equal(strayFiles.trim(), "");
   step("contains no secrets, env files or databases");
 
+  const scheduled = () => inContainer("find", "/backups", "-type", "f", "-printf", "%m %f\n").split("\n").filter(Boolean);
+  for (let attempt = 0; attempt < 30 && !scheduled().some((entry) => entry.endsWith(".tar.gz")); attempt += 1) await new Promise((resolve) => setTimeout(resolve, 1000));
+  const firstBackup = scheduled();
+  assert.equal(firstBackup.length, 1);
+  assert.match(firstBackup[0], /^600 taskforge-scheduled-.*\.tar\.gz$/);
+  step("makes a private scheduled backup");
+
   const page = await request(url);
   assert.equal(page.status, 200);
   const asset = (await page.text()).match(/\/assets\/[^"]+\.js/)?.[0];
@@ -85,7 +92,8 @@ try {
   up("--force-recreate");
   await assertWorkspace(token, task.id, attachment, content);
   await signIn(password);
-  step("keeps data, sessions and the password when the containers are replaced");
+  assert.deepEqual(scheduled(), firstBackup);
+  step("keeps data, sessions and the password, and makes no second backup, when the containers are replaced");
 
   // The commands from the deployment guide, ending on brand-new volumes as on another computer.
   const archive = "/data/backups/workspace.tar.gz";

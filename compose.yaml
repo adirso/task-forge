@@ -15,11 +15,18 @@ services:
       ADMIN_EMAIL: ${TASKFORGE_ADMIN_EMAIL:-admin@taskforge.local}
       TRUST_PROXY: ${TASKFORGE_TRUST_PROXY:-}
       WEBHOOK_ALLOWED_ORIGINS: ${TASKFORGE_WEBHOOK_ALLOWED_ORIGINS:-}
+      # Daily backups are on when TASKFORGE_BACKUP_DIR names a folder on this computer.
+      BACKUP_DIR: ${TASKFORGE_BACKUP_DIR:+/backups}
+      BACKUP_KEEP: ${TASKFORGE_BACKUP_KEEP:-7}
+      BACKUP_INCLUDE_SECRETS: ${TASKFORGE_BACKUP_INCLUDE_SECRETS:-false}
     volumes:
       # Database, attachments and generated secrets.
       - data:/data
+      # Without TASKFORGE_BACKUP_DIR this is an empty volume.
+      - ${TASKFORGE_BACKUP_DIR:-backups}:/backups
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
 
 volumes:
   data:
+  backups:

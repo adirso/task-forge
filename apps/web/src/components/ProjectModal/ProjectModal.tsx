@@ -1,9 +1,11 @@
 import { useState, type FormEvent } from "react";
 import { Archive, ArchiveRestore, X } from "lucide-react";
-import { DEFAULT_AGENT_WORKFLOW, DEFAULT_DEPENDENCY_RESOLUTION_STATUSES, DEFAULT_PROJECT_REVIEW_POLICY, TASK_STATUSES, type AgentWorkflow, type DependencyResolutionStatus, type Project, type ProjectEscalationPolicy, type ProjectReviewPolicy, type TaskStatus } from "@taskforge/contracts";
+import { DEFAULT_AGENT_WORKFLOW, DEFAULT_DEPENDENCY_RESOLUTION_STATUSES, DEFAULT_PROJECT_REVIEW_POLICY, TASK_STATUSES, type AgentWorkflow, type DependencyResolutionStatus, type Project, type ProjectEscalationPolicy, type ProjectManagementPolicy, type ProjectReviewPolicy, type TaskStatus } from "@taskforge/contracts";
+import { canAutoFocusField } from "../../lib/pointer";
 import { statusMeta } from "../../lib/ui";
 
 import type { ProjectFormInput, ProjectModalProps } from "./types";
+import { ManagementSettings } from "./parts/ManagementSettings";
 import styles from "./ProjectModal.module.css";
 
 export function ProjectModal({ project, projects = [], sourceProjects = projects, onClose, onSave, onEnableWorkflow, onToggleArchive }: ProjectModalProps) {
@@ -23,6 +25,7 @@ export function ProjectModal({ project, projects = [], sourceProjects = projects
   const [dependencyResolutionStatuses, setDependencyResolutionStatuses] = useState<DependencyResolutionStatus[]>(project?.dependencyResolutionStatuses ?? [...DEFAULT_DEPENDENCY_RESOLUTION_STATUSES]);
   const [reviewPolicy, setReviewPolicy] = useState<ProjectReviewPolicy>(project?.reviewPolicy ?? { ...DEFAULT_PROJECT_REVIEW_POLICY, allowedReviewerAgentIds: [] });
   const [escalationPolicy, setEscalationPolicy] = useState<ProjectEscalationPolicy | null>(project?.escalationPolicy ?? null);
+  const [managementPolicy, setManagementPolicy] = useState<ProjectManagementPolicy | null>(project?.managementPolicy ?? null);
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
   const [enabling, setEnabling] = useState(false);
@@ -42,7 +45,7 @@ export function ProjectModal({ project, projects = [], sourceProjects = projects
     event.preventDefault();
     if (escalationPolicy && !escalationPolicy.agentId && !escalationPolicy.model) { setError("Choose an escalation agent, a model, or both"); return; }
     setSaving(true); setError("");
-    try { await onSave({ name, key, description, repoUrl: repoUrl || null, localRepoPath: localRepoPath.trim() || null, color, ...(project ? { availableStatuses, defaultStatus, agentWorkflow, hiddenEmptyStatuses, mergeTarget, dependencyResolutionStatuses, reviewPolicy, escalationPolicy } : sourceProjectId ? { sourceProjectId } : {}) }); onClose(); }
+    try { await onSave({ name, key, description, repoUrl: repoUrl || null, localRepoPath: localRepoPath.trim() || null, color, ...(project ? { availableStatuses, defaultStatus, agentWorkflow, hiddenEmptyStatuses, mergeTarget, dependencyResolutionStatuses, reviewPolicy, escalationPolicy, managementPolicy } : sourceProjectId ? { sourceProjectId } : {}) }); onClose(); }
     catch (err) { setError(err instanceof Error ? err.message : `Could not ${project ? "update" : "create"} project`); }
     finally { setSaving(false); }
   }
@@ -62,10 +65,10 @@ export function ProjectModal({ project, projects = [], sourceProjects = projects
           <div className={`project-modal-grid${project ? " has-side" : ""}`}>
             <div className="project-modal-main">
               {!project && <label>Based on project<select value={sourceProjectId} onChange={(event) => setSourceProjectId(event.target.value)}><option value="">Start from scratch</option>{sourceProjects.map((source) => <option key={source.id} value={source.id}>{source.name} ({source.key})</option>)}</select><small>Copy members, roles, automations, and workflow settings. The source owner remains owner. Tasks and history are not copied. Requires source owner or administrator access.</small></label>}
-              <div className="project-form-row"><label>Project name<input autoFocus value={name} onChange={(e) => { const nextName = e.target.value; setName(nextName); if (!keyEdited && !project) setKey(suggestedKey(nextName)); }} placeholder="Website launch" required /></label><label>Key<input value={key} onChange={(e) => { setKeyEdited(true); setKey(e.target.value.replace(/[^A-Za-z0-9]/g, "").toUpperCase()); }} placeholder="WEB" minLength={2} maxLength={8} required disabled={Boolean(project)} /></label></div>
+              <div className="project-form-row"><label>Project name<input autoFocus={canAutoFocusField()} value={name} onChange={(e) => { const nextName = e.target.value; setName(nextName); if (!keyEdited && !project) setKey(suggestedKey(nextName)); }} placeholder="Website launch" required /></label><label>Key<input value={key} onChange={(e) => { setKeyEdited(true); setKey(e.target.value.replace(/[^A-Za-z0-9]/g, "").toUpperCase()); }} placeholder="WEB" minLength={2} maxLength={8} required disabled={Boolean(project)} /></label></div>
               <label>Description<textarea value={description} onChange={(e) => setDescription(e.target.value)} rows={3} placeholder="What is this project trying to achieve?" /></label>
-              <label>Repository URL <span className="optional">Optional</span><input type="url" value={repoUrl} onChange={(e) => setRepoUrl(e.target.value)} placeholder="https://github.com/your-org/repo" /></label>
-              <label>Local Smithy repository path <span className="optional">Optional</span><input value={localRepoPath} onChange={(e) => setLocalRepoPath(e.target.value)} placeholder="/Users/me/Development/task-forge" /><small>Used by the optional Smithy runner on the machine where it runs. This does not replace the repository URL.</small></label>
+              <label>Repository URL <span className="optional">Optional</span><input type="text" placeholder="HTTPS, ssh:// or git@host:owner/repo.git" value={repoUrl} onChange={(e) => setRepoUrl(e.target.value)} /></label>
+              <label>Local Smithy repository path <span className="optional">Optional</span><input value={localRepoPath} onChange={(e) => setLocalRepoPath(e.target.value)} placeholder="/Users/me/Development/task-forge" /><small>Leave blank to let Smithy clone the repository URL. The Smithy machine needs Git access to the repository.</small></label>
               <label>Project color<input type="color" value={color} onChange={(e) => setColor(e.target.value)} /></label>
               {project && <label>Merge target<select aria-label="Merge target" value={mergeTarget} onChange={(event) => setMergeTarget(event.target.value as "main" | "phase")}><option value="main">Main / master branch</option><option value="phase">Phase branch</option></select><small>Task pull requests target main by default. Phase mode uses a dedicated branch per phase and enables a guarded merge to main after completion.</small></label>}
               {project && <section className="dependency-policy-setting"><strong>Dependency completion</strong><label><input aria-label="Cancelled tasks satisfy dependencies" type="checkbox" checked={dependencyResolutionStatuses.includes("CANCELLED")} onChange={(event) => setDependencyResolutionStatuses(event.target.checked ? ["DONE", "CANCELLED"] : ["DONE"])} /> Cancelled tasks satisfy dependencies</label><small>DONE always unblocks dependent work. Choose whether cancellation also counts as an accepted terminal state.</small></section>}
@@ -82,6 +85,7 @@ export function ProjectModal({ project, projects = [], sourceProjects = projects
                   <label>From fix request<input aria-label="Escalate from fix request" type="number" min={1} max={10} required value={escalationPolicy.afterFixRequests} onChange={(event) => setEscalationPolicy({ ...escalationPolicy, afterFixRequests: Number(event.target.value) })} /></label>
                 </div>}
                 <small>Off by default. The model is a label the Smithy runner maps to a command. If the target is unavailable, the fix uses normal routing and the task says why.</small></section>}
+              {project && <ManagementSettings agents={agents} policy={managementPolicy} workflowEnabled={Boolean(agentWorkflow)} onChange={setManagementPolicy} />}
             </div>
             {project && <aside className="project-modal-side">
               <section className="project-status-settings">

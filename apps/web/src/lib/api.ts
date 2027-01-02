@@ -1,13 +1,14 @@
-import { DEFAULT_AGENT_WORKFLOW, DEFAULT_DEPENDENCY_RESOLUTION_STATUSES, TASK_STATUSES, type ActivityEvent, type AlertChannelInfo, type AlertChannelInput, type AlertDelivery, type AlertPreferences, type AccountLink, type AccountLinkDetails, type CreatedAccountLink, type AgentArtifact, type AgentBudget, type AgentBudgetScope, type AgentBudgetUpsert, type AgentCapabilityProfile, type AgentOpsEntry, type AgentPerformanceReport, type AgentPlan, type AgentPlanDecision, type AgentRoutingRequest, type AgentUsageReport, type AgentUsageTotals, type AgentRunIntervention, type ApiTokenMetadata, type Attachment, type AuthResponse, type Automation, type AutomationCopy, type AutomationCopyResult, type AutomationCreate, type AutomationUpdate, type DashboardSummary, type DeliveryMonitorHealth, type InboxItem, type Notification, type PageInfo, type Phase, type Project, type ProjectArchiveFilter, type Tag, type Task, type TaskCreate, type TaskNote, type TaskSearchResult, type TaskUpdate, type User, type UserRole, type WebhookDelivery, type WebhookDeliveryStatus } from "@taskforge/contracts";
+import { DEFAULT_AGENT_WORKFLOW, DEFAULT_DEPENDENCY_RESOLUTION_STATUSES, TASK_STATUSES, type ActivityEvent, type AlertChannelInfo, type AlertChannelInput, type AlertDelivery, type AlertPreferences, type AccountLink, type AccountLinkDetails, type CreatedAccountLink, type AgentArtifact, type AgentBudget, type AgentBudgetScope, type AgentBudgetUpsert, type AgentCapabilityProfile, type AgentOpsEntry, type AgentPerformanceReport, type AgentPlan, type AgentPlanDecision, type AgentRoutingRequest, type AgentUsageReport, type AgentUsageTotals, type AgentRunIntervention, type ApiTokenMetadata, type Attachment, type AuthResponse, type Automation, type AutomationCopy, type AutomationCopyResult, type AutomationCreate, type AutomationUpdate, type BackupScheduleStatus, type DashboardSummary, type DeliveryMonitorHealth, type InboxItem, ManagementStatus, RunLimitDecision, type Notification, type PageInfo, type Phase, type Project, type ProjectArchiveFilter, type Tag, type Task, type TaskCreate, type TaskNote, type TaskSearchResult, type TaskUpdate, type User, type UserRole, type WebhookDelivery, type WebhookDeliveryStatus } from "@taskforge/contracts";
 
 export interface AgentRun {
-  id: string; taskId: string; projectId: string; requestedById: string; executedById: string | null; kind: "IMPLEMENTATION" | "REVIEW" | "RE_REVIEW" | "FIX";
+  id: string; taskId: string; projectId: string; requestedById: string; executedById: string | null; kind: "IMPLEMENTATION" | "REVIEW" | "RE_REVIEW" | "FIX" | "PLAN";
   status: "PENDING" | "RUNNING" | "SUCCEEDED" | "FAILED" | "CANCELLED"; attemptCount: number; maxAttempts: number;
   controlState: "ACTIVE" | "PAUSED" | "WAITING_FOR_INPUT" | "HUMAN_TAKEOVER"; controlVersion: number; assignedAgentId: string | null;
   inputRequest: string | null; inputResponse: string | null; inputRequestedAt: string | null; inputAnsweredAt: string | null; takeoverById: string | null;
   leaseOwner: string | null; leaseExpiresAt: string | null; heartbeatAt: string | null; timeoutAt: string | null; lastError: string | null;
   createdAt: string; updatedAt: string; completedAt: string | null; contextPackVersion: number; contextPackFingerprint: string | null;
   requestedModel?: string | null; model?: string | null; escalationStatus?: "ESCALATED" | "FALLBACK" | null; escalationReason?: string | null;
+  retryAt?: string | null; retryReason?: string | null; retryCount?: number; movedFromAgentId?: string | null; repairKind?: "CHECKS" | "CONFLICT" | null; repairReason?: string | null;
 }
 export interface AgentCycleState { count: number; limit: number; limitFailure: boolean; }
 export interface AgentLog { id: string; taskId: string; runId: string | null; provider: string; stream: "stdout" | "stderr" | "system" | "callback"; category: "output" | "progress" | "tool" | "callback" | "lifecycle"; sequence: number; eventId: string | null; content: string; createdAt: string; }
@@ -47,6 +48,8 @@ const MOCK_AGENT: User = {
   id: "u_agent",
   email: "agent@demo.local",
   name: "Sprint Agent",
+  webhookUrl: "https://runner.example/plan",
+  webhookSecretConfigured: true,
   kind: "AGENT",
   role: "MEMBER",
   avatarUrl: null,
@@ -255,9 +258,10 @@ async function mockRequest<T>(path: string, options: Options = {}): Promise<T> {
   if (/^\/notifications\/[^/]+\/read$/.test(pathname) && method === "PATCH") return { notification: mockNotifications[0] } as T;
   if (pathname === "/inbox" && method === "GET") return { items: [] } as T;
   if (pathname === "/people/links" && method === "GET") return { links: [] } as T;
-  if (pathname === "/alerts" && method === "GET") return { alerts: { channel: "TELEGRAM", available: false, accountName: null, connected: false, destinationLabel: null, enabled: false, lastError: null } } as T;
+  if (pathname === "/alerts" && method === "GET") return { alerts: { channel: "TELEGRAM", available: false, accountName: null, connected: false, destinationLabel: null, enabled: false, lastError: null, readError: null } } as T;
   if (pathname === "/alerts/channel" && method === "GET") return { channel: null } as T;
   if (pathname === "/alerts/deliveries" && method === "GET") return { deliveries: [] } as T;
+  if (pathname === "/backup/schedule" && method === "GET") return { schedule: { enabled: false, folder: null, keep: 7, includeSecrets: false, running: false, lastSuccessAt: null, lastFileName: null, lastFileSize: null, lastError: null, lastFailedAt: null, failing: false, nextRunAt: null } } as T;
   if (pathname === "/dashboard/summary" && method === "GET") return mockDashboardSummary() as T;
   if (/^\/projects\/[^/]+$/.test(pathname) && method === "GET") return { project: mockProjects[0] } as T;
   if (/^\/projects\/[^/]+$/.test(pathname) && method === "PATCH") {
@@ -514,13 +518,13 @@ export const api = {
   updateAutomation: (id: string, input: AutomationUpdate) => request<{ automation: Automation }>(`/automations/${id}`, { method: "PATCH", body: input }),
   deleteAutomation: (id: string) => request<void>(`/automations/${id}`, { method: "DELETE" }),
   createPhase: (projectId: string, input: { number: number; goal: string; isActive: boolean }) => request<{ phase: Phase }>(`/projects/${projectId}/phases`, { method: "POST", body: input }),
-  updatePhase: (id: string, input: Partial<{ number: number; goal: string; isActive: boolean }>) => request<{ phase: Phase }>(`/phases/${id}`, { method: "PATCH", body: input }),
+  updatePhase: (id: string, input: Partial<{ number: number; goal: string; isActive: boolean; afterPhaseId: string }>) => request<{ phase: Phase }>(`/phases/${id}`, { method: "PATCH", body: input }),
   deletePhase: (id: string, input?: { taskAction?: "move" | "delete"; targetPhaseId?: string }) => request<void>(`/phases/${id}`, { method: "DELETE", body: input ?? {} }),
   ensurePhaseBranch: (projectId: string, phaseId: string) => request<{ branch: { phaseId: string; branchName: string } }>(`/projects/${projectId}/phases/${phaseId}/branch`, { method: "POST" }),
   mergePhaseToMain: (projectId: string, phaseId: string) => request<{ merge: { phaseId: string; branchName: string; target: "main" } }>(`/projects/${projectId}/phases/${phaseId}/merge-to-main`, { method: "POST" }),
   createProject: (input: { sourceProjectId?: string; key: string; name: string; description: string; repoUrl: string | null; localRepoPath: string | null; color: string }) =>
     request<{ project: Project }>("/projects", { method: "POST", body: input }),
-  updateProject: (id: string, input: { name?: string; description?: string; repoUrl?: string | null; localRepoPath?: string | null; color?: string; availableStatuses?: Project["availableStatuses"]; defaultStatus?: Project["defaultStatus"]; agentWorkflow?: Project["agentWorkflow"]; hiddenEmptyStatuses?: Project["hiddenEmptyStatuses"]; mergeTarget?: Project["mergeTarget"]; dependencyResolutionStatuses?: Project["dependencyResolutionStatuses"]; reviewPolicy?: Project["reviewPolicy"]; escalationPolicy?: Project["escalationPolicy"] }) =>
+  updateProject: (id: string, input: { name?: string; description?: string; repoUrl?: string | null; localRepoPath?: string | null; color?: string; availableStatuses?: Project["availableStatuses"]; defaultStatus?: Project["defaultStatus"]; agentWorkflow?: Project["agentWorkflow"]; hiddenEmptyStatuses?: Project["hiddenEmptyStatuses"]; mergeTarget?: Project["mergeTarget"]; dependencyResolutionStatuses?: Project["dependencyResolutionStatuses"]; reviewPolicy?: Project["reviewPolicy"]; escalationPolicy?: Project["escalationPolicy"]; managementPolicy?: Project["managementPolicy"] }) =>
     request<{ project: Project }>(`/projects/${id}`, { method: "PATCH", body: input }),
   enableAgentWorkflow: (id: string) => request<{ project: Project }>(`/projects/${id}/agent-workflow/enable`, { method: "POST" }),
   archiveProject: (id: string) => request<{ project: Project }>(`/projects/${id}/archive`, { method: "POST" }),
@@ -561,6 +565,10 @@ export const api = {
     if (!response.ok) throw new ApiError("Could not download agent artifact", response.status);
     return response.blob();
   },
+  taskGate: (id: string) => request<{ gate: import("@taskforge/contracts").TaskGate | null }>(`/tasks/${id}/gate`),
+  authorizeMerge: (id: string, headSha: string) => request<{ gate: import("@taskforge/contracts").TaskGate }>(`/tasks/${id}/gate/merge`, { method: "POST", body: { headSha } }),
+  approveGate: (id: string, headSha: string) => request<{ gate: import("@taskforge/contracts").TaskGate }>(`/tasks/${id}/gate/approve`, { method: "POST", body: { headSha } }),
+  startPlan: (id: string, agentId: string) => request<{ run: AgentRun }>(`/tasks/${id}/runs`, { method: "POST", body: { kind: "PLAN", agentId } }),
   taskPlans: (id: string) => request<{ plans: AgentPlan[] }>(`/tasks/${id}/plans`),
   decideTaskPlan: (taskId: string, planId: string, input: AgentPlanDecision) => request<{ plan: AgentPlan; duplicate: boolean }>(`/tasks/${taskId}/plans/${planId}/decision`, { method: "POST", body: input }),
   interveneRun: (id: string, requestId: string, input: AgentRunIntervention) => request<{ run: AgentRun; duplicate: boolean }>(`/runs/${id}/interventions`, { method: "POST", headers: { "Idempotency-Key": requestId }, body: input }),
@@ -599,6 +607,7 @@ export const api = {
   projectActivity: (projectId: string, limit = 50) => request<{ activity: ActivityEvent[]; page?: PageInfo }>(`/activity?projectId=${projectId}&limit=${limit}`),
   activityFeed: (limit = 50) => request<{ activity: ActivityEvent[]; page?: PageInfo }>(`/activity?limit=${limit}`),
   agentOps: () => request<{ agents: AgentOpsEntry[] }>("/users/agents/ops"),
+  backupSchedule: () => request<{ schedule: BackupScheduleStatus }>("/backup/schedule"),
   downloadBackup: async () => {
     const token = localStorage.getItem("taskforge_token");
     const response = await fetch(`${API_URL}/backup/export`, { headers: token ? { Authorization: `Bearer ${token}` } : {} });
@@ -611,11 +620,13 @@ export const api = {
   webhookDeliveries: (filters: { agentId?: string; status?: WebhookDeliveryStatus; limit?: number } = {}) => request<{ deliveries: WebhookDelivery[] }>(`/users/webhook-deliveries?${new URLSearchParams(Object.entries(filters).filter((entry): entry is [string, string | number] => entry[1] !== undefined).map(([key, value]) => [key, String(value)])).toString()}`),
   retryWebhookDelivery: (deliveryId: string) => request<{ delivery: WebhookDelivery }>(`/users/webhook-deliveries/${deliveryId}/retry`, { method: "POST" }),
   claimTask: (projectId: string, opts?: { phaseId?: string | null; priority?: string }) => request<{ task: Task }>(`/projects/${projectId}/tasks/claim`, { method: "POST", body: opts ?? {} }),
+  managementStatus: (projectId: string) => request<{ status: ManagementStatus }>(`/projects/${projectId}/management/status`),
+  releaseHold: (taskId: string) => request<{ released: boolean }>(`/tasks/${taskId}/management/hold`, { method: "DELETE" }),
+  decideRunLimit: (taskId: string, input: RunLimitDecision) => request<{ approved: boolean; runLimit: number }>(`/tasks/${taskId}/management/run-limit`, { method: "POST", body: input }),
   inbox: () => request<{ items: InboxItem[] }>("/inbox"),
   alerts: () => request<{ alerts: AlertPreferences }>("/alerts"),
   setAlertsEnabled: (enabled: boolean) => request<{ alerts: AlertPreferences }>("/alerts", { method: "PATCH", body: { enabled } }),
   startAlertLink: () => request<{ url: string; expiresAt: string }>("/alerts/link", { method: "POST" }),
-  checkAlertLink: () => request<{ alerts: AlertPreferences }>("/alerts/link/check", { method: "POST" }),
   disconnectAlerts: () => request<{ alerts: AlertPreferences }>("/alerts/link", { method: "DELETE" }),
   sendTestAlert: () => request<{ sent: true }>("/alerts/test", { method: "POST" }),
   alertChannel: () => request<{ channel: AlertChannelInfo | null }>("/alerts/channel"),

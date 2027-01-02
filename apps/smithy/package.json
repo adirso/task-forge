@@ -12,6 +12,7 @@
     "configure": "node --import tsx src/cli.ts"
   },
   "dependencies": {
+    "@taskforge/contracts": "0.1.0",
     "better-sqlite3": "^11.9.1"
   },
   "devDependencies": {

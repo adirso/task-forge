@@ -1,4 +1,4 @@
-import type { AccountLinkKind, AgentArtifactMetadata, AgentArtifactType, AgentBudget, AgentCapabilityProfile, AgentContextPack, AgentPlanItem, AgentPlanStatus, AgentRunControlState, AgentRunEscalationStatus, AgentRunInterventionAction, AgentUsageEventInput, AgentWorkflow, DependencyResolutionStatus, ProjectEscalationPolicy, ProjectMergeTarget, ProjectReviewPolicy, PullRequestState, TaskPriority, TaskStatus, TaskType, UserKind, UserRole, WebhookDeliveryStatus, WebhookEventType, AlertChannelId, InboxItem } from "@taskforge/contracts";
+import type { GateRepair, RepairKind, AccountLinkKind, AgentArtifactMetadata, AgentArtifactType, AgentBudget, AgentCapabilityProfile, AgentContextPack, AgentPlanItem, AgentPlanStatus, AgentRunControlState, AgentRunEscalationStatus, AgentRunInterventionAction, AgentUsageEventInput, AgentWorkflow, DependencyResolutionStatus, ManagementHold, ManagementRole, RunLimitRequest, ProjectEscalationPolicy, ProjectManagementPolicy, ProjectMergeTarget, ProjectReviewPolicy, PullRequestState, TaskPriority, TaskStatus, TaskType, UserKind, UserRole, WebhookDeliveryStatus, WebhookEventType, AlertChannelId, InboxPhaseItem, InboxTaskItem } from "@taskforge/contracts";
 
 export interface UserEntity {
   id: string;
@@ -12,6 +12,9 @@ export interface UserEntity {
   capabilityProfile?: AgentCapabilityProfile | null;
   capabilityProfileError?: string | null;
   deactivatedAt?: string | null;
+  /** The agent's provider reported a usage or rate limit that lasts until then. */
+  cooldownUntil?: string | null;
+  cooldownReason?: string | null;
   createdAt: string;
 }
 
@@ -54,7 +57,7 @@ export interface WebhookDeliveryEntity {
   projectKey?: string | null;
 }
 
-export type AgentRunKind = "IMPLEMENTATION" | "REVIEW" | "RE_REVIEW" | "FIX";
+export type AgentRunKind = "IMPLEMENTATION" | "REVIEW" | "RE_REVIEW" | "FIX" | "PLAN";
 export type AgentRunStatus = "PENDING" | "RUNNING" | "SUCCEEDED" | "FAILED" | "CANCELLED";
 export interface AgentRunEntity {
   id: string;
@@ -90,6 +93,16 @@ export interface AgentRunEntity {
   model?: string | null;
   escalationStatus?: AgentRunEscalationStatus | null;
   escalationReason?: string | null;
+  /** Set while a pending run waits for a provider limit or for an automatic repair to start; TaskForge offers the run again at this time. */
+  retryAt?: string | null;
+  retryReason?: string | null;
+  /** Provider limits this run has met. */
+  retryCount?: number;
+  /** The agent whose provider limit moved this run to the agent it is assigned to now. */
+  movedFromAgentId?: string | null;
+  repairKind?: RepairKind | null;
+  /** The failed checks or merge conflict this run has to repair. */
+  repairReason?: string | null;
 }
 export interface AgentUsageEventEntity extends AgentUsageEventInput { id: string; runId: string; taskId: string; phaseId: string | null; projectId: string; retry: boolean; forcedCycle: boolean; createdAt: string; }
 export type AgentBudgetEntity = AgentBudget;
@@ -155,6 +168,7 @@ export interface AgentCycleGrantEntity {
   taskId: string;
   priorCount: number;
   newLimit: number;
+  additionalRuns: number;
   requestId: string;
   smithyEventId: string;
   actorId: string;
@@ -174,6 +188,8 @@ export interface DeliveryMonitorHealthEntity { status: "healthy" | "stale" | "id
 
 export type GateCheckStatus = "PASS" | "FAIL" | "PENDING";
 export interface TaskGateEntity {
+  repair?: GateRepair | null;
+  delivery?: import("@taskforge/contracts").TaskGate["delivery"];
   taskId: string;
   headSha: string;
   requiredChecks: string[];
@@ -246,10 +262,15 @@ export interface ReportingTaskEntity {
   updatedAt: string;
 }
 
-export interface InboxEntryEntity extends Omit<InboxItem, "id" | "reason"> {
+export interface InboxEntryEntity extends Omit<InboxTaskItem, "id" | "reason"> {
   /** Run, plan, or task id the entry was derived from. */
   sourceId: string;
   assigneeId: string | null;
+}
+
+export interface FinishedPhaseEntity extends Omit<InboxPhaseItem, "id" | "reason"> {
+  /** Changes whenever unfinished work enters the phase, so each time it finishes counts as a new event. */
+  workVersion: number;
 }
 
 export interface AlertChannelEntity {
@@ -271,6 +292,21 @@ export interface AlertSubscriptionEntity {
   linkCodeHash: string | null;
   linkExpiresAt: string | null;
   updatedAt: string;
+}
+
+export interface BackupScheduleEntity {
+  pendingFileName: string | null;
+  nextRunAt: string;
+  /** The run that holds the claim. Still set after its server stopped mid-backup. */
+  lockedBy: string | null;
+  lockedUntil: string | null;
+  lastSuccessAt: string | null;
+  lastFileName: string | null;
+  lastFileSize: number | null;
+  lastError: string | null;
+  lastFailedAt: string | null;
+  /** When the current run of failures began. Null once a backup succeeds. */
+  failingSince: string | null;
 }
 
 export interface TaskStatusCountEntity {
@@ -315,6 +351,7 @@ export interface ProjectEntity {
   dependencyResolutionStatuses: DependencyResolutionStatus[];
   reviewPolicy: ProjectReviewPolicy;
   escalationPolicy?: ProjectEscalationPolicy | null;
+  managementPolicy?: ProjectManagementPolicy | null;
   ownerId: string;
   archivedAt?: string | null;
   createdAt: string;
@@ -373,6 +410,27 @@ export interface TaskEntity {
   projectName?: string;
   projectKey?: string;
   projectColor?: string;
+}
+
+export interface TaskDispatchEntity {
+  taskId: string;
+  status: TaskStatus;
+  role: ManagementRole;
+  agentId: string;
+  dispatchedAt: string;
+}
+
+export interface TaskHoldEntity {
+  taskId: string;
+  id: string;
+  kind: ManagementHold["kind"];
+  reason: string;
+  request: RunLimitRequest | null;
+  heldAt: string;
+  /** When the owner declined more runs. The task stays on hold. */
+  stoppedAt: string | null;
+  /** When a person let the manager continue. */
+  releasedAt: string | null;
 }
 
 export interface TaskDependencyEntity {

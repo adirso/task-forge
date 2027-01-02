@@ -16,11 +16,17 @@
   background: transparent;
 }
 
+.fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 12px;
+}
+
 .root > label,
-.root :global(.pr-fields-row) > label {
+.fields > label {
   display: grid;
   gap: 5px;
-  font-size: 10px;
+  font-size: calc(12px * var(--text-scale));
   color: #42526e;
 }
 
@@ -44,29 +50,53 @@
 
 .root legend {
   margin-bottom: 7px;
-  font-size: 10px;
+  font-size: calc(12px * var(--text-scale));
   color: #42526e;
 }
 
 .taskTypes {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px 14px;
+  gap: 8px;
 }
 
-.taskTypes label {
+/* `.root .taskTypes` outranks the Agents section's own `label` and `input` rules. */
+.root .taskTypes label {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  font-size: 11px;
+  gap: 7px;
+  min-height: 32px;
+  padding: 0 11px;
+  border: 1px solid #dfe1e6;
+  border-radius: 999px;
+  font-size: calc(12px * var(--text-scale));
   color: #42526e;
+  cursor: pointer;
 }
 
-.taskTypes input {
+.root .taskTypes label:has(input:checked) {
+  border-color: #b3a8e8;
+  background: #faf9ff;
+}
+
+.root .taskTypes input {
+  flex: 0 0 auto;
+  width: 16px;
+  height: 16px;
   min-height: 0;
-  width: auto;
+  margin: 0;
+  padding: 0;
+  accent-color: #6554c0;
 }
 
 .root > :global(.button) {
   justify-self: start;
+}
+
+@media (max-width: 650px) {
+  .fields { grid-template-columns: minmax(0, 1fr); }
+  .root > label > small { font-size: calc(12px * var(--text-scale)); font-weight: 400; }
+  .root input, .root select { min-height: 44px; }
+  .root .taskTypes label { min-height: 44px; padding: 0 14px; font-size: calc(13px * var(--text-scale)); }
+  .root .taskTypes input { width: 18px; height: 18px; }
 }

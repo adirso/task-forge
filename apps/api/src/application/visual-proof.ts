@@ -54,6 +54,24 @@ export async function assertVisualProof(r: RepositorySet, taskId: string, headSh
   if (missing.length) throw new VisualProofError(taskId, head, missing);
 }
 
+/** For a handoff, everything in the web app counts as UI, on top of the UI files recognised elsewhere. */
+const isHandoffUiFile = (file: string) => /^(\.\/)?apps\/web\//i.test(file) || isUiFile(file);
+
+/** Reject an agent's review handoff until its run shows what the head changed and, for UI files, both captures. */
+export async function assertHandoffProof(r: RepositorySet, runId: string, headSha: string) {
+  const head = headSha.toLowerCase();
+  const evidence = (await r.artifacts.listForRun(runId)).filter((item) => item.headSha === head);
+  const upload = `POST /api/runs/${runId}/artifacts`;
+  const changed = evidence.filter((item) => item.type === "CHANGED_FILES");
+  // The API cannot read the repository, so without this list a UI change would go unnoticed.
+  if (!changed.length) throw new ValidationError(`Review handoff requires a CHANGED_FILES artifact for head SHA ${head}. Upload the files this branch changes with ${upload}, then retry.`);
+  const uiFile = changed.flatMap((item) => (item.metadata as { files: string[] }).files).find(isHandoffUiFile);
+  if (!uiFile) return;
+  const present = new Set(evidence.filter((item) => item.type === "SCREENSHOT").map(captureStage));
+  const missing = (["BEFORE", "AFTER"] as const).filter((stage) => !present.has(stage));
+  if (missing.length) throw new ValidationError(`Review handoff requires screenshots because head SHA ${head} changes UI files (such as ${uiFile}). Missing: ${describe(missing)}. Upload each as a SCREENSHOT artifact with ${upload}. If you cannot capture them, request input or record the failure, and leave the task in progress.`);
+}
+
 /** A status change names no commit, so use the newest head TaskForge has evidence for. */
 export async function assertVisualProofForTask(r: RepositorySet, taskId: string) {
   const changed = (await r.artifacts.listForTask(taskId)).find((item) => item.type === "CHANGED_FILES");

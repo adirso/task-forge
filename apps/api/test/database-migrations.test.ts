@@ -176,7 +176,7 @@ async function assertCurrentSchema(adapter: Adapter, driver: DatabaseDriver, exp
     ? Boolean(await adapter.get("SELECT 1 FROM pragma_table_info('projects') WHERE name = 'review_policy'", []))
     : Boolean(await adapter.get("SELECT 1 FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = 'projects' AND column_name = 'review_policy'", []));
   assert.equal(hasReviewPolicyColumn, true);
-  for (const [table, column] of [["projects", "escalation_policy"], ["agent_runs", "requested_model"], ["agent_runs", "model"], ["agent_runs", "escalation_status"], ["agent_runs", "escalation_reason"]] as const) {
+  for (const [table, column] of [["projects", "escalation_policy"], ["projects", "management_policy"], ["projects", "management_seen_at"], ["task_management", "dispatched_at"], ["task_holds", "released_at"], ["task_holds", "request"], ["agent_cycle_grants", "additional_runs"], ["agent_runs", "requested_model"], ["agent_runs", "model"], ["agent_runs", "escalation_status"], ["agent_runs", "escalation_reason"]] as const) {
     const present = driver === "sqlite"
       ? await adapter.get(`SELECT 1 FROM pragma_table_info('${table}') WHERE name = '${column}'`, [])
       : await adapter.get("SELECT 1 FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = ? AND column_name = ?", [table, column]);
@@ -351,6 +351,7 @@ for (const driver of ["sqlite", "mysql"] as const) {
       await adapter.run("INSERT INTO projects (id, `key`, name, description, owner_id, created_at, updated_at) VALUES ('project-usage', 'USG', 'Usage', '', 'owner-usage', ?, ?)", [now, now]);
       await adapter.run("INSERT INTO tasks (id, project_id, number, title, description, definition_of_done, status, creator_id, created_at, updated_at) VALUES ('task-usage', 'project-usage', 1, 'Task', '', '', 'TODO', 'owner-usage', ?, ?)", [now, now]);
       await adapter.run("INSERT INTO agent_runs (id, task_id, project_id, requested_by_id, kind, status, created_at, updated_at) VALUES ('run-usage', 'task-usage', 'project-usage', 'owner-usage', 'IMPLEMENTATION', 'SUCCEEDED', ?, ?)", [now, now]);
+      await adapter.run("INSERT INTO agent_plans (id, task_id, source_run_id, version, status, summary, risks, acceptance_evidence, requires_approval, items, created_task_ids, idempotency_key, proposed_by_id, created_at) VALUES ('old-plan','task-usage','run-usage',1,'PROPOSED','Original','[]','[]',1,'[]','{}','old','owner-usage',?)", [now]);
       const insert = "INSERT INTO agent_usage_events (id, run_id, task_id, project_id, event_id, provider, model, input_tokens, output_tokens, cost_micros, tool_calls, runtime_ms, created_at) VALUES (?, 'run-usage', 'task-usage', 'project-usage', ?, 'custom', 'm', ?, 0, ?, 0, 5, ?)";
       await adapter.run(insert, ["silent", "silent", 0, 0, now]);
       await adapter.run(insert, ["spoke", "spoke", 7, 9, now]);
@@ -358,8 +359,37 @@ for (const driver of ["sqlite", "mysql"] as const) {
       await adapter.run("ALTER TABLE agent_usage_events ADD COLUMN tokens_reported INTEGER NOT NULL DEFAULT 0", []);
 
       await runMigrations(adapter, driver);
+      assert.ok(await adapter.get("SELECT 1 FROM agent_plans p JOIN agent_runs r ON r.id = p.source_run_id WHERE p.id = 'old-plan' AND r.kind = 'IMPLEMENTATION'", []));
+      await adapter.run("INSERT INTO agent_runs (id, task_id, project_id, requested_by_id, kind, status, created_at, updated_at) VALUES ('new-plan','task-usage','project-usage','owner-usage','PLAN','PENDING',?,?)", [now, now]);
       const rows = await adapter.all<Record<string, unknown>>("SELECT id, input_tokens, tokens_reported, cost_reported, tool_calls_reported FROM agent_usage_events ORDER BY id", []);
       assert.deepEqual(rows.map((row) => [row.id, ...[row.input_tokens, row.tokens_reported, row.cost_reported, row.tool_calls_reported].map(Number)]), [["silent", 0, 0, 0, 0], ["spoke", 7, 1, 1, 0]]);
+    });
+  });
+
+  test(`existing alerts survive and phase alerts can be stored on ${driver}`, { skip: driver === "mysql" && !mysqlTestUrl }, async () => {
+    await withFixture(driver, async (adapter) => {
+      const now = "2026-12-26T00:00:00.000Z";
+      const index = migrations.findIndex((migration) => migration.version === "0044_phase_alerts");
+      assert.ok(index > 0);
+      await runMigrations(adapter, driver, migrations.slice(0, index));
+      await adapter.run("INSERT INTO users (id, email, name, kind, role, created_at) VALUES ('owner-alert', 'alert@example.test', 'Owner', 'HUMAN', 'ADMIN', ?)", [now]);
+      await adapter.run("INSERT INTO projects (id, `key`, name, description, owner_id, created_at, updated_at) VALUES ('project-alert', 'ALT', 'Alerts', '', 'owner-alert', ?, ?)", [now, now]);
+      await adapter.run("INSERT INTO phases (id, project_id, number, goal, is_active, created_at, updated_at) VALUES ('phase-alert', 'project-alert', 1, 'Goal', 1, ?, ?)", [now, now]);
+      await adapter.run("INSERT INTO tasks (id, project_id, number, title, description, definition_of_done, status, creator_id, created_at, updated_at) VALUES ('task-alert', 'project-alert', 1, 'Task', '', '', 'TODO', 'owner-alert', ?, ?)", [now, now]);
+      const insert = (id: string, column: "task_id" | "phase_id", value: string, key: string) => adapter.run(`INSERT INTO alert_deliveries (id, user_id, channel, item_id, item_type, ${column}, open_key, status, next_attempt_at, created_at, updated_at) VALUES (?, 'owner-alert', 'TELEGRAM', 'item', 'TYPE', ?, ?, 'DELIVERED', ?, ?, ?)`, [id, value, key, now, now, now]);
+      await insert("old", "task_id", "task-alert", "open-1");
+      // Simulate a crash after MySQL committed the first ALTER but before the ledger row was written.
+      await adapter.run("ALTER TABLE phases ADD COLUMN work_version INTEGER NOT NULL DEFAULT 0", []);
+
+      await runMigrations(adapter, driver);
+      await insert("new", "phase_id", "phase-alert", "open-2");
+      await assert.rejects(insert("again", "phase_id", "phase-alert", "open-2"), /UNIQUE|Duplicate/i);
+      assert.deepEqual((await adapter.all<Record<string, unknown>>("SELECT id, task_id, phase_id, open_key FROM alert_deliveries ORDER BY id", [])).map((row) => ({ ...row })), [
+        { id: "new", task_id: null, phase_id: "phase-alert", open_key: "open-2" }, { id: "old", task_id: "task-alert", phase_id: null, open_key: "open-1" },
+      ]);
+      await adapter.run("DELETE FROM phases WHERE id = 'phase-alert'", []);
+      await adapter.run("DELETE FROM tasks WHERE id = 'task-alert'", []);
+      assert.equal((await adapter.all("SELECT id FROM alert_deliveries", [])).length, 0);
     });
   });
 
@@ -406,6 +436,56 @@ for (const driver of ["sqlite", "mysql"] as const) {
         await adapter.run("INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)", [migrations[2]!.version, "2026-01-01T00:00:00.000Z"]);
         await assert.rejects(runMigrations(adapter, driver), /inconsistent.*missing 0002_legacy_columns/i);
       });
+    });
+  });
+}
+
+for (const driver of ["sqlite", "mysql"] as const) {
+  test(`merge delivery migration preserves authorization and persists execution on ${driver}`, { skip: driver === "mysql" && !mysqlTestUrl }, async () => {
+    await withFixture(driver, async (adapter) => {
+      await createLegacyFixture(adapter, driver);
+      const index = migrations.findIndex((migration) => migration.version === "0048_gate_merge_delivery");
+      await runMigrations(adapter, driver, migrations.slice(0, index));
+      await adapter.run("INSERT INTO task_gate_evidence (task_id, head_sha, required_checks, checks_json, required_artifact_types, approved_head_sha, approved_by_id, approved_at, merged_head_sha, merged_by_id, merged_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", ["task-1", "a".repeat(40), '["CI"]', "[]", "[]", "a".repeat(40), "user-1", "2026-01-01", "a".repeat(40), "user-1", "2026-01-01", "2026-01-01"]);
+      // Simulate MySQL's DDL auto-commit before a crash: the migration must be restartable.
+      await adapter.run("ALTER TABLE task_gate_evidence ADD COLUMN delivery_json TEXT NULL", []);
+      await runMigrations(adapter, driver);
+      const legacy = await adapter.get("SELECT * FROM task_gate_evidence WHERE task_id = ?", ["task-1"]);
+      assert.equal(legacy?.delivery_json, null);
+      assert.equal(legacy?.merged_head_sha, "a".repeat(40));
+      const { createRepositories } = await import("../src/infrastructure/repositories.js");
+      const port: import("../src/infrastructure/repositories.js").DatabasePort = {
+        dialect: driver,
+        prepare: (sql) => ({ get: (...params) => adapter.get(sql, params), all: (...params) => adapter.all(sql, params), run: (...params) => adapter.run(sql, params) }),
+        transaction: (work) => () => adapter.transaction(() => work()),
+      };
+      const gates = createRepositories(port).gates;
+      const gate = (await gates.findByTask("task-1"))!;
+      const checks = [{ name: "CI", status: "FAIL" as const, headSha: "a".repeat(40) }];
+      const evidence = await gates.save({ ...gate, checks, requiredArtifactTypes: ["TEST_RESULT"] });
+      assert.deepEqual([evidence.requiredChecks, evidence.checks, evidence.requiredArtifactTypes], [["CI"], checks, ["TEST_RESULT"]]);
+      const delivery = { pullRequestUrl: "https://github.com/example/repo/pull/1", baseRef: "main", status: "FAILED" as const, error: "GITHUB_ERROR", confirmedAt: null };
+      await gates.save({ ...gate, delivery });
+      assert.deepEqual((await createRepositories(port).gates.findByTask("task-1"))?.delivery, delivery);
+      const authorized = await gates.merge("task-1", "a".repeat(40), "user-1", "2026-01-02");
+      assert.equal(authorized?.mergedAt, "2026-01-02");
+      assert.deepEqual(authorized?.delivery, delivery);
+    });
+  });
+}
+
+for (const driver of ["sqlite", "mysql"] as const) {
+  test(`automatic recovery migration keeps existing runs and can restart on ${driver}`, { skip: driver === "mysql" && !mysqlTestUrl }, async () => {
+    await withFixture(driver, async (adapter) => {
+      await createLegacyFixture(adapter, driver);
+      await runMigrations(adapter, driver, migrations.slice(0, migrations.findIndex((migration) => migration.version === "0049_automatic_recovery")));
+      const at = "2026-01-01T00:00:00.000Z";
+      await adapter.run("INSERT INTO agent_runs (id, task_id, project_id, requested_by_id, kind, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)", ["run-1", "task-1", "project-1", "user-1", "IMPLEMENTATION", "PENDING", at, at]);
+      // Simulate MySQL's DDL auto-commit before a crash.
+      await adapter.run("ALTER TABLE users ADD COLUMN cooldown_until VARCHAR(30) NULL", []);
+      await runMigrations(adapter, driver);
+      const run = await adapter.get("SELECT * FROM agent_runs WHERE id = ?", ["run-1"]);
+      assert.deepEqual([run?.status, run?.retry_at, Number(run?.retry_count), run?.repair_kind], ["PENDING", null, 0, null]);
     });
   });
 }

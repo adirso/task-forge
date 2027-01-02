@@ -8,11 +8,15 @@ export type SandboxBackend = "auto" | "sandbox-exec" | "bwrap";
 
 export interface SandboxPolicy {
   mode: SandboxMode;
+  readOnly?: boolean;
+  privateHome?: string;
   backend: SandboxBackend;
   readPaths: string[];
   writePaths: string[];
   networkAllow: string[];
   environmentAllow: string[];
+  /** Let providers run headless Chromium, e.g. through Playwright, for screenshots. */
+  browser: boolean;
   cpuSeconds: number;
   memoryMb: number;
   runtimeMs: number;
@@ -29,6 +33,7 @@ export const DEFAULT_SANDBOX_POLICY: Readonly<SandboxPolicy> = Object.freeze({
   // endpoints required by their delivery workflow.
   networkAllow: [],
   environmentAllow: [],
+  browser: false,
   cpuSeconds: 30 * 60,
   memoryMb: 4_096,
   runtimeMs: 30 * 60_000,
@@ -69,7 +74,14 @@ function policyPath(value: string, home: string | undefined, name: string) {
   return normalized;
 }
 
-export function parseSandboxPolicy(raw: string | undefined, home = process.env.HOME): SandboxPolicy {
+/** Where Playwright keeps its browsers, or null when they live in the project's node_modules ("0"). */
+export function playwrightBrowsersPath(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform, home = env.HOME): string | null {
+  const configured = env.PLAYWRIGHT_BROWSERS_PATH?.trim();
+  if (configured === "0") return null;
+  return policyPath(configured || (platform === "darwin" ? "~/Library/Caches/ms-playwright" : "~/.cache/ms-playwright"), home, "PLAYWRIGHT_BROWSERS_PATH");
+}
+
+export function parseSandboxPolicy(raw: string | undefined, home = process.env.HOME, env: NodeJS.ProcessEnv = process.env): SandboxPolicy {
   let value: Record<string, unknown> = {};
   if (raw) {
     try {
@@ -96,6 +108,13 @@ export function parseSandboxPolicy(raw: string | undefined, home = process.env.H
   const environmentAllow = strings(value.environmentAllow, DEFAULT_SANDBOX_POLICY.environmentAllow, "environmentAllow");
   if (environmentAllow.some((entry) => !/^[A-Z_][A-Z0-9_]*$/.test(entry))) throw new SandboxPolicyError("configuration", "environmentAllow entries must be uppercase environment variable names");
   if (environmentAllow.some((entry) => /^SMITHY_|^TASKFORGE_|WEBHOOK/i.test(entry))) throw new SandboxPolicyError("configuration", "Smithy, TaskForge, and webhook variables cannot be inherited by provider processes");
+  const browser = value.browser ?? DEFAULT_SANDBOX_POLICY.browser;
+  if (typeof browser !== "boolean") throw new SandboxPolicyError("configuration", "browser must be true or false");
+  if (browser) {
+    const browsersPath = playwrightBrowsersPath(env, process.platform, home);
+    if (browsersPath && !readPaths.includes(browsersPath)) readPaths.push(browsersPath);
+    if (!environmentAllow.includes("PLAYWRIGHT_BROWSERS_PATH")) environmentAllow.push("PLAYWRIGHT_BROWSERS_PATH");
+  }
   return {
     mode,
     backend,
@@ -103,6 +122,7 @@ export function parseSandboxPolicy(raw: string | undefined, home = process.env.H
     writePaths,
     networkAllow,
     environmentAllow,
+    browser,
     cpuSeconds: integer(value.cpuSeconds, DEFAULT_SANDBOX_POLICY.cpuSeconds, "cpuSeconds", 1, 86_400),
     memoryMb: integer(value.memoryMb, DEFAULT_SANDBOX_POLICY.memoryMb, "memoryMb", 64, 131_072),
     runtimeMs: integer(value.runtimeMs, DEFAULT_SANDBOX_POLICY.runtimeMs, "runtimeMs", 1_000, 86_400_000),
@@ -149,9 +169,28 @@ const realPath = (value: string): string => {
 };
 const withRealPaths = (values: string[]) => uniquePaths(values.flatMap((value) => [value, realPath(path.resolve(value))]));
 
+// Chromium names this service after its bundle ID and the browser's process ID.
+const CHROMIUM_RENDEZVOUS = String.raw`(global-name-regex #"^org\.chromium\.Chromium\.MachPortRendezvousServer\.[0-9]+$")`;
+
+/**
+ * Extra macOS rules for headless Chromium, added only when `browser` is on.
+ * None of them grants file or network access. This is the smallest set found
+ * on macOS 15.8.1 (arm64); without any one of them, taking a screenshot fails.
+ */
+export const MAC_BROWSER_RULES: readonly string[] = [
+  // The browser process publishes this service to hand Mach ports to its helper processes.
+  `(allow mach-register ${CHROMIUM_RENDEZVOUS})`,
+  // The helper processes look the service up when they start.
+  `(allow mach-lookup ${CHROMIUM_RENDEZVOUS})`,
+  // IOKit's power-management client, the only IOKit client Chromium needs here.
+  '(allow iokit-open (iokit-user-client-class "RootDomainUserClient"))',
+];
+
 function macProfile(cwd: string, executable: string, policy: SandboxPolicy, extraReadPaths: string[], extraWritePaths: string[], denyWritePaths: string[], privateTemp = false) {
-  const writePaths = withRealPaths([cwd, ...(privateTemp ? [] : [process.env.TMPDIR ?? "/private/tmp"]), ...policy.writePaths, ...extraWritePaths]);
-  const readPaths = withRealPaths(["/System", "/usr", "/bin", "/sbin", "/Library", "/private/etc", "/private/var/db/timezone", path.dirname(executable), ...writePaths, ...policy.readPaths, ...extraReadPaths]);
+  const writePaths = policy.readOnly ? (policy.privateHome ? [policy.privateHome] : []) : withRealPaths([cwd, ...(privateTemp ? [] : [process.env.TMPDIR ?? "/private/tmp"]), ...policy.writePaths, ...extraWritePaths]);
+  // A recursive /Library grant would also expose the machine Keychain.
+  const libraries = policy.readOnly || privateTemp ? ["/Library/Frameworks", "/Library/Apple/System/Library", "/Library/Developer/CommandLineTools"] : ["/Library"];
+  const readPaths = withRealPaths([cwd, "/System", "/usr", "/bin", "/sbin", ...libraries, "/private/etc", "/private/var/db/timezone", path.dirname(executable), ...writePaths, ...policy.readPaths, ...extraReadPaths]);
   const deniedWrites = withRealPaths(denyWritePaths);
   const network = policy.networkAllow.length === 0
     ? []
@@ -167,16 +206,24 @@ function macProfile(cwd: string, executable: string, policy: SandboxPolicy, extr
     "(allow sysctl-read)",
     // Providers need preferences, trust, identity, logging, and DNS services;
     // avoid the unrestricted mach-lookup capability.
-    ...[...(privateTemp ? [] : ["com.apple.cfprefsd.agent", "com.apple.SecurityServer"]), "com.apple.trustd.agent", "com.apple.system.logger", "com.apple.system.opendirectoryd.libinfo", "com.apple.dnssd.service"].map((service) => `(allow mach-lookup (global-name ${quote(service)}))`),
+    ...[...(privateTemp ? [] : ["com.apple.cfprefsd.agent", "com.apple.SecurityServer"]), "com.apple.trustd.agent", "com.apple.system.logger", "com.apple.system.opendirectoryd.libinfo", "com.apple.dnssd.service"]
+      .map((service) => `(allow mach-lookup (global-name ${quote(service)}))`),
     "(allow file-read-metadata)",
     // macOS aborts every process that cannot read the root directory entry; this exposes only its listing.
     "(allow file-read* (literal \"/\"))",
     `(allow file-read* ${["/dev/null", "/dev/zero", "/dev/random", "/dev/urandom", "/dev/tty", "/dev/autofs_nowait", "/dev/dtracehelper"].map((device) => `(literal ${quote(device)})`).join(" ")})`,
     `(allow file-write* ${["/dev/null", "/dev/zero", "/dev/tty", "/dev/dtracehelper"].map((device) => `(literal ${quote(device)})`).join(" ")})`,
     `(allow file-read* ${readPaths.map((entry) => `(subpath ${quote(entry)})`).join(" ")})`,
-    `(allow file-write* ${writePaths.map((entry) => `(subpath ${quote(entry)})`).join(" ")})`,
+    ...(writePaths.length ? [`(allow file-write* ${writePaths.map((entry) => `(subpath ${quote(entry)})`).join(" ")})`] : []),
     ...deniedWrites.map((entry) => `(deny file-write* (literal ${quote(entry)}) (subpath ${quote(entry)}))`),
+    ...(policy.readOnly ? withRealPaths([path.join(cwd, ".git"), ...extraReadPaths]).map(entry => `(deny file-read* (subpath ${quote(entry)}))`) : []),
+    // Darwin resolver IPC and system certificate evaluation, without user Keychain access.
+    ...((policy.readOnly || privateTemp) && network.length ? [
+      ...(policy.networkAllow[0] === "*" ? [] : ['(allow network-outbound (literal "/private/var/run/mDNSResponder"))']),
+      '(allow mach-lookup (global-name "com.apple.trustd"))',
+    ] : []),
     ...network,
+    ...(policy.browser ? MAC_BROWSER_RULES : []),
   ].join(" ");
 }
 
@@ -190,9 +237,15 @@ export async function buildSandboxInvocation(executable: string, args: string[],
   if (!providerExecutable) throw new SandboxPolicyError("backend", "Provider executable was not found before sandbox startup");
   const backend = policy.backend === "auto" ? (platform === "darwin" ? "sandbox-exec" : platform === "linux" ? "bwrap" : null) : policy.backend;
   if (!backend || (backend === "sandbox-exec" && platform !== "darwin") || (backend === "bwrap" && platform !== "linux")) throw new SandboxPolicyError("backend", "No supported sandbox backend is available for this host");
+  if (policy.browser && backend === "bwrap") throw new SandboxPolicyError("configuration", "browser is supported only by the macOS sandbox-exec backend; set browser to false on this host");
   const sandboxExecutable = await resolve(backend);
   if (!sandboxExecutable) throw new SandboxPolicyError("backend", `${backend} is required by the Smithy sandbox policy but is not installed`);
-  const extraReadPaths = options.extraReadPaths ?? [];
+  const extraReadPaths = [...(options.extraReadPaths ?? [])];
+  if (options.privateTemp) {
+    // npm's bin entry imports sibling lib and node_modules trees.
+    const npm = executable === "npm" ? providerExecutable : await resolve("npm");
+    if (npm && npm.endsWith("/npm/bin/npm-cli.js")) extraReadPaths.push(path.dirname(path.dirname(npm)));
+  }
   const extraWritePaths = options.extraWritePaths ?? [];
   const denyWritePaths = options.denyWritePaths ?? [];
 
@@ -213,8 +266,8 @@ export async function buildSandboxInvocation(executable: string, args: string[],
   const prlimit = await resolve("prlimit");
   if (!prlimit) throw new SandboxPolicyError("backend", "prlimit is required by the Linux Smithy sandbox policy but is not installed");
   const systemPaths = (await Promise.all(["/usr", "/bin", "/sbin", "/lib", "/lib64", "/etc"].map(async (candidate) => await pathExists(candidate) ? candidate : null))).filter((candidate): candidate is string => Boolean(candidate));
-  const readPaths = uniquePaths([...systemPaths, path.dirname(providerExecutable), ...policy.readPaths, ...extraReadPaths]);
-  const writePaths = uniquePaths([cwd, ...policy.writePaths, ...extraWritePaths]);
+  const readPaths = uniquePaths([...(policy.readOnly ? [cwd] : []), ...systemPaths, path.dirname(providerExecutable), ...policy.readPaths, ...(policy.readOnly ? [] : extraReadPaths)]);
+  const writePaths = policy.readOnly ? (policy.privateHome ? [policy.privateHome] : []) : uniquePaths([cwd, ...policy.writePaths, ...extraWritePaths]);
   const bwrapArgs = ["--die-with-parent", "--new-session", "--unshare-all", ...(policy.networkAllow[0] === "*" ? ["--share-net"] : []), "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp"];
   const destinationDirectories = uniquePaths([...readPaths, ...writePaths].flatMap((entry) => {
     const values: string[] = [];
@@ -224,7 +277,12 @@ export async function buildSandboxInvocation(executable: string, args: string[],
   for (const entry of destinationDirectories) bwrapArgs.push("--dir", entry);
   for (const entry of readPaths) bwrapArgs.push("--ro-bind", entry, entry);
   for (const entry of writePaths) bwrapArgs.push("--bind", entry, entry);
-  for (const entry of denyWritePaths) if (await pathExists(entry)) bwrapArgs.push("--ro-bind", entry, entry);
+  if (policy.readOnly) {
+    const git = path.join(cwd, ".git");
+    if (await pathExists(path.join(git, "config"))) bwrapArgs.push("--tmpfs", git, "--remount-ro", git);
+  } else {
+    for (const entry of denyWritePaths) if (await pathExists(entry)) bwrapArgs.push("--ro-bind", entry, entry);
+  }
   bwrapArgs.push("--chdir", cwd, providerExecutable, ...args);
   return {
     executable: prlimit,

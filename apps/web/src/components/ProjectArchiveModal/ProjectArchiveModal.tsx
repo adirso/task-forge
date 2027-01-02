@@ -16,7 +16,7 @@ export function ProjectArchiveModal({ project, onClose, onConfirm }: ProjectArch
 
   return (
     <div className={`modal-backdrop ${styles.root}`} onMouseDown={(event) => { if (event.target === event.currentTarget && !saving) onClose(); }}>
-      <section className="archive-project-modal" role="dialog" aria-modal="true" aria-labelledby="archive-project-title">
+      <section className="archive-project-modal confirm-dialog" role="dialog" aria-modal="true" aria-labelledby="archive-project-title">
         <header><span className="archive-project-icon">{restoring ? <ArchiveRestore /> : <Archive />}</span><button type="button" className="icon-button" onClick={onClose} disabled={saving} aria-label="Close archive confirmation"><X /></button></header>
         <h2 id="archive-project-title">{restoring ? `Restore ${project.name}?` : `Archive ${project.name}?`}</h2>
         <p>{restoring

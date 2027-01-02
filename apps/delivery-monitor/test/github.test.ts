@@ -41,7 +41,27 @@ test("sends ETags for conditional observations and preserves them on 304", async
   const result = await fetchGithubPullRequest("https://github.com/acme/app/pull/1", undefined, async (_url, init) => {
     requestHeaders = new Headers(init?.headers);
     return new Response(null, { status: 304, headers: { etag: "etag-next" } });
-  }, "etag-prev");
+  }, "etag-prev", "OPEN");
   assert.equal(requestHeaders?.get("if-none-match"), "etag-prev");
   assert.deepEqual(result, { state: "OPEN", headSha: null, etag: "etag-next" });
+});
+
+for (const state of ["OPEN", "MERGED", "CLOSED"]) {
+  test("304 preserves " + state, async () => {
+    const result = await fetchGithubPullRequest("https://github.com/acme/app/pull/1", undefined,
+      async () => new Response(null, { status: 304 }), "tag", state);
+    assert.equal(result.state, state);
+    assert.equal(result.etag, "tag");
+  });
+}
+
+test("304 with unknown state retries without a validator", async () => {
+  const tags: (string | null)[] = [];
+  const result = await fetchGithubPullRequest("https://github.com/acme/app/pull/1", undefined, async (_, init) => {
+    tags.push(new Headers(init?.headers).get("if-none-match"));
+    return tags.length === 1 ? new Response(null, { status: 304 })
+      : Response.json({ state: "closed", merged_at: "2027-01-01T00:00:00Z", draft: false });
+  }, "tag", "UNKNOWN");
+  assert.deepEqual(tags, ["tag", null]);
+  assert.equal(result.state, "MERGED");
 });

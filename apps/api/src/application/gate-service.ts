@@ -1,10 +1,13 @@
+import { randomUUID } from "node:crypto";
+import { mergeBase } from "./merge-target.js";
 import { ForbiddenError, NotFoundError, ValidationError } from "./errors.js";
 import type { RequestContext } from "./context.js";
 import type { TaskGateEntity } from "./models.js";
-import type { AgentArtifactType } from "@taskforge/contracts";
+import { DEFAULT_AGENT_WORKFLOW, type AgentArtifactType } from "@taskforge/contracts";
 import type { UnitOfWork } from "./repositories.js";
 import type { TaskGateService } from "./services.js";
 import { assertVisualProof, withVisualProofRequest } from "./visual-proof.js";
+import { repairPullRequest, trackRepair } from "./repair.js";
 import { enqueueTaskStatusWebhook } from "./transition-effects.js";
 
 const sha = (value: string) => /^[0-9a-f]{7,64}$/i.test(value);
@@ -14,28 +17,48 @@ export class TaskGateApplicationService implements TaskGateService {
 
   async get(context: RequestContext, taskId: string) { return this.unitOfWork.run(async (r) => { const task = await r.tasks.findById(taskId); if (!task) throw new NotFoundError("Task"); await this.authorize(r, context, task.projectId); return r.gates.findByTask(taskId); }); }
 
-  async record(context: RequestContext, taskId: string, input: Pick<TaskGateEntity, "headSha" | "requiredChecks" | "checks"> & { requiredArtifactTypes?: AgentArtifactType[] }) {
+  async record(context: RequestContext, taskId: string, input: Pick<TaskGateEntity, "headSha" | "requiredChecks" | "checks"> & { requiredArtifactTypes?: AgentArtifactType[]; pullRequestUrl?: string; baseRef?: string; mergeConflict?: boolean }) {
     return this.unitOfWork.run(async (r) => {
-      const task = await r.tasks.findById(taskId); if (!task) throw new NotFoundError("Task"); const project = await this.authorize(r, context, task.projectId);
+      const task = await this.lockedTask(r, taskId); const project = await this.authorize(r, context, task.projectId);
       if (!(context.actor.role === "ADMIN" || context.actor.userId === project.ownerId || (context.actor.kind === "AGENT" && context.actor.tokenScopes?.includes("task:gate:evidence")))) throw new ForbiddenError("Only the project owner, administrator, or authorized CI agent can record gate evidence");
       this.validateEvidence(input);
-      const existing = await r.gates.findByTask(taskId); const changedHead = existing && existing.headSha !== input.headSha;
+      if (input.pullRequestUrl && input.pullRequestUrl !== task.pullRequestUrl) throw new ValidationError("Gate PR does not match the task");
+      if (Boolean(input.pullRequestUrl) !== Boolean(input.baseRef)) throw new ValidationError("PR URL and base ref must be supplied together");
+      const existing = await r.gates.findByTask(taskId);
+      const targetBase = await mergeBase(r, project, task);
+      if (input.baseRef && input.baseRef !== targetBase) {
+        const body = targetBase ? `Merge blocked. Retarget the pull request to ${targetBase}.` : "Merge blocked. No active phase branch is available for this task.";
+        const recent = await r.updates.listForTask(taskId, { limit: 10 });
+        if (!recent.items.some((update) => update.body === body && update.authorId === context.actor.userId)) {
+          const now = this.now();
+          await r.updates.create({ id: randomUUID(), taskId, authorId: context.actor.userId, body, createdAt: now, updatedAt: now });
+        }
+      }
+      const bindingChanged = input.pullRequestUrl && (existing?.delivery?.pullRequestUrl !== input.pullRequestUrl || existing?.delivery?.baseRef !== input.baseRef);
+      const changedHead = existing && (existing.headSha !== input.headSha || bindingChanged);
       const handoff = await r.handoffs.findPublishedByTaskHead(taskId, input.headSha);
       const implementationRun = handoff ? await r.runs.findById(handoff.runId) : null;
       const implementationActor = implementationRun?.executedById ? await r.users.findById(implementationRun.executedById) : null;
       const implementationAgentId = implementationActor?.kind === "AGENT" ? implementationActor.id : null;
       if (project.reviewPolicy.requireIndependentReview && (!handoff || !implementationAgentId)) throw new ValidationError("Independent review requires a published implementation handoff for this PR head");
       const requiredArtifactTypes = input.requiredArtifactTypes ?? (changedHead ? [] : existing?.requiredArtifactTypes ?? []);
-      const gate: TaskGateEntity = { taskId, headSha: input.headSha, requiredChecks: [...new Set(input.requiredChecks)], requiredArtifactTypes: [...new Set(requiredArtifactTypes)], checks: input.checks, implementationRunId: handoff?.runId ?? (changedHead ? null : existing?.implementationRunId ?? null), implementationAgentId: implementationAgentId ?? (changedHead ? null : existing?.implementationAgentId ?? null), approvals: changedHead ? [] : existing?.approvals ?? [], approvedHeadSha: changedHead ? null : existing?.approvedHeadSha ?? null, approvedById: changedHead ? null : existing?.approvedById ?? null, approvedAt: changedHead ? null : existing?.approvedAt ?? null, mergedHeadSha: changedHead ? null : existing?.mergedHeadSha ?? null, mergedById: changedHead ? null : existing?.mergedById ?? null, mergedAt: changedHead ? null : existing?.mergedAt ?? null, updatedAt: this.now() };
+      const gate: TaskGateEntity = { repair: input.pullRequestUrl ? trackRepair(existing, input, input.mergeConflict) : existing?.repair ?? null, delivery: input.pullRequestUrl ? { pullRequestUrl: input.pullRequestUrl, baseRef: input.baseRef!, status: changedHead ? "WAITING" : existing?.delivery?.status ?? "WAITING", error: changedHead ? null : existing?.delivery?.error ?? null, confirmedAt: changedHead ? null : existing?.delivery?.confirmedAt ?? null } : existing?.delivery ?? null, taskId, headSha: input.headSha, requiredChecks: [...new Set(input.requiredChecks)], requiredArtifactTypes: [...new Set(requiredArtifactTypes)], checks: input.checks, implementationRunId: handoff?.runId ?? (changedHead ? null : existing?.implementationRunId ?? null), implementationAgentId: implementationAgentId ?? (changedHead ? null : existing?.implementationAgentId ?? null), approvals: changedHead ? [] : existing?.approvals ?? [], approvedHeadSha: changedHead ? null : existing?.approvedHeadSha ?? null, approvedById: changedHead ? null : existing?.approvedById ?? null, approvedAt: changedHead ? null : existing?.approvedAt ?? null, mergedHeadSha: changedHead ? null : existing?.mergedHeadSha ?? null, mergedById: changedHead ? null : existing?.mergedById ?? null, mergedAt: changedHead ? null : existing?.mergedAt ?? null, updatedAt: this.now() };
+      if (changedHead) await r.gates.invalidateApprovals(taskId);
       const saved = await r.gates.save(gate);
       if (changedHead) {
+        // Review of the new commit is already queued or under way, or the agent that pushed it still has to hand it over.
+        const { reviewHandoff, reviewStart, reReview } = project.agentWorkflow ?? DEFAULT_AGENT_WORKFLOW;
+        const settled = [reviewHandoff, reviewStart, reReview].includes(task.status) || (await r.runs.listForTask(taskId)).some((run) => ["IMPLEMENTATION", "FIX"].includes(run.kind) && ["PENDING", "RUNNING"].includes(run.status));
         const reviewStatus = project.availableStatuses.includes("IN_REVIEW") ? "IN_REVIEW" : project.availableStatuses.includes("READY_FOR_REVIEW") ? "READY_FOR_REVIEW" : null;
-        if (reviewStatus && task.status !== reviewStatus) {
+        // New commits on a cancelled task must not put it back into review.
+        if (reviewStatus && !settled && task.status !== reviewStatus && task.status !== "CANCELLED") {
           const changed = await r.tasks.update(taskId, { status: reviewStatus });
           await enqueueTaskStatusWebhook(r, changed, task.status, context, null, undefined, this.now);
+          return { ...saved, targetBase };
         }
       }
-      return saved;
+      const result = input.pullRequestUrl && input.baseRef === targetBase ? await repairPullRequest(r, context, project, task, saved, this.now()) : saved;
+      return { ...result, targetBase };
     });
   }
 
@@ -48,7 +71,7 @@ export class TaskGateApplicationService implements TaskGateService {
       if (blockingFindings.length) throw new ValidationError(`Blocking review findings must be resolved before approval: ${blockingFindings.map((finding) => finding.id).join(", ")}`);
       const gate = await this.requireReady(r, taskId, headSha);
       if (policy.requireIndependentReview && (!gate.implementationAgentId || gate.implementationAgentId === context.actor.userId)) throw new ForbiddenError("The implementing agent cannot approve its own work");
-      if (policy.requireIndependentReview && await this.implementedEscalatedTask(r, taskId, context.actor.userId)) throw new ForbiddenError("The implementing agent cannot approve its own work");
+      if (policy.requireIndependentReview && await this.implementedSharedTask(r, taskId, context.actor.userId)) throw new ForbiddenError("The implementing agent cannot approve its own work");
       if (policy.allowedReviewerAgentIds.length && !policy.allowedReviewerAgentIds.includes(context.actor.userId)) throw new ForbiddenError("This agent is not allowed by the project review policy");
       await assertVisualProof(r, taskId, headSha);
       const approved = await r.gates.approve(taskId, headSha, context.actor.userId, { requiredReviewerCount: policy.requiredReviewerCount, excludedReviewerId: policy.requireIndependentReview ? gate.implementationAgentId : null, allowedReviewerIds: policy.allowedReviewerAgentIds }, this.now()); if (!approved) throw new ValidationError("The PR head changed before approval");
@@ -59,31 +82,94 @@ export class TaskGateApplicationService implements TaskGateService {
 
   async merge(context: RequestContext, taskId: string, headSha: string) {
     return this.unitOfWork.run(async (r) => {
-      const task = await r.tasks.findById(taskId); if (!task) throw new NotFoundError("Task"); const project = await this.authorize(r, context, task.projectId);
+      const task = await this.lockedTask(r, taskId); const project = await this.authorize(r, context, task.projectId);
       if (context.actor.kind !== "HUMAN" || (context.actor.role !== "ADMIN" && context.actor.userId !== project.ownerId)) throw new ForbiddenError("Only a project owner or administrator can authorize a merge");
-      await this.requireReady(r, taskId, headSha); await assertVisualProof(r, taskId, headSha); const gate = await r.gates.findByTask(taskId); if (!gate?.approvedHeadSha || gate.approvedHeadSha !== headSha) throw new ValidationError("A Codex approval for the current PR head is required before merging");
+      this.assertNotCancelled(task);
+      await this.requireReady(r, taskId, headSha, false); await assertVisualProof(r, taskId, headSha); const gate = await r.gates.findByTask(taskId); if (!gate?.approvedHeadSha || gate.approvedHeadSha !== headSha) throw new ValidationError("A Codex approval for the current PR head is required before merging");
       const eligibleApprovals = this.eligibleApprovals(gate, project.reviewPolicy);
       if (project.reviewPolicy.requireIndependentReview && !gate.implementationAgentId) throw new ValidationError("Independent review requires recorded implementation provenance for the current PR head");
       if (eligibleApprovals.length < project.reviewPolicy.requiredReviewerCount) throw new ValidationError(`The current review policy requires ${project.reviewPolicy.requiredReviewerCount} eligible agent approval(s)`);
+      if (gate.delivery && gate.delivery.pullRequestUrl !== task.pullRequestUrl) throw new ValidationError("The task PR changed; fresh evidence and approval are required");
+      if (gate.delivery) await r.gates.save({ ...gate, delivery: { ...gate.delivery, status: "WAITING", error: null }, updatedAt: this.now() });
       const merged = await r.gates.merge(taskId, headSha, context.actor.userId, this.now()); if (!merged) throw new ValidationError("The PR head changed before merge authorization");
       // Authorization is not a merge: pullRequestState changes only when a confirmed source such as Delivery Monitor reports it.
       await r.activity.record({ projectId: task.projectId, taskId, actorId: context.actor.userId, action: "task.merge_authorized", metadata: { headSha, approvedById: gate.approvedById } }); return merged;
     });
   }
 
-  /** Escalation hands the branch to a second implementer, but the first one's commits are still in the head. */
-  private async implementedEscalatedTask(r: Parameters<Parameters<UnitOfWork["run"]>[0]>[0], taskId: string, agentId: string) {
+  /** Dedicated worker capability cannot approve or authorize a merge. */
+  async execute(context: RequestContext, taskId: string, input: { headSha: string; pullRequestUrl: string; baseRef: string }) {
+    return this.unitOfWork.run(async (r) => {
+      const task = await this.lockedTask(r, taskId);
+      const project = await this.authorize(r, context, task.projectId);
+      this.assertWorker(context);
+      this.assertNotCancelled(task);
+      const gate = await this.requireReady(r, taskId, input.headSha);
+      this.assertBinding(gate, task.pullRequestUrl, input);
+      if (input.baseRef !== await mergeBase(r, project, task)) throw new ValidationError("PR base does not match the project merge target");
+      if (gate.delivery?.status === "FAILED") throw new ValidationError("A human must retry the failed merge before execution");
+      if (gate.mergedHeadSha !== input.headSha || !gate.mergedById || gate.approvedHeadSha !== input.headSha) throw new ValidationError("Human authorization and agent approval are required for this head");
+      const authorizer = await r.users.findById(gate.mergedById);
+      if (!authorizer || authorizer.kind !== "HUMAN" || (authorizer.role !== "ADMIN" && authorizer.id !== project.ownerId)) throw new ForbiddenError("Merge authorizer is no longer an owner or administrator");
+      if (project.reviewPolicy.requireIndependentReview && !gate.implementationAgentId) throw new ValidationError("Implementation provenance is required");
+      if (this.eligibleApprovals(gate, project.reviewPolicy).length < project.reviewPolicy.requiredReviewerCount) throw new ValidationError("Current review policy requires additional eligible approvals");
+      const findings = await r.findings.listForTask(taskId);
+      if (findings.some((f) => ["P0", "P1", "P2"].includes(f.severity) && ["OPEN", "FIX_NEEDED", "DEFERRED", "ESCALATED"].includes(f.disposition))) throw new ValidationError("Blocking review findings must be resolved before merging");
+      await assertVisualProof(r, taskId, input.headSha);
+      return gate;
+    });
+  }
+
+  async result(context: RequestContext, taskId: string, input: { headSha: string; pullRequestUrl: string; baseRef: string; status: "FAILED" | "MERGED"; error?: string }) {
+    return this.unitOfWork.run(async (r) => {
+      const task = await this.lockedTask(r, taskId);
+      await this.authorize(r, context, task.projectId); this.assertWorker(context);
+      const gate = await r.gates.findByTask(taskId);
+      if (!gate || gate.headSha !== input.headSha) throw new ValidationError("PR head changed before the merge result");
+      this.assertBinding(gate, task.pullRequestUrl, input);
+      // Cancelling revokes the authorization, but GitHub may already have accepted the merge. Record what GitHub confirmed.
+      const mergedDuringCancellation = input.status === "MERGED" && task.status === "CANCELLED" && gate.approvedHeadSha === input.headSha;
+      if (gate.mergedHeadSha !== input.headSha && !mergedDuringCancellation) throw new ValidationError("Merge was not authorized for this head");
+      // Concurrent workers and delayed callbacks must never demote a confirmed merge.
+      if (gate.delivery?.status === "MERGED") return gate;
+      const saved = await r.gates.save({ ...gate, delivery: { ...gate.delivery!, status: input.status, error: input.status === "FAILED" ? input.error ?? "GitHub merge failed" : null, confirmedAt: input.status === "MERGED" ? this.now() : null }, updatedAt: this.now() });
+      if (input.status === "MERGED") await r.tasks.update(taskId, { pullRequestState: "MERGED" });
+      await r.activity.record({ projectId: task.projectId, taskId, actorId: context.actor.userId, action: input.status === "MERGED" ? "task.merge_confirmed" : "task.merge_failed", metadata: { headSha: input.headSha, error: saved.delivery?.error } });
+      return saved;
+    });
+  }
+
+  /** Locks the task first, so a concurrent cancellation is either visible here or applied after this change. */
+  private async lockedTask(r: Parameters<Parameters<UnitOfWork["run"]>[0]>[0], taskId: string) {
+    await r.plans.lockTask(taskId);
+    const task = await r.tasks.findById(taskId); if (!task) throw new NotFoundError("Task");
+    return task;
+  }
+  private assertNotCancelled(task: { status: string }) {
+    if (task.status === "CANCELLED") throw new ValidationError("The task is cancelled. Reopen it and authorize the merge again");
+  }
+  private assertWorker(context: RequestContext) {
+    if (context.actor.kind !== "AGENT" || !context.actor.tokenScopes?.includes("task:gate:execute")) throw new ForbiddenError("Only the dedicated merge worker can execute merges");
+  }
+  private assertBinding(gate: TaskGateEntity, taskUrl: string | null, input: { pullRequestUrl: string; baseRef: string }) {
+    if (!gate.delivery || gate.delivery.pullRequestUrl !== input.pullRequestUrl || taskUrl !== input.pullRequestUrl || gate.delivery.baseRef !== input.baseRef) throw new ValidationError("PR or target branch changed; fresh approval is required");
+  }
+
+  /** Escalation or a provider limit hands the branch to a second implementer, but the first one's commits are still in the head. */
+  private async implementedSharedTask(r: Parameters<Parameters<UnitOfWork["run"]>[0]>[0], taskId: string, agentId: string) {
     const runs = await r.runs.listForTask(taskId);
-    if (!runs.some((run) => run.escalationStatus)) return false;
+    if (!runs.some((run) => run.escalationStatus || run.movedFromAgentId)) return false;
     for (const run of runs) {
+      // An agent that was moved off a run may already have pushed part of it.
+      if (run.movedFromAgentId === agentId && ["IMPLEMENTATION", "FIX"].includes(run.kind)) return true;
       if (run.executedById === agentId && ["IMPLEMENTATION", "FIX"].includes(run.kind) && (await r.handoffs.findByRun(run.id))?.status === "PUBLISHED") return true;
     }
     return false;
   }
 
-  private async requireReady(r: Parameters<Parameters<UnitOfWork["run"]>[0]>[0], taskId: string, headSha: string) {
+  private async requireReady(r: Parameters<Parameters<UnitOfWork["run"]>[0]>[0], taskId: string, headSha: string, requireChecks = true) {
     if (!sha(headSha)) throw new ValidationError("headSha must be a commit SHA"); const gate = await r.gates.findByTask(taskId); if (!gate || gate.headSha !== headSha) throw new ValidationError("Gate evidence is missing for the current PR head");
-    const required = new Set(gate.requiredChecks); const passed = new Set(gate.checks.filter((check) => check.headSha === headSha && check.status === "PASS").map((check) => check.name)); const missing = [...required].filter((check) => !passed.has(check)); if (missing.length) throw new ValidationError(`Required CI checks are not passing for this PR head: ${missing.join(", ")}`);
+    const required = new Set(gate.requiredChecks); const passed = new Set(gate.checks.filter((check) => check.headSha === headSha && check.status === "PASS").map((check) => check.name)); const missing = [...required].filter((check) => !passed.has(check)); if (requireChecks && missing.length) throw new ValidationError(`Required CI checks are not passing for this PR head: ${missing.join(", ")}`);
     const requiredArtifacts = gate.requiredArtifactTypes ?? [];
     if (requiredArtifacts.length) { const artifacts = await r.artifacts.listForTask(taskId, headSha); const present = new Set(artifacts.map((artifact) => artifact.type)); const missingArtifacts = requiredArtifacts.filter((type) => !present.has(type)); if (missingArtifacts.length) throw new ValidationError(`Required run artifacts are missing for this PR head: ${missingArtifacts.join(", ")}`); }
     return gate;

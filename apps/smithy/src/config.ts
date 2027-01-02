@@ -24,6 +24,7 @@ export function upgradeHeadlessCommand(label: string, cmd: string) {
 }
 
 export interface ProviderConfig {
+  env?: Record<string, string>;
   cmd: string;
   /** Stable provider model label used for usage aggregation. */
   model?: string;
@@ -73,11 +74,16 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): SmithyConfig {
     if (value.model !== undefined && (typeof value.model !== "string" || !value.model.trim() || value.model.length > 120)) throw new Error(`SMITHY_PROVIDERS.${label}.model must be a non-empty model label when provided`);
     if (value.models !== undefined && (typeof value.models !== "object" || value.models === null || Array.isArray(value.models) || Object.entries(value.models).some(([model, cmd]) => !/^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,119}$/.test(model) || typeof cmd !== "string" || !cmd.trim()))) throw new Error(`SMITHY_PROVIDERS.${label}.models must map model labels to non-empty commands when provided`);
     if (value.repo !== undefined && (typeof value.repo !== "string" || !value.repo)) throw new Error(`SMITHY_PROVIDERS.${label}.repo must be a non-empty path when provided`);
-    providers[label] = { cmd: value.cmd as string, model: value.model as string | undefined, ...(value.models ? { models: value.models as Record<string, string> } : {}), healthCmd: value.healthCmd as string | undefined, repo: value.repo as string | undefined, webhookSecret: value.webhookSecret as string, apiToken: value.apiToken as string };
+    if (value.env !== undefined && (!value.env || typeof value.env !== "object" || Array.isArray(value.env) ||
+      Object.entries(value.env).some(([name, entry]) => !/^GIT_(AUTHOR|COMMITTER)_(NAME|EMAIL)$/.test(name) ||
+        typeof entry !== "string" || !entry.trim() || /[\0\r\n]/.test(entry)))) {
+      throw new Error(`SMITHY_PROVIDERS.${label}.env must map Git author or committer names and emails to non-empty single-line strings`);
+    }
+    providers[label] = { ...(value.env ? { env: value.env as Record<string, string> } : {}), cmd: value.cmd as string, model: value.model as string | undefined, ...(value.models ? { models: value.models as Record<string, string> } : {}), healthCmd: value.healthCmd as string | undefined, repo: value.repo as string | undefined, webhookSecret: value.webhookSecret as string, apiToken: value.apiToken as string };
   }
   const host = env.SMITHY_HOST ?? "127.0.0.1";
   if (!(["127.0.0.1", "::1", "localhost"] as string[]).includes(host)) throw new Error("Smithy must bind to loopback; non-loopback SMITHY_HOST is not allowed");
   const cancelSecret = env.SMITHY_CANCEL_SECRET;
   if (cancelSecret !== undefined && cancelSecret.length < 32) throw new Error("SMITHY_CANCEL_SECRET must contain at least 32 characters");
-  return { host, port: Number(env.SMITHY_PORT ?? 4500), apiUrl: (env.TASKFORGE_API_URL ?? "http://127.0.0.1:4000").replace(/\/$/, ""), dbPath: env.SMITHY_DB_PATH ?? "./data/smithy.sqlite", preflight: ["1", "true", "yes", "on"].includes((env.SMITHY_PREFLIGHT ?? "").toLowerCase()), cancelSecret, setup: parseSetup(env.SMITHY_WORKTREE_SETUP), sandbox: parseSandboxPolicy(env.SMITHY_SANDBOX_POLICY, env.HOME), providers };
+  return { host, port: Number(env.SMITHY_PORT ?? 4500), apiUrl: (env.TASKFORGE_API_URL ?? "http://127.0.0.1:4000").replace(/\/$/, ""), dbPath: env.SMITHY_DB_PATH ?? "./data/smithy.sqlite", preflight: ["1", "true", "yes", "on"].includes((env.SMITHY_PREFLIGHT ?? "").toLowerCase()), cancelSecret, setup: parseSetup(env.SMITHY_WORKTREE_SETUP), sandbox: parseSandboxPolicy(env.SMITHY_SANDBOX_POLICY, env.HOME, env), providers };
 }

@@ -2,7 +2,7 @@ import type { AgentCapabilityProfile, AgentOpsEntry, AgentRoutingRequest, Dashbo
 import type { ProjectContext, RequestContext } from "./context.js";
 import type { ActivityEntity, AgentHandoffEntity, AgentLogEntity, ApiTokenEntity, AttachmentEntity, FindingDisposition, FindingSeverity, NotificationEntity, Page, PageRequest, PhaseEntity, ProjectEntity, TaskEntity, TaskFindingEntity, TaskGateEntity, TaskUpdateEntity, UserEntity } from "./models.js";
 
-export type ProjectCreateInput = { sourceProjectId?: string } & Omit<ProjectEntity, "id" | "ownerId" | "archivedAt" | "createdAt" | "updatedAt" | "sortOrder" | "availableStatuses" | "defaultStatus" | "agentWorkflow" | "hiddenEmptyStatuses" | "mergeTarget" | "dependencyResolutionStatuses" | "reviewPolicy" | "escalationPolicy">;
+export type ProjectCreateInput = { sourceProjectId?: string } & Omit<ProjectEntity, "id" | "ownerId" | "archivedAt" | "createdAt" | "updatedAt" | "sortOrder" | "availableStatuses" | "defaultStatus" | "agentWorkflow" | "hiddenEmptyStatuses" | "mergeTarget" | "dependencyResolutionStatuses" | "reviewPolicy" | "escalationPolicy" | "managementPolicy">;
 type TaskInputFields = Partial<Omit<TaskEntity, "id" | "projectId" | "number" | "creatorId" | "position" | "createdAt" | "updatedAt" | "assignee" | "tags" | "dependencies">> & Pick<TaskEntity, "title">;
 export type TaskCreateInput = TaskInputFields & { tags?: string[]; dependencyIds?: string[] };
 export type TaskUpdateInput = Partial<TaskInputFields> & { tags?: string[]; dependencyIds?: string[]; runId?: string | null };
@@ -31,7 +31,7 @@ export interface ProjectService {
   list(context: RequestContext, archived?: ProjectArchiveFilter): Promise<ProjectEntity[]>;
   get(context: ProjectContext): Promise<ProjectEntity>;
   create(context: RequestContext, input: ProjectCreateInput): Promise<ProjectEntity>;
-  update(context: ProjectContext, input: Partial<Pick<ProjectEntity, "name" | "description" | "repoUrl" | "localRepoPath" | "color" | "availableStatuses" | "defaultStatus" | "agentWorkflow" | "hiddenEmptyStatuses" | "mergeTarget" | "dependencyResolutionStatuses" | "reviewPolicy" | "escalationPolicy">>): Promise<ProjectEntity>;
+  update(context: ProjectContext, input: Partial<Pick<ProjectEntity, "name" | "description" | "repoUrl" | "localRepoPath" | "color" | "availableStatuses" | "defaultStatus" | "agentWorkflow" | "hiddenEmptyStatuses" | "mergeTarget" | "dependencyResolutionStatuses" | "reviewPolicy" | "escalationPolicy" | "managementPolicy">>): Promise<ProjectEntity>;
   enableAgentWorkflow(context: ProjectContext): Promise<ProjectEntity>;
   archive(context: ProjectContext): Promise<ProjectEntity>;
   restore(context: ProjectContext): Promise<ProjectEntity>;
@@ -41,10 +41,15 @@ export interface ProjectService {
   removeMember(context: ProjectContext, userId: string): Promise<void>;
 }
 
+export type PhaseUpdateInput = Partial<Pick<PhaseEntity, "number" | "goal" | "isActive">> & {
+  /** Start the phase only while this one is still active and finished. */
+  afterPhaseId?: string;
+};
+
 export interface PhaseService {
   list(context: ProjectContext): Promise<PhaseEntity[]>;
   create(context: ProjectContext, input: { number: number; goal: string; isActive: boolean }): Promise<PhaseEntity>;
-  update(context: RequestContext, phaseId: string, input: Partial<Pick<PhaseEntity, "number" | "goal" | "isActive">>): Promise<PhaseEntity>;
+  update(context: RequestContext, phaseId: string, input: PhaseUpdateInput): Promise<PhaseEntity>;
   delete(context: RequestContext, phaseId: string, options?: { taskAction?: "move" | "delete"; targetPhaseId?: string }): Promise<void>;
   ensureBranch(context: ProjectContext, phaseId: string): Promise<{ phaseId: string; branchName: string }>;
   mergeToMain(context: ProjectContext, phaseId: string): Promise<{ phaseId: string; branchName: string; target: "main" }>;
@@ -69,14 +74,16 @@ export interface AgentLogService {
 export interface AgentHandoffService { get(context: RequestContext, runId: string): Promise<AgentHandoffEntity | null>; save(context: RequestContext, runId: string, input: Omit<AgentHandoffEntity, "runId" | "taskId" | "createdAt" | "updatedAt">): Promise<AgentHandoffEntity>; validate(context: RequestContext, runId: string): Promise<AgentHandoffEntity>; }
 export interface TaskGateService {
   get(context: RequestContext, taskId: string): Promise<TaskGateEntity | null>;
-  record(context: RequestContext, taskId: string, input: Pick<TaskGateEntity, "headSha" | "requiredChecks" | "checks"> & { requiredArtifactTypes?: TaskGateEntity["requiredArtifactTypes"] }): Promise<TaskGateEntity>;
+  record(context: RequestContext, taskId: string, input: Pick<TaskGateEntity, "headSha" | "requiredChecks" | "checks"> & { requiredArtifactTypes?: TaskGateEntity["requiredArtifactTypes"]; pullRequestUrl?: string; baseRef?: string }): Promise<TaskGateEntity>;
   approve(context: RequestContext, taskId: string, headSha: string): Promise<TaskGateEntity>;
   merge(context: RequestContext, taskId: string, headSha: string): Promise<TaskGateEntity>;
+  execute(context: RequestContext, taskId: string, input: { headSha: string; pullRequestUrl: string; baseRef: string }): Promise<TaskGateEntity>;
+  result(context: RequestContext, taskId: string, input: { headSha: string; pullRequestUrl: string; baseRef: string; status: "FAILED" | "MERGED"; error?: string }): Promise<TaskGateEntity>;
 }
 export interface TaskFindingService {
   list(context: RequestContext, taskId: string): Promise<TaskFindingEntity[]>;
   create(context: RequestContext, taskId: string, input: { severity: FindingSeverity; title: string; body: string; filePath?: string | null; lineNumber?: number | null; runId?: string | null }): Promise<TaskFindingEntity>;
-  dispose(context: RequestContext, findingId: string, input: { disposition: FindingDisposition; reason?: string | null; decisionOwnerId?: string | null; dueAt?: string | null }): Promise<TaskFindingEntity>;
+  dispose(context: RequestContext, findingId: string, input: { disposition: FindingDisposition; reason?: string | null; decisionOwnerId?: string | null; dueAt?: string | null; headSha?: string | null }): Promise<TaskFindingEntity>;
 }
 
 export interface AttachmentService {

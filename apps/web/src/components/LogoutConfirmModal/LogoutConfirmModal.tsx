@@ -7,7 +7,7 @@ import styles from "./LogoutConfirmModal.module.css";
 export function LogoutConfirmModal({ user, onClose, onConfirm }: LogoutConfirmModalProps) {
   return (
     <div className={`modal-backdrop ${styles.root}`} onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
-      <section className="logout-modal" role="dialog" aria-modal="true" aria-labelledby="logout-title">
+      <section className="logout-modal confirm-dialog" role="dialog" aria-modal="true" aria-labelledby="logout-title">
         <header>
           <span className="logout-icon"><LogOut /></span>
           <button type="button" className="icon-button" onClick={onClose} aria-label="Close logout confirmation"><X /></button>

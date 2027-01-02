@@ -1,3 +1,4 @@
+import { normalizeScpUrl } from "./repository-url.js";
 import { z } from "zod";
 
 export const userKindSchema = z.enum(["HUMAN", "AGENT", "INTEGRATION"]);
@@ -63,11 +64,107 @@ export const projectEscalationPolicySchema = z.object({
   afterFixRequests: z.number().int().min(1).max(10),
 }).refine((policy) => policy.agentId !== null || policy.model !== null, { message: "Choose an escalation agent, a model, or both" });
 export type ProjectEscalationPolicy = z.infer<typeof projectEscalationPolicySchema>;
+/** Opt-in: the One Above All service hands this project's active phase to these agents. Fixes return to the implementer and re-reviews to the reviewer. */
+export const projectManagementPolicySchema = z.object({
+  /** The agent identity the service signs in with; it assigns work but never does it. */
+  managerAgentId: z.string().uuid(),
+  implementerAgentId: z.string().uuid(),
+  reviewerAgentId: z.string().uuid(),
+  maxActiveTasks: z.number().int().min(1).max(10).default(1),
+}).refine((policy) => new Set([policy.managerAgentId, policy.implementerAgentId, policy.reviewerAgentId]).size === 3, { message: "The manager, implementer, and reviewer must be three different agents" });
+export type ProjectManagementPolicy = z.infer<typeof projectManagementPolicySchema>;
+/** What the manager saw when it decided, so an edit made since then wins. */
+const managementExpectation = { expectedStatus: taskStatusSchema, expectedAssigneeId: z.string().uuid().nullable() };
+export const taskManagementActionSchema = z.discriminatedUnion("action", [
+  z.object({ action: z.literal("DISPATCH"), ...managementExpectation }),
+  /** Restart the task's latest run, which must have failed with attempts left. */
+  z.object({ action: z.literal("RETRY"), ...managementExpectation, runId: z.string().uuid() }),
+  /** Stop managing the task until a person lets it continue or moves it. With `waitForAgent` it only alerts, and work continues once the agent is back. */
+  z.object({ action: z.literal("HOLD"), ...managementExpectation, reason: z.string().trim().min(1).max(500), waitForAgent: z.boolean().optional() }),
+  /** Hold a task that has used all its agent runs and ask the owner for more. */
+  z.object({ action: z.literal("REQUEST_RUNS"), ...managementExpectation }),
+]);
+/** The owner's answer to a request for more runs. The hold id makes repeating it harmless. */
+export const runLimitDecisionSchema = z.object({ holdId: z.string().uuid(), approve: z.boolean(), additionalRuns: z.number().int().min(1).max(10).default(2) });
+export type RunLimitDecision = z.infer<typeof runLimitDecisionSchema>;
+export type TaskManagementAction = z.infer<typeof taskManagementActionSchema>;
+export type ManagementRole = "IMPLEMENTER" | "REVIEWER";
+/** The hand-over a task is waiting for, already resolved to an agent. */
+export interface ManagementStep { role: ManagementRole; kind: "IMPLEMENTATION" | "REVIEW" | "FIX" | "RE_REVIEW"; agentId: string }
+export interface ManagementDispatch { role: ManagementRole; agentId: string; dispatchedAt: string }
+/** Why a task needs more agent runs than its limit allows. */
+export interface RunLimitRequest { runCount: number; runLimit: number; fixRounds: number; nextKind: ManagementStep["kind"]; findings: string[] }
+export interface ManagementHold {
+  id: string;
+  /** AGENT_WAIT is only an alert: the task continues by itself when its agent is available again. */
+  kind: "STUCK" | "AGENT_WAIT" | "RUN_LIMIT";
+  reason: string;
+  heldAt: string;
+  /** Set once the owner declined more runs. */
+  stoppedAt: string | null;
+  request: RunLimitRequest | null;
+}
+export interface ManagementTask {
+  id: string;
+  number: number;
+  title: string;
+  status: z.infer<typeof taskStatusSchema>;
+  priority: z.infer<typeof taskPrioritySchema>;
+  position: number;
+  assigneeId: string | null;
+  assigneeKind: UserKind | null;
+  /** Uses one of the project's active-task places. */
+  active: boolean;
+  blockedBy: string[];
+  runCount: number;
+  runLimit: number;
+  /** Null while an agent is working, a person has the task, or the status needs no hand-over. */
+  next: ManagementStep | null;
+  /** The hand-over already made for the current status and assignee. */
+  dispatch: ManagementDispatch | null;
+  /** Set while the task needs a person. The manager leaves it alone, unless it only waits for an agent. */
+  hold: ManagementHold | null;
+  latestRun: { id: string; kind: ManagementStep["kind"]; status: "PENDING" | "RUNNING" | "SUCCEEDED" | "FAILED" | "CANCELLED"; controlState: AgentRunControlState; agentId: string | null; attemptCount: number; maxAttempts: number; createdAt: string; updatedAt: string; completedAt: string | null; /** Set while the run waits for a provider limit or an automatic repair. It continues by itself. */ retryAt?: string | null } | null;
+}
+export interface ManagementAgent { id: string; name: string; unavailableReason: string | null; busyTasks: number; maxConcurrency: number | null }
+/** Everything the One Above All service needs to decide its next actions for one project. */
+export interface ManagementSnapshot {
+  serverTime: string;
+  project: { id: string; key: string; name: string };
+  policy: ProjectManagementPolicy;
+  workflow: AgentWorkflow;
+  activePhase: { id: string; number: number } | null;
+  agents: ManagementAgent[];
+  /** Unfinished tasks of the active phase, in the order they should be started. */
+  tasks: ManagementTask[];
+}
+/** How One Above All is doing in one project, for the people who can see it. */
+export interface ManagementStatus {
+  serverTime: string;
+  /** NOT_CONNECTED once the service has been silent for a minute. */
+  state: "RUNNING" | "NEEDS_ATTENTION" | "NOT_CONNECTED";
+  lastSeenAt: string | null;
+  activePhase: { id: string; number: number } | null;
+  /** Tasks of the active phase that need a person, including those the owner stopped. */
+  holds: Array<{ taskId: string; hold: ManagementHold }>;
+}
 export const agentRunModelSchema = z.object({
   model: z.string().trim().min(1).max(120).nullable(),
   controlVersion: z.number().int().nonnegative(),
 });
 export type AgentRunEscalationStatus = "ESCALATED" | "FALLBACK";
+/** How often one run may meet a provider usage or rate limit before a person has to look at it. */
+export const MAX_PROVIDER_WAITS = 8;
+/** Consecutive automatic repairs of one pull request. A repair that works starts the count again. */
+export const MAX_REPAIRS = { CHECKS: 1, CONFLICT: 2 } as const;
+export type RepairKind = keyof typeof MAX_REPAIRS;
+export const agentRunDeferSchema = z.object({
+  controlVersion: z.number().int().nonnegative(),
+  reason: z.string().trim().min(1).max(500),
+  /** When the provider said the limit resets. TaskForge backs off by itself without it. */
+  retryAt: z.string().datetime().nullable().optional(),
+});
+export type AgentRunDefer = z.infer<typeof agentRunDeferSchema>;
 export function phaseBranchName(projectKey: string, phaseNumber: number) {
   return `phase/${projectKey.toLowerCase().replace(/[^a-z0-9-]/g, "-")}-${phaseNumber}`;
 }
@@ -238,13 +335,14 @@ export const agentPlanItemSchema = z.object({
   dependencyKeys: z.array(z.string().trim().min(1).max(64)).max(50).default([])
     .refine((keys) => new Set(keys).size === keys.length, "Dependencies must be unique"),
 });
+export const agentRunKindSchema = z.enum(["IMPLEMENTATION", "REVIEW", "RE_REVIEW", "FIX", "PLAN"]);
 export const agentPlanProposalSchema = z.object({
   sourceRunId: z.string().uuid(),
   summary: z.string().trim().min(1).max(10_000),
   risks: z.array(z.string().trim().min(1).max(1000)).max(50).default([]),
   acceptanceEvidence: z.array(z.string().trim().min(1).max(1000)).max(50).default([]),
   requiresApproval: z.boolean().default(true),
-  items: z.array(agentPlanItemSchema).min(1).max(50),
+  items: z.array(agentPlanItemSchema).max(50).default([]),
 }).superRefine((plan, context) => {
   const keys = new Set(plan.items.map((item) => item.key));
   if (keys.size !== plan.items.length) context.addIssue({ code: "custom", path: ["items"], message: "Item keys must be unique" });
@@ -274,6 +372,7 @@ export const agentPlanDecisionSchema = z.object({
 export const AGENT_CONTEXT_PACK_SCHEMA_VERSION = 1 as const;
 const contextPackTextSchema = z.string().max(10_000);
 export const agentContextPackContentSchema = z.object({
+  approvedPlan: z.string().optional(),
   schemaVersion: z.literal(AGENT_CONTEXT_PACK_SCHEMA_VERSION),
   task: z.object({
     id: z.string(), projectKey: z.string(), number: z.number().int().positive(), title: contextPackTextSchema,
@@ -282,7 +381,7 @@ export const agentContextPackContentSchema = z.object({
   }),
   project: z.object({
     id: z.string(), key: z.string(), name: contextPackTextSchema, repositoryUrl: contextPackTextSchema.nullable(),
-    availableStatuses: z.array(taskStatusSchema), mergeTarget: projectMergeTargetSchema,
+    availableStatuses: z.array(taskStatusSchema), mergeTarget: projectMergeTargetSchema, targetBase: z.string().nullable().optional(),
   }),
   dependencies: z.array(z.object({
     taskId: z.string(), projectKey: z.string(), number: z.number().int().positive(), title: contextPackTextSchema,
@@ -404,7 +503,12 @@ export const projectCreateSchema = z.object({
   key: z.string().trim().min(2).max(8).regex(/^[A-Za-z][A-Za-z0-9]*$/).transform((value) => value.toUpperCase()),
   name: z.string().trim().min(2).max(120),
   description: z.string().trim().max(2000).default(""),
-  repoUrl: z.string().url().nullable().optional(),
+  repoUrl: z.string().transform(normalizeScpUrl).pipe(z.string().url()).transform(value => {
+    const url = new URL(value);
+    if (url.protocol !== "ssh:") url.username = "";
+    url.password = url.search = url.hash = "";
+    return url.href;
+  }).nullable().optional(),
   localRepoPath: z.string().trim().min(1).max(2048).nullable().optional(),
   color: z.string().regex(/^#[0-9A-Fa-f]{6}$/).default("#6554C0"),
 });
@@ -418,6 +522,7 @@ export const projectUpdateSchema = projectCreateSchema.omit({ key: true, sourceP
   dependencyResolutionStatuses: dependencyResolutionStatusesSchema.optional(),
   reviewPolicy: projectReviewPolicySchema.optional(),
   escalationPolicy: projectEscalationPolicySchema.nullable().optional(),
+  managementPolicy: projectManagementPolicySchema.nullable().optional(),
 });
 export const projectOrderSchema = z.object({ projectIds: z.array(z.string().uuid()).min(1).max(500) });
 export const PROJECT_ARCHIVE_FILTERS = ["active", "archived", "all"] as const;
@@ -430,7 +535,10 @@ export const phaseCreateSchema = z.object({
   isActive: z.boolean().default(false),
 });
 
-export const phaseUpdateSchema = phaseCreateSchema.partial();
+export const phaseUpdateSchema = phaseCreateSchema.partial().extend({
+  /** With `isActive: true`, start this phase only while the named phase is still the active one and still finished. */
+  afterPhaseId: z.string().uuid().optional(),
+});
 
 export const phaseDeleteSchema = z.object({
   taskAction: z.enum(["move", "delete"]).optional(),
@@ -568,6 +676,7 @@ export const TOKEN_SCOPES = [
   "task:update:meta",
   "task:gate:evidence",
   "task:gate:approve",
+  "task:gate:execute",
   "task:plan",
   "task:artifact",
   "task:run",
@@ -577,6 +686,7 @@ export const TOKEN_SCOPES = [
   "phase:manage",
   "automation:manage",
   "notification:manage",
+  "task:orchestrate",
 ] as const;
 export type TokenScope = typeof TOKEN_SCOPES[number];
 
@@ -731,6 +841,8 @@ export interface Project {
   reviewPolicy: ProjectReviewPolicy;
   /** Null while escalation is off (the default). */
   escalationPolicy?: ProjectEscalationPolicy | null;
+  /** Null while the project is not managed by One Above All (the default). */
+  managementPolicy?: ProjectManagementPolicy | null;
   ownerId: string;
   /** ISO timestamp when the project was archived; null while active. */
   archivedAt?: string | null;
@@ -915,6 +1027,8 @@ export interface AlertPreferences {
   enabled: boolean;
   /** Why the latest alert has not arrived, if it has not. */
   lastError: string | null;
+  /** Why TaskForge cannot read what people send to the bot, if it cannot. */
+  readError: string | null;
 }
 
 export interface AlertDelivery {
@@ -922,9 +1036,11 @@ export interface AlertDelivery {
   channel: AlertChannelId;
   userId: string;
   userName: string;
-  itemType: InboxItemType;
-  projectKey: string;
-  taskNumber: number;
+  itemType: AlertItemType;
+  /** Null when the alert is about the server, not a task. */
+  projectKey: string | null;
+  taskNumber: number | null;
+  phaseNumber: number | null;
   status: AlertDeliveryStatus;
   attemptCount: number;
   nextAttemptAt: string;
@@ -934,11 +1050,31 @@ export interface AlertDelivery {
   updatedAt: string;
 }
 
-export type InboxItemType = "AGENT_QUESTION" | "PLAN_APPROVAL" | "MERGE_DECISION" | "PENDING_DECISION" | "FAILED_RUN";
+export type InboxItemType = "AGENT_QUESTION" | "PLAN_APPROVAL" | "MERGE_DECISION" | "PENDING_DECISION" | "RUN_LIMIT_REQUEST" | "TASK_STUCK" | "FAILED_RUN" | "PHASE_COMPLETE";
 
-export interface InboxItem {
+/** What an alert can be about: anything in the inbox, or a problem only administrators hear about. */
+export type AlertItemType = InboxItemType | "BACKUP_FAILED";
+
+export interface BackupScheduleStatus {
+  enabled: boolean;
+  folder: string | null;
+  /** How many scheduled copies are kept. */
+  keep: number;
+  includeSecrets: boolean;
+  running: boolean;
+  lastSuccessAt: string | null;
+  lastFileName: string | null;
+  lastFileSize: number | null;
+  /** The latest failure, kept after a later backup succeeds. */
+  lastError: string | null;
+  lastFailedAt: string | null;
+  /** True until a backup succeeds again. */
+  failing: boolean;
+  nextRunAt: string | null;
+}
+
+interface InboxItemBase {
   id: string;
-  type: InboxItemType;
   /** Why the item is waiting on the current user. */
   reason: string;
   /** The question, plan summary, or failure, when there is one. */
@@ -946,13 +1082,55 @@ export interface InboxItem {
   projectId: string;
   projectKey: string;
   projectName: string;
+  waitingSince: string;
+}
+
+export interface InboxTaskItem extends InboxItemBase {
+  type: Exclude<InboxItemType, "PHASE_COMPLETE">;
+  phase?: undefined;
   taskId: string;
   taskNumber: number;
   taskTitle: string;
-  waitingSince: string;
   /** Set for run-backed items, so a question can be answered in place. */
   runId: string | null;
   controlVersion: number | null;
+  /** Set for RUN_LIMIT_REQUEST. */
+  runLimitRequest?: RunLimitRequest & { holdId: string };
+  /** Set for a TASK_STUCK alert that ends by itself once an agent is available again. */
+  waitsForAgent?: true;
+}
+
+/** The active phase has tasks, and every one of them is Done or Cancelled. */
+export interface InboxPhaseItem extends InboxItemBase {
+  type: "PHASE_COMPLETE";
+  phase: PhaseSummary;
+  taskId: null;
+}
+
+export type InboxItem = InboxTaskItem | InboxPhaseItem;
+
+export interface PhaseSummary {
+  id: string;
+  number: number;
+  goal: string;
+  shippedTasks: number;
+  cancelledTasks: number;
+  pullRequests: number;
+  mergedPullRequests: number;
+  /** Runs an agent actually started. */
+  agentRuns: number;
+  /** Null when no run reported it. */
+  totalTokens: number | null;
+  /** Runs that reported all of their tokens. When lower than `agentRuns`, the total is incomplete. */
+  tokenRuns: number;
+  /** Null when no run reported it. */
+  costMicros: number | null;
+  /** Runs that reported all of their cost. When lower than `agentRuns`, the total is incomplete. */
+  costRuns: number;
+  /** Whether One Above All starts work as soon as the next phase is active. */
+  managed: boolean;
+  /** The next phase by number that is not already finished. */
+  nextPhase: { id: string; number: number; goal: string; openTasks: number } | null;
 }
 
 export interface TaskSearchResult extends Task {
@@ -1045,4 +1223,22 @@ export interface ApiTokenMetadata {
   createdAt: string;
   revealable: boolean;
   permissions: TokenScope[] | null;
+}
+
+/** Merge authorization uses mergedHeadSha for compatibility; delivery records actual execution. */
+export interface TaskGate {
+  taskId: string; headSha: string; requiredChecks: string[]; requiredArtifactTypes: AgentArtifactType[];
+  checks: Array<{ name: string; status: "PASS" | "FAIL" | "PENDING"; headSha: string; detailsUrl?: string | null }>;
+  implementationRunId: string | null; implementationAgentId: string | null;
+  approvals: Array<{ reviewerId: string; approvedAt: string }>;
+  approvedHeadSha: string | null; approvedById: string | null; approvedAt: string | null;
+  mergedHeadSha: string | null; mergedById: string | null; mergedAt: string | null; updatedAt: string;
+  delivery?: { pullRequestUrl: string; baseRef: string; status: "WAITING" | "FAILED" | "MERGED"; error: string | null; confirmedAt: string | null } | null;
+  repair?: GateRepair | null;
+}
+/** Automatic repairs of this pull request after failed checks or merge conflicts. */
+export interface GateRepair {
+  mergeConflict: boolean;
+  attempts: Record<RepairKind, number>;
+  latest: { kind: RepairKind; status: "STARTED" | "STOPPED"; headSha: string; reason: string; runId: string | null; at: string } | null;
 }

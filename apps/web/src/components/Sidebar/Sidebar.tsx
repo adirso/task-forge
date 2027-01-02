@@ -1,9 +1,16 @@
-import { Archive, Bell, ChevronDown, Inbox, LayoutDashboard, Layers3, Plus, Search, Settings } from "lucide-react";
+import { useEffect, useRef } from "react";
+import { Archive, Bell, ChevronDown, Inbox, LayoutDashboard, Layers3, Plus, Search, Settings, Workflow, X } from "lucide-react";
 import { Avatar } from "../Avatar";
 import type { SidebarProps } from "./types";
 import styles from "./Sidebar.module.css";
 
-export function Sidebar({ projects, archivedProjects, showArchived, onToggleArchived, currentId, user, unreadCount, inboxCount, inboxActive, settingsActive, dashboardActive, onSearch, onNotifications, onInbox, onSettings, onSelect, onCreate, onLogout, onReorder, onHome, className, onNavigate }: SidebarProps) {
+/** The root package version, set by vite.config.ts when the web app is built. */
+declare const __APP_VERSION__: string;
+
+export function Sidebar({ projects, archivedProjects, showArchived, onToggleArchived, currentId, user, unreadCount, inboxCount, inboxActive, settingsActive, dashboardActive, onSearch, onNotifications, onInbox, onSettings, onSelect, onCreate, onLogout, onReorder, onHome, className, onNavigate, drawer }: SidebarProps) {
+  const closeButton = useRef<HTMLButtonElement>(null);
+  const open = drawer?.open;
+  useEffect(() => { if (open) closeButton.current?.focus({ preventScroll: true }); }, [open]);
   function moveProject(sourceId: string, targetId: string) {
     if (sourceId === targetId) return;
     const next = [...projects]; const sourceIndex = next.findIndex((project) => project.id === sourceId); const targetIndex = next.findIndex((project) => project.id === targetId);
@@ -11,8 +18,8 @@ export function Sidebar({ projects, archivedProjects, showArchived, onToggleArch
     const [moved] = next.splice(sourceIndex, 1); next.splice(targetIndex, 0, moved!); onReorder(next.map((project) => project.id));
   }
   return (
-    <aside className={`sidebar ${styles.root}${className ? ` ${className}` : ""}`} aria-label={className?.includes("mobile-sidebar") ? "Mobile navigation" : undefined}>
-      <div className="brand-lockup"><span className="brand-mark"><Layers3 /></span>TaskForge</div>
+    <aside className={`sidebar ${styles.root}${className ? ` ${className}` : ""}${open ? " mobile-open" : ""}`} aria-label={drawer ? "Mobile navigation" : undefined} inert={drawer && !open} aria-hidden={drawer && !open ? true : undefined}>
+      <div className="brand-lockup"><span className="brand-mark"><Layers3 /></span><span className={styles.brandName}>TaskForge<small className={styles.version} data-testid="app-version">v{__APP_VERSION__}</small></span>{drawer && <button ref={closeButton} type="button" className="mobile-sidebar-close" aria-label="Close navigation menu" onClick={drawer.onClose}><X /></button>}</div>
       <nav className="main-nav">
         <button className={dashboardActive ? "active" : ""} onClick={() => { onHome(); onNavigate?.(); }}><LayoutDashboard /><span>Home</span></button>
         <button className={inboxActive ? "active" : ""} onClick={() => { onInbox(); onNavigate?.(); }} aria-label={`Needs you${inboxCount ? `, ${inboxCount} waiting` : ""}`}><Inbox /><span>Needs you</span>{inboxCount > 0 && <i>{inboxCount > 99 ? "99+" : inboxCount}</i>}</button>
@@ -30,9 +37,9 @@ export function Sidebar({ projects, archivedProjects, showArchived, onToggleArch
         ))}
       </nav> : <nav className="project-nav">
         {projects.map((project) => (
-          <button key={project.id} draggable onDragStart={(event) => { event.dataTransfer.effectAllowed = "move"; event.dataTransfer.setData("text/project-id", project.id); }} onDragOver={(event) => event.preventDefault()} onDrop={(event) => { event.preventDefault(); moveProject(event.dataTransfer.getData("text/project-id"), project.id); }} aria-label={`${project.name}. Drag to reorder`} className={currentId === project.id ? "active" : ""} onClick={() => { onSelect(project.id); onNavigate?.(); }}>
+          <button key={project.id} draggable onDragStart={(event) => { event.dataTransfer.effectAllowed = "move"; event.dataTransfer.setData("text/project-id", project.id); }} onDragOver={(event) => event.preventDefault()} onDrop={(event) => { event.preventDefault(); moveProject(event.dataTransfer.getData("text/project-id"), project.id); }} aria-label={`${project.name}.${project.managementPolicy ? " Managed by One Above All." : ""} Drag to reorder`} className={currentId === project.id ? "active" : ""} onClick={() => { onSelect(project.id); onNavigate?.(); }}>
             <span className="project-glyph" style={{ background: project.color }}>{project.key.slice(0, 1)}</span>
-            <span title={project.name}>{project.name}</span><small>{project.taskCount ?? 0}</small>
+            <span title={project.name}>{project.name}</span><small className={styles.count}>{project.managementPolicy && <Workflow aria-hidden="true" />}{project.taskCount ?? 0}</small>
           </button>
         ))}
       </nav>}

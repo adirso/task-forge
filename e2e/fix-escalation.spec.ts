@@ -7,7 +7,7 @@ async function signIn(page: Page) {
   await page.getByLabel("Email address").fill(admin.email);
   await page.getByLabel("Password").fill(admin.password);
   await page.getByRole("button", { name: /continue/i }).click();
-  await expect(page.getByRole("button", { name: "Create project", exact: true })).toBeVisible({ timeout: 15_000 });
+  await expect(page.locator("main.workspace")).toBeVisible({ timeout: 15_000 });
   return (await page.evaluate(() => localStorage.getItem("taskforge_token")))!;
 }
 

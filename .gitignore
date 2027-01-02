@@ -7,6 +7,7 @@ apps/smithy/.env.smithy
 data/*.db
 data/*.db-*
 data/attachments/
+data/clones/
 .idea/
 docs/
 .e2e-data/

@@ -1,6 +1,6 @@
 import type { AgentPerformanceData } from "./agent-performance.js";
-import type { AccountLink, AlertChannelId, AlertDelivery, InboxItemType, UserRole, AgentArtifactType, AgentBudgetLimits, AgentBudgetScope, AgentUsageReport, AgentUsageTotals, AgentCapabilityProfile } from "@taskforge/contracts";
-import type { AccountLinkEntity, UserCredentials, ActivityEntity, AlertChannelEntity, AlertSubscriptionEntity, InboxEntryEntity, AgentArtifactEntity, AgentArtifactSummary, AgentBudgetEntity, AgentContextPackEntity, AgentCycleGrantEntity, AgentCycleStateEntity, AgentHandoffEntity, AgentLastActiveEntity, AgentLogEntity, AgentPlanEntity, AgentRunCredentialEntity, AgentRunEntity, AgentRunInterventionEntity, AgentUsageEventEntity, AgentWebhookConfiguration, ApiTokenEntity, AttachmentEntity, AutomationEntity, DeliveryMonitorHealthEntity, NotificationEntity, Page, PageRequest, PhaseEntity, ProjectEntity, ProjectPhaseMetricEntity, ProjectTrackedTimeEntity, ReportingTaskEntity, TaskDependencyEntity, TaskEntity, TaskFindingEntity, TaskGateEntity, TaskStatusCountEntity, TaskTagEntity, TaskUpdateEntity, UserEntity, WebhookDeliveryEntity } from "./models.js";
+import type { AccountLink, AlertChannelId, AlertDelivery, AlertItemType, UserRole, AgentArtifactType, AgentBudgetLimits, AgentBudgetScope, AgentUsageReport, AgentUsageTotals, AgentCapabilityProfile } from "@taskforge/contracts";
+import type { AccountLinkEntity, UserCredentials, ActivityEntity, AlertChannelEntity, AlertSubscriptionEntity, BackupScheduleEntity, InboxEntryEntity, FinishedPhaseEntity, AgentArtifactEntity, AgentArtifactSummary, AgentBudgetEntity, AgentContextPackEntity, AgentCycleGrantEntity, AgentCycleStateEntity, AgentHandoffEntity, AgentLastActiveEntity, AgentLogEntity, AgentPlanEntity, AgentRunCredentialEntity, AgentRunEntity, AgentRunInterventionEntity, AgentUsageEventEntity, AgentWebhookConfiguration, ApiTokenEntity, AttachmentEntity, AutomationEntity, DeliveryMonitorHealthEntity, NotificationEntity, Page, PageRequest, PhaseEntity, ProjectEntity, ProjectPhaseMetricEntity, ProjectTrackedTimeEntity, ReportingTaskEntity, TaskDispatchEntity, TaskHoldEntity, TaskDependencyEntity, TaskEntity, TaskFindingEntity, TaskGateEntity, TaskStatusCountEntity, TaskTagEntity, TaskUpdateEntity, UserEntity, WebhookDeliveryEntity } from "./models.js";
 import type { TaskFilters } from "./services.js";
 
 export interface UserRepository {
@@ -18,6 +18,8 @@ export interface UserRepository {
   list(): Promise<UserEntity[]>;
   saveProfile(id: string, input: { name: string; email: string }): Promise<UserEntity>;
   updateAvatar(id: string, avatarUrl: string | null): Promise<UserEntity>;
+  /** Null clears it. */
+  setCooldown(id: string, cooldown: { until: string; reason: string } | null): Promise<void>;
   updateCapabilityProfile(id: string, profile: AgentCapabilityProfile): Promise<UserEntity>;
   getWebhookConfiguration(id: string): Promise<AgentWebhookConfiguration | null>;
   updateWebhookConfiguration(id: string, input: { webhookUrl?: string | null; secretCiphertext?: string; secretVersion?: number }): Promise<UserEntity>;
@@ -46,7 +48,7 @@ export interface ProjectRepository {
   allocateSortOrder(): Promise<number>;
   reorder(ids: string[]): Promise<void>;
   create(input: ProjectEntity): Promise<ProjectEntity>;
-  update(id: string, input: Partial<Pick<ProjectEntity, "name" | "description" | "repoUrl" | "localRepoPath" | "color" | "availableStatuses" | "defaultStatus" | "agentWorkflow" | "hiddenEmptyStatuses" | "mergeTarget" | "dependencyResolutionStatuses" | "reviewPolicy" | "escalationPolicy">>): Promise<ProjectEntity>;
+  update(id: string, input: Partial<Pick<ProjectEntity, "name" | "description" | "repoUrl" | "localRepoPath" | "color" | "availableStatuses" | "defaultStatus" | "agentWorkflow" | "hiddenEmptyStatuses" | "mergeTarget" | "dependencyResolutionStatuses" | "reviewPolicy" | "escalationPolicy" | "managementPolicy">>): Promise<ProjectEntity>;
   setArchivedAt(id: string, archivedAt: string | null): Promise<ProjectEntity>;
   delete(id: string): Promise<void>;
 }
@@ -54,7 +56,8 @@ export interface ProjectRepository {
 export interface MembershipRepository {
   isMember(projectId: string, userId: string): Promise<boolean>;
   list(projectId: string): Promise<UserEntity[]>;
-  add(projectId: string, userId: string, role: "OWNER" | "MEMBER"): Promise<void>;
+  /** Returns false, without changing anything, when the user is already a member. */
+  add(projectId: string, userId: string, role: "OWNER" | "MEMBER"): Promise<boolean>;
   remove(projectId: string, userId: string): Promise<void>;
 }
 
@@ -90,6 +93,29 @@ export interface TaskRepository {
   activeAssignmentCounts(agentIds: string[]): Promise<Map<string, number>>;
   assignIfCapacity(taskId: string, agentId: string, maxConcurrency: number): Promise<"ASSIGNED" | "ALREADY_ASSIGNED" | "TASK_TAKEN" | "AT_CAPACITY">;
   delete(id: string): Promise<void>;
+}
+
+export interface ManagedTaskEntity { task: TaskEntity; runs: (AgentRunEntity & { kind: Exclude<AgentRunEntity["kind"], "PLAN"> })[]; runLimit: number; dispatch: TaskDispatchEntity | null; hold: TaskHoldEntity | null }
+
+export interface ManagementRepository {
+  /** Lock the task and its project until the transaction ends. Must be the first statement, so later reads are current. */
+  lockTask(taskId: string): Promise<void>;
+  recordSeen(projectId: string, seenAt: string): Promise<void>;
+  findSeen(projectId: string): Promise<string | null>;
+  /** Open holds on a phase's unfinished tasks, oldest first. */
+  listOpenHolds(phaseId: string): Promise<TaskHoldEntity[]>;
+  /** Unfinished tasks of a phase with their runs, newest first, in the order they should be started. */
+  listUnfinished(phaseId: string): Promise<ManagedTaskEntity[]>;
+  /** Record a hand-over. It settles any hold the task had. */
+  saveDispatch(input: TaskDispatchEntity): Promise<void>;
+  findHold(taskId: string): Promise<TaskHoldEntity | null>;
+  saveHold(input: TaskHoldEntity): Promise<void>;
+  stopHold(taskId: string, stoppedAt: string): Promise<void>;
+  clearHold(taskId: string): Promise<void>;
+  /** Let the manager hand the task over again. */
+  releaseHold(taskId: string, releasedAt: string): Promise<void>;
+  /** Tasks each agent is running or was handed, in every project. */
+  busyTaskCounts(agentIds: string[]): Promise<Map<string, number>>;
 }
 
 export interface TaskTagRepository {
@@ -179,7 +205,10 @@ export interface AgentRunRepository {
   cancel(id: string, now: string, error?: string | null): Promise<boolean>;
   recordModel(id: string, owner: string, controlVersion: number, input: Pick<AgentRunEntity, "model" | "escalationStatus" | "escalationReason">, now: string): Promise<boolean>;
   findIntervention(requestId: string): Promise<AgentRunInterventionEntity | null>;
-  applyIntervention(id: string, expectedVersion: number, update: Partial<Pick<AgentRunEntity, "status" | "controlState" | "assignedAgentId" | "inputRequest" | "inputResponse" | "inputRequestedAt" | "inputAnsweredAt" | "takeoverById" | "lastError" | "completedAt">>, now: string): Promise<boolean>;
+  /** Active runs waiting for a provider limit or an automatic repair, the earliest first. */
+  listWaiting(): Promise<AgentRunEntity[]>;
+  /** Ends any wait, unless the update starts one. */
+  applyIntervention(id: string, expectedVersion: number, update: Partial<Pick<AgentRunEntity, "timeoutAt" | "status" | "controlState" | "assignedAgentId" | "inputRequest" | "inputResponse" | "inputRequestedAt" | "inputAnsweredAt" | "takeoverById" | "maxAttempts" | "lastError" | "completedAt" | "retryAt" | "retryReason" | "retryCount" | "movedFromAgentId">>, now: string): Promise<boolean>;
   recordIntervention(input: AgentRunInterventionEntity): Promise<void>;
 }
 export interface AgentContextPackRepository {
@@ -228,17 +257,23 @@ export interface TaskGateRepository {
   invalidateApprovals(taskId: string): Promise<void>;
   approve(taskId: string, headSha: string, actorId: string, policy: { requiredReviewerCount: number; excludedReviewerId: string | null; allowedReviewerIds: string[] }, now: string): Promise<TaskGateEntity | null>;
   merge(taskId: string, headSha: string, actorId: string, now: string): Promise<TaskGateEntity | null>;
+  /** Clears an authorization GitHub has not confirmed as merged. Returns the head it covered, or null when there was none. */
+  revokeMergeAuthorization(taskId: string, now: string): Promise<string | null>;
 }
 export interface TaskFindingRepository {
   listForTask(taskId: string): Promise<TaskFindingEntity[]>;
   findById(id: string): Promise<TaskFindingEntity | null>;
   create(input: TaskFindingEntity): Promise<TaskFindingEntity>;
   dispose(id: string, disposition: TaskFindingEntity["disposition"], actorId: string, reason: string | null, decisionOwnerId: string | null, dueAt: string | null, updatedAt: string): Promise<TaskFindingEntity | null>;
+  /** Accepts a finding only while it is still waiting for its fix to be verified. */
+  acceptFix(id: string, actorId: string, reason: string, updatedAt: string): Promise<TaskFindingEntity | null>;
 }
 
 export interface InboxRepository {
   /** Every unresolved human decision in the given projects, regardless of who may act on it. */
   listWaiting(projectIds: string[]): Promise<InboxEntryEntity[]>;
+  /** Active phases with at least one task and no unfinished ones, with their summary. */
+  listFinishedPhases(projectIds: string[]): Promise<FinishedPhaseEntity[]>;
 }
 
 export interface AlertRepository {
@@ -248,22 +283,45 @@ export interface AlertRepository {
   deleteChannel(channel: AlertChannelId): Promise<void>;
   findSubscription(userId: string, channel: AlertChannelId): Promise<AlertSubscriptionEntity | null>;
   findSubscriptionByLinkCode(channel: AlertChannelId, codeHash: string, now: string): Promise<AlertSubscriptionEntity | null>;
+  consumeLink(input: AlertSubscriptionEntity, codeHash: string): Promise<boolean>;
   saveSubscription(input: AlertSubscriptionEntity): Promise<void>;
   /** People who are connected and have alerts on. */
   listActiveSubscriptions(channel: AlertChannelId): Promise<Array<AlertSubscriptionEntity & { userName: string; userRole: UserRole }>>;
   /** Items that already have an alert, or were already waiting when alerts were turned on. */
   listOpenItems(userId: string, channel: AlertChannelId): Promise<string[]>;
   /** Record an item once; another server recording the same item is ignored. `alert: false` only marks it as known. */
-  openItem(input: { id: string; userId: string; channel: AlertChannelId; itemId: string; itemType: InboxItemType; taskId: string; alert: boolean; now: string }): Promise<void>;
+  openItem(input: { id: string; userId: string; channel: AlertChannelId; itemId: string; itemType: AlertItemType; taskId: string | null; phaseId: string | null; alert: boolean; now: string }): Promise<void>;
   /** Forget waiting items and cancel their unsent alerts. All of the person's items unless `itemIds` is given. */
   closeItems(userId: string, channel: AlertChannelId, now: string, itemIds?: string[]): Promise<void>;
   listDue(userId: string, channel: AlertChannelId, now: string): Promise<Array<{ id: string; itemId: string }>>;
   /** Take a due alert so no other server sends it. Returns the attempt number, or null if it was taken. */
   claim(id: string, now: string, lockedUntil: string): Promise<number | null>;
-  markDelivered(id: string, now: string): Promise<void>;
+  /** `messageKey` identifies the sent message, so a reply to it can be matched. */
+  markDelivered(id: string, now: string, messageKey: string | null): Promise<void>;
+  findByMessage(messageKey: string): Promise<{ userId: string; itemId: string; itemType: AlertItemType } | null>;
+  /** Whether anyone who can sign in is connected to this chat. */
+  isConnected(channel: AlertChannelId, destination: string): Promise<boolean>;
+  /** Become, or stay, the only server reading this channel. False while another server is. */
+  holdReader(channel: AlertChannelId, holder: string, now: string, expiresAt: string): Promise<boolean>;
+  releaseReader(channel: AlertChannelId, holder: string): Promise<void>;
+  saveReaderError(channel: AlertChannelId, holder: string, error: string | null): Promise<void>;
+  findReaderError(channel: AlertChannelId): Promise<string | null>;
   markFailedAttempt(id: string, input: { error: string; nextAttemptAt: string | null; now: string }): Promise<void>;
   findLastError(userId: string, channel: AlertChannelId): Promise<string | null>;
   listDeliveries(limit: number): Promise<AlertDelivery[]>;
+}
+
+export interface BackupScheduleRepository {
+  find(): Promise<BackupScheduleEntity | null>;
+  /** Take the due backup so no other server makes it. False if it is not due or was taken. */
+  claim(owner: string, now: string, lockedUntil: string, fileName: string): Promise<boolean>;
+  /** These three return false when the owner no longer holds the claim. */
+  renew(owner: string, lockedUntil: string): Promise<boolean>;
+  succeed(owner: string, input: { startedAt: string; folder: string; fileName: string; fileSize: number; nextRunAt: string }): Promise<boolean>;
+  fail(owner: string, input: { error: string; now: string; nextRunAt: string }): Promise<boolean>;
+  /** Files the schedule created in this folder, newest first. */
+  listFiles(folder: string): Promise<string[]>;
+  forgetFile(fileName: string): Promise<void>;
 }
 
 export interface ReportingRepository {
@@ -282,6 +340,7 @@ export interface RepositorySet {
   memberships: MembershipRepository;
   phases: PhaseRepository;
   tasks: TaskRepository;
+  management: ManagementRepository;
   tags: TaskTagRepository;
   dependencies: TaskDependencyRepository;
   updates: TaskUpdateRepository;
@@ -291,6 +350,7 @@ export interface RepositorySet {
   notifications: NotificationRepository;
   inbox: InboxRepository;
   alerts: AlertRepository;
+  backupSchedule: BackupScheduleRepository;
   accountLinks: AccountLinkRepository;
   activity: ActivityRepository;
   webhookDeliveries: WebhookDeliveryRepository;

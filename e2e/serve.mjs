@@ -9,6 +9,7 @@ const env = {
   ...process.env,
   DATABASE_PATH: path.join(dataRoot, "taskforge.db"),
   ATTACHMENTS_PATH: path.join(dataRoot, "attachments"),
+  BACKUP_DIR: "",
   HOST: "127.0.0.1",
   PORT: "4400",
   API_PORT: "4400",

@@ -11,8 +11,8 @@ export interface FixEscalation {
   reason: string;
 }
 
-/** Why the project's escalation agent cannot take this task right now, or null when it can. */
-async function unavailableReason(r: RepositorySet, project: ProjectEntity, task: TaskEntity, agentId: string): Promise<string | null> {
+/** Why an agent cannot take work in this project, apart from its workload, or null when it can. */
+export async function agentUnavailableReason(r: RepositorySet, project: ProjectEntity, agentId: string): Promise<string | null> {
   const agent = await r.users.findById(agentId);
   if (!agent || agent.kind !== "AGENT" || !(await r.memberships.isMember(project.id, agentId))) return "it is no longer an agent member of this project";
   const webhook = await r.users.getWebhookConfiguration(agentId);
@@ -22,7 +22,15 @@ async function unavailableReason(r: RepositorySet, project: ProjectEntity, task:
   if (!profile) return null;
   if (profile.availability !== "AVAILABLE") return `it is ${profile.availability.toLowerCase()}`;
   if (profile.health === "OFFLINE" || profile.health === "DEGRADED") return `it is ${profile.health.toLowerCase()}`;
-  if (task.assigneeId !== agentId && ((await r.tasks.activeAssignmentCounts([agentId])).get(agentId) ?? 0) >= profile.maxConcurrency) return "it is at capacity";
+  return null;
+}
+
+/** Why the project's escalation agent cannot take this task right now, or null when it can. */
+async function unavailableReason(r: RepositorySet, project: ProjectEntity, task: TaskEntity, agentId: string): Promise<string | null> {
+  const reason = await agentUnavailableReason(r, project, agentId);
+  if (reason) return reason;
+  const profile = (await r.users.findById(agentId))?.capabilityProfile;
+  if (profile && task.assigneeId !== agentId && ((await r.tasks.activeAssignmentCounts([agentId])).get(agentId) ?? 0) >= profile.maxConcurrency) return "it is at capacity";
   return null;
 }
 

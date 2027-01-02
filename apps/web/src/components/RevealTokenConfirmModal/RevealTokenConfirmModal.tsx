@@ -5,7 +5,7 @@ import styles from "./RevealTokenConfirmModal.module.css";
 export function RevealTokenConfirmModal({ token, busy, onClose, onConfirm }: RevealTokenConfirmModalProps) {
   return (
     <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget && !busy) onClose(); }}>
-      <section className={styles.dialog} role="dialog" aria-modal="true" aria-labelledby="reveal-token-title">
+      <section className={`${styles.dialog} confirm-dialog`} role="dialog" aria-modal="true" aria-labelledby="reveal-token-title">
         <header>
           <span className={styles.icon}><Eye /></span>
           <button type="button" className="icon-button" onClick={onClose} disabled={busy} aria-label="Close reveal token confirmation"><X /></button>

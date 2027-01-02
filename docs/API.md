@@ -21,32 +21,41 @@ All application endpoints are under `/api`. Send a human JWT, agent token, or re
 | `POST` | `/api/people/:id/reactivate` | Let a deactivated person sign in again (admin) |
 | `GET/POST` | `/api/projects` | List or create projects |
 | `GET/PATCH/DELETE` | `/api/projects/:id` | Read, update, or owner/admin-delete a project |
-| `POST` | `/api/projects/:id/members` | Add a person, agent, or integration (owner/admin only) |
+| `POST` | `/api/projects/:id/members` | Add a person, agent, or integration (owner/admin only). Returns `204`, or `409` if they are already a member |
 | `DELETE` | `/api/projects/:id/members/:userId` | Remove a member and unassign their tasks (owner/admin only) |
 | `GET/POST` | `/api/projects/:id/tasks` | List or create project tasks |
 | `POST` | `/api/projects/:id/tasks/claim` | Atomically claim the next unassigned task whose dependencies satisfy the project policy |
 | `GET/POST` | `/api/projects/:id/phases` | List or create project phases |
-| `PATCH/DELETE` | `/api/phases/:id` | Activate, edit, or delete a phase |
+| `PATCH/DELETE` | `/api/phases/:id` | Start, edit, or delete a phase. Only the project owner or an administrator can start one, or delete the active one, which starts another; agents get `403`. Send `afterPhaseId` with `isActive: true` to get `409` if that phase is no longer the active, finished one |
 | `GET/PATCH/DELETE` | `/api/tasks/:id` | Read, update, or delete a task |
 | `GET/POST` | `/api/tasks/:id/updates` | Read or post task notes and progress updates |
 | `GET/POST` | `/api/tasks/:id/runs` | List or create autonomous agent runs |
 | `POST` | `/api/runs/:id/claim` | Claim a run lease |
 | `POST/DELETE` | `/api/runs/:id/credential` | Issue or revoke the current lease's task-scoped credential |
 | `POST` | `/api/runs/:id/heartbeat` | Renew a run lease |
+| `GET/PUT` | `/api/runs/:id/handoff` | Read or save a run's branch and pull request; `PUBLISHED` also [fills them in on the task](#agent-review-handoff) |
+| `POST` | `/api/runs/:id/artifacts` | Record evidence such as changed files and screenshots |
+| `POST` | `/api/runs/:id/defer` | Report a provider usage or rate limit; the run [waits or moves](#run-attempts) instead of failing |
 | `POST` | `/api/runs/:id/complete` | Complete, fail, or cancel a run |
+| `POST` | `/api/runs/:id/interventions` | Pause, resume, cancel, retry, reassign, answer, or take over a run; see [run attempts](#run-attempts) |
+| `GET` | `/api/projects/:projectId/management/status` | [One Above All](ONE_ABOVE_ALL.md) state, last contact, and tasks waiting for a decision |
+| `GET` | `/api/projects/:projectId/management` | The tasks and agents the service decides on; reading it as the manager counts as contact |
+| `POST` | `/api/tasks/:id/management` | Hand over, retry, hold, or request more runs (project's manager agent only); returns `409` if the task changed |
+| `DELETE` | `/api/tasks/:id/management/hold` | Let the service continue a stopped task (project owner or admin, people only) |
+| `POST` | `/api/tasks/:id/management/run-limit` | Allow 1 to 10 more agent runs, or stop (project owner or admin, people only) |
 | `GET` | `/api/projects/:projectId/agent-performance` | [Compare agents and models](AGENT_DELIVERY.md#agent-performance) on approval, fixes, failures, time, and cost |
 | `GET` | `/api/users` | List people, agents, and integrations |
 | `POST` | `/api/users/agents` | Create an agent identity (admin) |
 | `POST` | `/api/users/integrations` | Create a read-only integration identity (admin) |
 | `POST/GET` | `/api/users/:id/tokens` | Issue or list token metadata |
 | `DELETE` | `/api/users/tokens/:id` | Revoke a token |
-| `GET` | `/api/inbox` | List everything waiting on the current user |
+| `GET` | `/api/inbox` | List everything waiting on the current user. `PHASE_COMPLETE` items describe a `phase` and have no task; its `totalTokens` and `costMicros` are `null` when no run reported them |
 | `GET/PATCH` | `/api/alerts` | Read your alert settings, or turn alerts on or off |
-| `POST/DELETE` | `/api/alerts/link` | Start connecting a Telegram chat, or disconnect it |
-| `POST` | `/api/alerts/link/check` | Finish connecting after pressing Start in Telegram |
+| `POST/DELETE` | `/api/alerts/link` | Start connecting a Telegram chat, or disconnect it. Pressing Start in Telegram finishes connecting; `GET /api/alerts` then shows it |
 | `POST` | `/api/alerts/test` | Send yourself a test alert |
 | `GET/PUT/DELETE` | `/api/alerts/channel` | Read, set up, or remove the Telegram bot (admin); the token is never returned |
 | `GET` | `/api/alerts/deliveries` | List recent alerts and failures (admin) |
+| `GET` | `/api/backup/schedule` | Read the daily backup schedule, last backup, and last error (admin) |
 | `GET` | `/api/notifications` | List notifications and unread count |
 | `PATCH` | `/api/notifications/:id/read` | Mark one notification as read |
 | `POST` | `/api/notifications/read-all` | Mark every notification as read |
@@ -54,6 +63,52 @@ All application endpoints are under `/api`. Send a human JWT, agent token, or re
 | `GET` | `/api/context?project=TF&task=TF-4` | Resolve a shared project/task link without UUIDs |
 
 Agents that support MCP can use typed tools instead of calling these endpoints directly. See the [MCP server](MCP.md).
+
+## Agent review handoff
+
+`PUT /api/runs/:id/handoff` with `status: "PUBLISHED"` copies `branch`, `pullRequestUrl`, `pullRequestTitle`, and `pullRequestState` to the task in the same transaction. A token with a permission list needs `task:update:branch` as well as `task:run` for this; other handoff statuses need only `task:run`. A `PUBLISHED` handoff needs a pull request title unless the task already shows one for the same pull request.
+
+When an agent token or run credential then sends `PATCH /api/tasks/:id` with the project's handoff status (`READY_FOR_REVIEW` by default) or re-review status (`RE_REVIEW` by default), TaskForge returns `400` and names what is missing unless the agent has its own running `IMPLEMENTATION` or `FIX` run on the task, and that run has:
+
+- a `PUBLISHED` handoff whose branch and pull request the task still shows
+- a `CHANGED_FILES` artifact for the handoff's head SHA
+- `SCREENSHOT` artifacts with `metadata.stage` `BEFORE` and `AFTER` for that head SHA, if the changed files include UI files such as `apps/web/**`
+
+A run credential is always checked against its own run, and a different `runId` in the request returns `400`. With an ordinary agent token, `runId` selects the run to check. It is required when the agent has more than one running `IMPLEMENTATION` or `FIX` run on the task.
+
+People are not restricted. See [what an agent needs to hand off](AGENT_DELIVERY.md#what-an-agent-needs-to-hand-off) for the details.
+
+## Findings sent back for a fix
+
+A `P0`, `P1`, or `P2` finding blocks gate approval and merging until it is accepted or rejected, including while it is marked `FIX_NEEDED`. Once the fix is published and re-reviewed, accept it with `POST /api/findings/:findingId/disposition`:
+
+```json
+{ "disposition": "ACCEPTED", "reason": "Regression test passes on the new commit", "headSha": "<re-reviewed commit>" }
+```
+
+`headSha` must be the latest commit published by a `PUBLISHED` handoff from an implementation or fix run, and that handoff must be newer than the `FIX_NEEDED` decision. These can accept the fix:
+
+- **People:** the project owner, an administrator, or the finding's author.
+- **Agents:** only during their own running `REVIEW` or `RE_REVIEW` run that was created after the fix was published. The project's reviewer list applies. When the project requires independent review, an agent that published a fix since the finding was sent back is refused.
+
+A `FIX_NEEDED` finding cannot change to anything else. The `task.finding_disposed` activity entry records the previous decision and reason, the commit, and the fix and review runs. Accepting a fix does not approve the commit or authorize its merge.
+
+## Optional planning
+
+- **Optional planning** — Project owners and administrators can POST `{"kind":"PLAN","agentId":"<uuid>"}` to `/tasks/:taskId/runs`. The project agent needs a signed runner webhook. A concurrent planning start returns 409. This leaves status, assignment and delivery cycle count unchanged. GET the same route for progress and `lastError`.
+- Smithy mounts the repository read-only and gives the provider a disposable home and temporary directory. Configure `networkAllow` and either provider API keys in `environmentAllow` or saved logins in `readPaths`. Smithy stages only Claude account and onboarding metadata and uses the access token from an allowed credentials file or macOS Keychain. Claude planning uses `--strict-mcp-config`. Codex planning uses `--disable apps --disable plugins` to block access to connected services such as GitHub. For API-key authentication with `codex exec`, set `CODEX_API_KEY` in the runner environment and include it in `environmentAllow`. Smithy reads `auth.json` from the runner’s `CODEX_HOME` (default `~/.codex`). Allow that file or its directory in `readPaths` or `writePaths`. Each plan gets a mode-0700 home under `SMITHY_PLANNING_ROOT` (default `~/.smithy/planning`). Use a private, runner-owned directory outside system temp and the target repository. Smithy sets `TMPDIR`, `TMP`, `TEMP` and `CLAUDE_CODE_TMPDIR` to `<home>/tmp` so `<home>/.codex` stays outside the temporary directory. The home is the only writable directory. Smithy removes it after success or failure. Smithy withholds refresh tokens. Codex access tokens with a future `exp` remain usable regardless of `last_refresh` age. Only tokens without `exp` require a refresh within eight days. Renew expired logins outside planning. Cursor planning requires `CURSOR_API_KEY` in the runner environment and in `environmentAllow`. Saved Cursor logins are unsupported. Planning retains permitted runtime paths under `/opt`, `/Applications`, `~/.local/bin` and `~/.local/share/claude`. It drops shared write paths and Git, GitHub and SSH variables. Keep credentials out of repository files and grant only model credentials. Configure the provider to print one JSON object with `summary`, optional `risks`, `acceptanceEvidence` and optional `items`. Smithy submits it to `/tasks/:taskId/plans` with the leased run ID, an idempotency key and `requiresApproval: true`. Missing submissions fail the run.
+- Approving a written plan records the decision without starting work. Only supplied items create dependent subtasks. Later implementation and fix context packs include `approvedPlan`.
+
+## Run attempts
+
+A run has a limit on attempts, `maxAttempts` (3 unless set when the run is created). Every claim adds one to `attemptCount`, and a claim is refused once `attemptCount` reaches `maxAttempts`.
+
+- **Questions** do not use up the limit. `REQUEST_INPUT` stops the current attempt, and `ANSWER` raises `maxAttempts` by one to make room for the claim that continues the run. This also works when the run is already at its limit. The `agent_run.intervention` activity entry records `grantedAttempts: 1`.
+- **Failures** do. `RETRY` grants nothing and is refused at the limit.
+- **`RESUME` and `REASSIGN`** grant nothing either, so the claim that follows uses an attempt.
+- **Provider limits** do not. The lease owner reports one with `POST /runs/:id/defer` and `{ controlVersion, reason, retryAt? }`, where `retryAt` is the provider's reset time. The interrupted attempt is given back, and the response is the run in its new state: `PENDING` with `retryAt` while it waits, `PENDING` with a new `assignedAgentId` and `movedFromAgentId` after a move, `SUCCEEDED` if the work was already handed over, or `FAILED` after 8 waits. Claiming a waiting run returns `409`. `RESUME` tries a waiting run right away. See [automatic recovery](AGENT_DELIVERY.md#automatic-recovery).
+
+Interventions need an `Idempotency-Key` header. Repeating an `ANSWER` with the same key returns `"duplicate": true` and does not grant another attempt.
 
 ## Token permissions
 
@@ -76,7 +131,7 @@ curl -sS -X POST "$TASKFORGE_URL/api/users/$AGENT_ID/tokens" \
 | `task:claim` | `POST /projects/:projectId/tasks/claim` |
 | `task:delete` | `DELETE /tasks/:id` |
 | `task:update:status` | `PATCH /tasks/:id` for the status |
-| `task:update:branch` | `PATCH /tasks/:id` for the branch and pull request |
+| `task:update:branch` | `PATCH /tasks/:id` for the branch and pull request; also needed, with `task:run`, to save a `PUBLISHED` handoff |
 | `task:update:meta` | `PATCH /tasks/:id` for every other field, `POST /tasks/:id/dependencies`, `POST /tasks/:id/route` |
 | `task:update:notes` | `POST /tasks/:id/updates`, `POST /tasks/:id/agent-logs` |
 | `task:attachment` | `POST /tasks/:id/attachments`, `DELETE /attachments/:id` |
@@ -84,8 +139,10 @@ curl -sS -X POST "$TASKFORGE_URL/api/users/$AGENT_ID/tokens" \
 | `task:plan` | `POST /tasks/:taskId/plans`. A plan that needs no approval creates its tasks right away. |
 | `task:gate:evidence` | `PUT /tasks/:taskId/gate` |
 | `task:gate:approve` | `POST /tasks/:taskId/gate/approve` |
-| `task:run` | `POST /tasks/:taskId/runs`, `POST /tasks/:taskId/runs/force-cycle`, `POST /runs/:id/claim`, `POST /runs/:id/heartbeat`, `PUT /runs/:id/model`, `POST /runs/:id/complete`, `POST /runs/:id/interventions`, `POST /runs/:id/context-pack/refresh`, `PUT /runs/:id/handoff`, `POST /runs/:id/handoff/validate`, `POST /runs/:id/usage`, `DELETE /runs/:id/credential` |
+| `task:gate:execute` | `POST /tasks/:taskId/gate/execute`, `POST /tasks/:taskId/gate/result` (dedicated merge worker only) |
+| `task:run` | `POST /tasks/:taskId/runs`, `POST /tasks/:taskId/runs/force-cycle`, `POST /runs/:id/claim`, `POST /runs/:id/heartbeat`, `PUT /runs/:id/model`, `POST /runs/:id/defer`, `POST /runs/:id/complete`, `POST /runs/:id/interventions`, `POST /runs/:id/context-pack/refresh`, `PUT /runs/:id/handoff`, `POST /runs/:id/handoff/validate`, `POST /runs/:id/usage`, `DELETE /runs/:id/credential` |
 | `task:artifact` | `POST /runs/:id/artifacts` |
+| `task:orchestrate` | `POST /tasks/:id/management`, only for the manager agent chosen in the project's One Above All settings |
 | `project:manage` | `POST /projects`, `PATCH /projects/order`, `PATCH /projects/:id`, `DELETE /projects/:id`, `POST /projects/:id/agent-workflow/enable`, `POST /projects/:id/archive`, `POST /projects/:id/restore`, `POST /projects/:id/members`, `DELETE /projects/:id/members/:userId`, `PUT /projects/:projectId/agent-budgets/:scope/:scopeId`, `DELETE /projects/:projectId/agent-budgets/:scope/:scopeId` |
 | `phase:manage` | `POST /projects/:projectId/phases`, `PATCH /phases/:id`, `DELETE /phases/:id`, `POST /projects/:projectId/phases/:id/branch`, `POST /projects/:projectId/phases/:id/merge-to-main` |
 | `automation:manage` | `POST /projects/:projectId/automations`, `POST /projects/:projectId/automations/copy`, `PATCH /automations/:id`, `DELETE /automations/:id` |
@@ -95,11 +152,12 @@ curl -sS -X POST "$TASKFORGE_URL/api/users/$AGENT_ID/tokens" \
 
 **No permission allows these.** They need a signed-in person or a token without a list, so a limited token cannot give itself more access or approve its own work:
 
-- **Approvals:** `POST /tasks/:taskId/plans/:planId/decision`, `POST /tasks/:taskId/gate/merge`
+- **Planning runs** — `POST /tasks/:taskId/runs` with `kind: "PLAN"`
+- **Approvals:** `POST /tasks/:taskId/plans/:planId/decision`, `POST /tasks/:taskId/gate/merge`, `DELETE /tasks/:id/management/hold`, `POST /tasks/:id/management/run-limit`
 - **Accounts and tokens:** `POST /auth/password`, `PATCH /users/me`, `POST /users/:id/avatar`, `DELETE /users/:id/avatar`, `POST /users/agents`, `POST /users/integrations`, `PATCH /users/:id/capabilities`, `DELETE /users/:id`, `POST /users/:id/tokens`, `POST /users/:id/tokens/:tokenId/reveal`, `DELETE /users/tokens/:id`
 - **People:** `POST /people/invites`, `POST /people/:id/reset-link`, `DELETE /people/links/:id`, `POST /people/:id/deactivate`, `POST /people/:id/reactivate`
 - **Webhooks:** `PATCH /users/:id/webhook`, `POST /users/:id/webhook-secret/rotate`, `DELETE /users/webhook-deliveries/retention`, `POST /users/webhook-deliveries/:deliveryId/retry`
-- **Alerts:** `PATCH /alerts`, `POST /alerts/link`, `DELETE /alerts/link`, `POST /alerts/link/check`, `POST /alerts/test`, `PUT /alerts/channel`, `DELETE /alerts/channel`
+- **Alerts:** `PATCH /alerts`, `POST /alerts/link`, `DELETE /alerts/link`, `POST /alerts/test`, `PUT /alerts/channel`, `DELETE /alerts/channel`
 - **Backups:** `POST /backup/restore`
 
 The list lives in `apps/api/src/lib/token-access.ts`. A new write endpoint is refused for limited tokens until it is added there.
@@ -138,6 +196,17 @@ An integration token works only on these endpoints. Everything else, including e
 - `GET /api/projects` and `GET /api/projects/:id`
 - `GET /api/projects/:id/phases`, `/tasks`, and `/tags`
 - `GET /api/tasks/:id`
+- `GET /api/tasks/:id/updates`
 - `GET /api/context`
 
-Responses to integrations leave out emails, webhook settings, local repository paths, comments, attachments, and workflow policies. Integrations cannot be assigned tasks. Both the endpoints and the fields are allow-lists in `apps/api/src/lib/integration-access.ts`, so anything new stays hidden until it is added there.
+Responses to integrations leave out emails, webhook settings, local repository paths, attachments, agent logs, and workflow policies. Integrations cannot be assigned tasks. Both the endpoints and the fields are allow-lists in `apps/api/src/lib/integration-access.ts`, so anything new stays hidden until it is added there.
+
+Task updates are free text written by people and agents. An integration, including one with a token issued earlier, can read every update in the projects it was added to. Read them from `GET /api/tasks/:id/updates`, which is paginated; they are not included in the task or context responses.
+
+### Merge delivery
+
+The optional [Merge Worker](../apps/merge-worker/README.md) records GitHub CI evidence automatically, including `pullRequestUrl` and `baseRef`. Human owners/admins authorize a specific head through `POST /tasks/:taskId/gate/merge`; this does not mark the pull request merged. `mergedHeadSha/ById/At` retain their legacy authorization meaning. `delivery` records PR/base binding, WAITING/FAILED/MERGED execution status, a fixed error category, and `confirmedAt`.
+
+`POST /tasks/:taskId/gate/execute` accepts `{ headSha, pullRequestUrl, baseRef }` and revalidates authorization, review policy, findings, artifacts, and passing checks. `POST /tasks/:taskId/gate/result` accepts that binding plus `status: FAILED | MERGED`, with optional `error: GITHUB_ERROR | HEAD_CHANGED | POLICY_BLOCKED | CHECKS_NOT_PASSING`. Both require an AGENT token explicitly scoped with `task:gate:execute`. Only a trusted worker's confirmed GitHub result changes PR state to MERGED. Failed execution is retryable through human merge authorization in the task UI. Moving a task to CANCELLED revokes a pending authorization; `gate/merge` and `gate/execute` return a validation error while the task is cancelled, and new evidence does not reopen it.
+
+`PUT /tasks/:taskId/gate` also accepts `mergeConflict: true | false`; leave it out while GitHub has not decided. With `pullRequestUrl`, failed required checks or a conflict can start an [automatic repair](AGENT_DELIVERY.md#automatic-recovery). The gate's `repair` field shows `mergeConflict`, the repairs in a row under `attempts.CHECKS` and `attempts.CONFLICT`, and `latest`: `STARTED` with the repair's `runId` (until the repair is due, that run is `PENDING` with `retryAt`), or `STOPPED` with the reason a person is needed.

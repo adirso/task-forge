@@ -322,6 +322,37 @@ async function allowIntegrationUsers(executor: Executor, dialect: DatabaseDriver
   if (violation) throw new Error(`User kind migration left a foreign key violation: table=${violation.table}, rowid=${violation.rowid}, parent=${violation.parent}`);
 }
 
+async function allowAllAgentRunKinds(executor: Executor, dialect: DatabaseDriver) {
+  // 0010_agent_runs was edited after release, so databases that had already applied it only accept the first two kinds.
+  const allowsAllKinds = (check: string) => check.includes("RE_REVIEW") && check.includes("FIX");
+  const kinds = "'IMPLEMENTATION', 'REVIEW', 'RE_REVIEW', 'FIX'";
+  if (dialect === "mysql") {
+    const checks = await executor.all<{ constraint_name: string; check_clause: string }>(`SELECT tc.CONSTRAINT_NAME AS constraint_name, cc.CHECK_CLAUSE AS check_clause FROM information_schema.TABLE_CONSTRAINTS tc JOIN information_schema.CHECK_CONSTRAINTS cc ON cc.CONSTRAINT_SCHEMA = tc.CONSTRAINT_SCHEMA AND cc.CONSTRAINT_NAME = tc.CONSTRAINT_NAME WHERE tc.CONSTRAINT_SCHEMA = DATABASE() AND tc.TABLE_NAME = 'agent_runs' AND tc.CONSTRAINT_TYPE = 'CHECK'`, []);
+    const kindChecks = checks.filter((check) => /\bkind\b/i.test(check.check_clause));
+    if (kindChecks.some((check) => allowsAllKinds(check.check_clause))) return;
+    for (const check of kindChecks) {
+      if (!/^[A-Za-z0-9_$]+$/.test(check.constraint_name)) throw new Error("Unsafe MySQL agent run kind constraint name");
+    }
+    // One statement, so the table is never left without a kind constraint.
+    const changes = [...kindChecks.map((check) => `DROP CHECK \`${check.constraint_name}\``), `ADD CONSTRAINT chk_agent_runs_kind CHECK (kind IN (${kinds}))`];
+    await executor.run(`ALTER TABLE agent_runs ${changes.join(", ")}`, []);
+    return;
+  }
+  // SQLite cannot alter a CHECK, so rebuild the table from its own definition to keep every column.
+  const table = await executor.get<{ sql: string }>("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'agent_runs'", []);
+  const oldCheck = table?.sql.match(/CHECK\s*\(\s*kind\s+IN\s*\([^)]*\)\s*\)/i)?.[0];
+  if (!table || !oldCheck || allowsAllKinds(oldCheck)) return;
+  const indexes = await executor.all<{ sql: string }>("SELECT sql FROM sqlite_master WHERE type = 'index' AND tbl_name = 'agent_runs' AND sql IS NOT NULL", []);
+  const definition = table.sql.replace(oldCheck, `CHECK (kind IN (${kinds}))`).replace(/^CREATE TABLE\s+["`]?agent_runs["`]?/i, "CREATE TABLE agent_runs_kind_migration");
+  await executor.run(definition, []);
+  await executor.run("INSERT INTO agent_runs_kind_migration SELECT * FROM agent_runs", []);
+  await executor.run("DROP TABLE agent_runs", []);
+  await executor.run("ALTER TABLE agent_runs_kind_migration RENAME TO agent_runs", []);
+  await runStatements(executor, indexes.map((index) => index.sql));
+  const violation = await executor.get<{ table: string; rowid: number; parent: string }>("PRAGMA foreign_key_check", []);
+  if (violation) throw new Error(`Agent run kind migration left a foreign key violation: table=${violation.table}, rowid=${violation.rowid}, parent=${violation.parent}`);
+}
+
 async function tableExists(executor: Executor, dialect: DatabaseDriver, table: string) {
   if (dialect === "sqlite") return Boolean(await executor.get("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", [table]));
   return Number((await executor.get<{ count: number }>("SELECT COUNT(*) AS count FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = ?", [table]))?.count) > 0;
@@ -874,6 +905,174 @@ export const migrations: readonly Migration[] = [
       if (!(await hasColumn(executor, dialect, "users", "session_version"))) await executor.run("ALTER TABLE users ADD COLUMN session_version INTEGER NOT NULL DEFAULT 0", []);
       if (!(await hasColumn(executor, dialect, "users", "deactivated_at"))) await executor.run(`ALTER TABLE users ADD COLUMN deactivated_at ${at} NULL`, []);
       await executor.run(`CREATE TABLE IF NOT EXISTS account_links (id ${id} PRIMARY KEY, kind ${string(16)} NOT NULL CHECK (kind IN ('INVITE', 'RESET')), token_hash ${string(64)} NOT NULL UNIQUE, email ${string(320)} NOT NULL, user_id ${id} NULL, role ${string(16)} NULL, created_by_id ${id} NOT NULL, expires_at ${at} NOT NULL, used_at ${at} NULL, revoked_at ${at} NULL, created_at ${at} NOT NULL, FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE, FOREIGN KEY (created_by_id) REFERENCES users(id) ON DELETE CASCADE${mysql ? ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci" : ")"}`, []);
+    },
+  },
+  {
+    version: "0039_agent_run_kinds",
+    before: async (adapter, dialect) => {
+      if (dialect === "sqlite") await adapter.run("PRAGMA foreign_keys = OFF", []);
+    },
+    async up(executor, dialect) {
+      await allowAllAgentRunKinds(executor, dialect);
+    },
+    after: async (adapter, dialect) => {
+      if (dialect === "sqlite") await adapter.run("PRAGMA foreign_keys = ON", []);
+    },
+  },
+  {
+    version: "0040_project_management",
+    async up(executor, dialect) {
+      // Null keeps management off for every existing project. MySQL auto-commits the ALTER, so a retry must tolerate the column.
+      if (!(await hasColumn(executor, dialect, "projects", "management_policy"))) await executor.run("ALTER TABLE projects ADD COLUMN management_policy TEXT NULL", []);
+    },
+  },
+  {
+    version: "0041_task_management",
+    async up(executor, dialect) {
+      const mysql = dialect === "mysql";
+      const id = mysql ? "CHAR(36)" : "TEXT";
+      const date = mysql ? "VARCHAR(30)" : "TEXT";
+      if (!(await hasColumn(executor, dialect, "projects", "management_seen_at"))) await executor.run(`ALTER TABLE projects ADD COLUMN management_seen_at ${date} NULL`, []);
+      // The latest hand-over per task. It counts only while the task keeps this status and assignee.
+      await executor.run(`CREATE TABLE IF NOT EXISTS task_management (task_id ${id} NOT NULL PRIMARY KEY, status ${mysql ? "VARCHAR(32)" : "TEXT"} NOT NULL, role ${mysql ? "VARCHAR(16)" : "TEXT"} NOT NULL, agent_id ${id} NOT NULL, dispatched_at ${date} NOT NULL, FOREIGN KEY (task_id) REFERENCES tasks(id) ON DELETE CASCADE, FOREIGN KEY (agent_id) REFERENCES users(id) ON DELETE CASCADE)${mysql ? " ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci" : ""}`, []);
+    },
+  },
+  {
+    version: "0042_task_holds",
+    async up(executor, dialect) {
+      const mysql = dialect === "mysql";
+      const id = mysql ? "CHAR(36)" : "TEXT";
+      const date = mysql ? "VARCHAR(30)" : "TEXT";
+      // A released hold stays until the task is handed over or moves on, so the manager knows to resume it.
+      await executor.run(`CREATE TABLE IF NOT EXISTS task_holds (task_id ${id} NOT NULL PRIMARY KEY, id ${id} NOT NULL, reason TEXT NOT NULL, held_at ${date} NOT NULL, released_at ${date} NULL, FOREIGN KEY (task_id) REFERENCES tasks(id) ON DELETE CASCADE)${mysql ? " ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci" : ""}`, []);
+    },
+  },
+  {
+    version: "0043_run_limit_requests",
+    async up(executor, dialect) {
+      const mysql = dialect === "mysql";
+      // MySQL auto-commits each ALTER, so a retry must tolerate columns that already exist. Every existing grant allowed one run.
+      const columns = [
+        ["agent_cycle_grants", "additional_runs", "INTEGER NOT NULL DEFAULT 1"],
+        ["task_holds", "kind", `${mysql ? "VARCHAR(16)" : "TEXT"} NOT NULL DEFAULT 'STUCK'`],
+        ["task_holds", "request", "TEXT NULL"],
+        ["task_holds", "stopped_at", `${mysql ? "VARCHAR(30)" : "TEXT"} NULL`],
+      ] as const;
+      for (const [table, column, type] of columns) if (!(await hasColumn(executor, dialect, table, column))) await executor.run(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`, []);
+    },
+  },
+  {
+    version: "0044_phase_alerts",
+    async up(executor, dialect) {
+      // Raised whenever unfinished work enters the phase, which tells one completion from the next.
+      if (!(await hasColumn(executor, dialect, "phases", "work_version"))) await executor.run("ALTER TABLE phases ADD COLUMN work_version INTEGER NOT NULL DEFAULT 0", []);
+      // An alert is about a task or a phase, so task_id becomes optional. MySQL auto-commits, so a retry must tolerate either change.
+      if (dialect === "mysql") {
+        await executor.run("ALTER TABLE alert_deliveries MODIFY COLUMN task_id CHAR(36) NULL", []);
+        if (!(await hasColumn(executor, dialect, "alert_deliveries", "phase_id"))) await executor.run("ALTER TABLE alert_deliveries ADD COLUMN phase_id CHAR(36) NULL, ADD CONSTRAINT fk_alert_deliveries_phase FOREIGN KEY (phase_id) REFERENCES phases(id) ON DELETE CASCADE", []);
+        return;
+      }
+      // SQLite cannot drop NOT NULL, so the table is rebuilt. Nothing references it.
+      const columns = "id, user_id, channel, item_id, item_type, task_id, open_key, status, attempt_count, next_attempt_at, locked_until, last_error, delivered_at, created_at, updated_at";
+      await executor.run("CREATE TABLE alert_deliveries_next (id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, channel TEXT NOT NULL, item_id TEXT NOT NULL, item_type TEXT NOT NULL, task_id TEXT NULL REFERENCES tasks(id) ON DELETE CASCADE, phase_id TEXT NULL REFERENCES phases(id) ON DELETE CASCADE, open_key TEXT NULL UNIQUE, status TEXT NOT NULL, attempt_count INTEGER NOT NULL DEFAULT 0, next_attempt_at TEXT NOT NULL, locked_until TEXT NULL, last_error TEXT NULL, delivered_at TEXT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)", []);
+      await executor.run(`INSERT INTO alert_deliveries_next (${columns}) SELECT ${columns} FROM alert_deliveries`, []);
+      await executor.run("DROP TABLE alert_deliveries", []);
+      await executor.run("ALTER TABLE alert_deliveries_next RENAME TO alert_deliveries", []);
+      await executor.run("CREATE INDEX idx_alert_deliveries_user ON alert_deliveries (user_id, channel, created_at)", []);
+      await executor.run("CREATE INDEX idx_alert_deliveries_created ON alert_deliveries (created_at, id)", []);
+    },
+  },
+  {
+    version: "0045_alert_replies",
+    async up(executor, dialect) {
+      const mysql = dialect === "mysql";
+      const string = (length: number) => mysql ? `VARCHAR(${length})` : "TEXT";
+      // Identifies the sent message, so a reply to it can be matched to what it was about.
+      if (!(await hasColumn(executor, dialect, "alert_deliveries", "message_key"))) await executor.run(`ALTER TABLE alert_deliveries ADD COLUMN message_key ${string(64)} NULL`, []);
+      if (!(await hasIndex(executor, dialect, "alert_deliveries", "idx_alert_deliveries_message"))) await executor.run("CREATE INDEX idx_alert_deliveries_message ON alert_deliveries (message_key)", []);
+      // One server at a time reads each channel's messages.
+      await executor.run(`CREATE TABLE IF NOT EXISTS alert_readers (channel ${string(24)} NOT NULL PRIMARY KEY, holder ${string(36)} NOT NULL, expires_at ${string(30)} NOT NULL, last_error ${string(250)} NULL${mysql ? ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci" : ")"}`, []);
+    },
+  },
+  {
+    version: "0046_scheduled_backups",
+    async up(executor, dialect) {
+      const mysql = dialect === "mysql";
+      const table = mysql ? ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci" : ")";
+      const id = mysql ? "CHAR(36)" : "TEXT";
+      const at = mysql ? "VARCHAR(30)" : "TEXT";
+      const string = (length: number) => mysql ? `VARCHAR(${length})` : "TEXT";
+      // One row shared by every API server. locked_by names the server that is making a backup.
+      await executor.run(`CREATE TABLE IF NOT EXISTS backup_schedule (id ${string(16)} PRIMARY KEY, next_run_at ${at} NOT NULL, locked_by ${id} NULL, locked_until ${at} NULL, last_success_at ${at} NULL, last_file_name ${string(120)} NULL, last_file_size BIGINT NULL, last_error ${string(250)} NULL, last_failed_at ${at} NULL, failing_since ${at} NULL${table}`, []);
+      // Only files listed here are ever deleted.
+      await executor.run(`CREATE TABLE IF NOT EXISTS scheduled_backup_files (file_name ${string(120)} PRIMARY KEY, folder TEXT NOT NULL, created_at ${at} NOT NULL${table}`, []);
+    },
+  },
+  {
+    version: "0047_pending_backup",
+    async up(executor, dialect) {
+      if (!(await hasColumn(executor, dialect, "backup_schedule", "pending_file_name"))) {
+        await executor.run("ALTER TABLE backup_schedule ADD COLUMN pending_file_name VARCHAR(120) NULL", []);
+      }
+    },
+  },
+  {
+    version: "0048_gate_merge_delivery",
+    async up(executor, dialect) {
+      if (!(await hasColumn(executor, dialect, "task_gate_evidence", "delivery_json"))) await executor.run("ALTER TABLE task_gate_evidence ADD COLUMN delivery_json TEXT NULL", []);
+    },
+  },
+  {
+    version: "0049_automatic_recovery",
+    async up(executor, dialect) {
+      const mysql = dialect === "mysql";
+      const at = mysql ? "VARCHAR(30)" : "TEXT";
+      // MySQL auto-commits each ALTER, so a retry must tolerate columns that already exist.
+      const columns = [
+        ["users", "cooldown_until", `${at} NULL`],
+        ["users", "cooldown_reason", "TEXT NULL"],
+        ["agent_runs", "retry_at", `${at} NULL`],
+        ["agent_runs", "retry_reason", "TEXT NULL"],
+        ["agent_runs", "retry_count", "INTEGER NOT NULL DEFAULT 0"],
+        ["agent_runs", "moved_from_agent_id", `${mysql ? "CHAR(36)" : "TEXT"} NULL`],
+        ["agent_runs", "repair_kind", `${mysql ? "VARCHAR(16)" : "TEXT"} NULL`],
+        ["agent_runs", "repair_reason", "TEXT NULL"],
+        ["task_gate_evidence", "repair_json", "TEXT NULL"],
+      ] as const;
+      for (const [table, column, type] of columns) if (!(await hasColumn(executor, dialect, table, column))) await executor.run(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`, []);
+      if (!(await hasIndex(executor, dialect, "agent_runs", "idx_agent_runs_retry"))) await executor.run("CREATE INDEX idx_agent_runs_retry ON agent_runs (retry_at)", []);
+    },
+  },
+  {
+    version: "0050_planning_runs",
+    async before(db, dialect) {
+      if (dialect === "sqlite") await db.run("PRAGMA foreign_keys = OFF", []);
+    },
+    async after(db, dialect) {
+      if (dialect === "sqlite") await db.run("PRAGMA foreign_keys = ON", []);
+    },
+    async up(db, dialect) {
+      const check = "CHECK (kind IN ('IMPLEMENTATION', 'REVIEW', 'RE_REVIEW', 'FIX', 'PLAN'))";
+      if (dialect === "mysql") {
+        const checks = await db.all<{ name: string; check_clause: string }>(
+          "SELECT t.CONSTRAINT_NAME AS name, c.CHECK_CLAUSE AS check_clause FROM information_schema.TABLE_CONSTRAINTS t JOIN information_schema.CHECK_CONSTRAINTS c USING (CONSTRAINT_SCHEMA, CONSTRAINT_NAME) WHERE t.CONSTRAINT_SCHEMA = DATABASE() AND t.TABLE_NAME = 'agent_runs' AND t.CONSTRAINT_TYPE = 'CHECK'", []);
+        const old = checks.find(row => /\bkind\b/i.test(row.check_clause));
+        if (old?.check_clause.includes("PLAN")) return;
+        if (!old || !/^[\w$]+$/.test(old.name)) throw new Error("Missing or invalid agent run kind constraint");
+        await db.run("ALTER TABLE agent_runs DROP CHECK `" + old.name + "`, ADD CONSTRAINT chk_agent_run_kind " + check, []);
+        return;
+      }
+      const table = await db.get<{ sql: string }>("SELECT sql FROM sqlite_master WHERE name = 'agent_runs' AND type = 'table'", []);
+      const old = table?.sql.match(/CHECK\s*\(\s*kind\s+IN\s*\([^)]*\)\s*\)/i)?.[0];
+      if (!table || !old) throw new Error("Unexpected agent_runs definition");
+      if (old.includes("'PLAN'")) return;
+      const objects = await db.all<{ sql: string }>("SELECT sql FROM sqlite_master WHERE tbl_name = 'agent_runs' AND type IN ('index','trigger') AND sql IS NOT NULL", []);
+      await db.run(table.sql.replace(old, check).replace("agent_runs", "agent_runs_new"), []);
+      await db.run("INSERT INTO agent_runs_new SELECT * FROM agent_runs", []);
+      await db.run("DROP TABLE agent_runs", []);
+      await db.run("ALTER TABLE agent_runs_new RENAME TO agent_runs", []);
+      for (const object of objects) await db.run(object.sql, []);
+      if (await db.get("PRAGMA foreign_key_check", [])) throw new Error("Planning migration broke foreign keys");
     },
   },
 ];

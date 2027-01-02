@@ -13,6 +13,7 @@
 - Keep request parsing in Fastify routes, business rules in application services, and SQL/row mapping in repositories.
 - Keep provider execution in the optional `apps/smithy` runner; the API must remain provider-agnostic.
 - Use the versioned migration registry for schema changes. Never edit the migration ledger manually.
+- Never edit a released migration, including the schema constants and helpers it uses. Databases that already applied it never run it again, so put every change in a new migration.
 
 ## Security
 

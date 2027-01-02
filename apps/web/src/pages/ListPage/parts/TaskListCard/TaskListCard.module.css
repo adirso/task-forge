@@ -1,0 +1,135 @@
+.root {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  padding: 12px 14px;
+}
+
+.root + .root {
+  border-top: 1px solid #ebecf0;
+}
+
+.root:active {
+  background: #fafbfc;
+}
+
+.subtask {
+  padding-left: 30px;
+  box-shadow: inset 4px 0 0 #dfe1e6;
+}
+
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  min-width: 0;
+}
+
+.end {
+  margin-left: auto;
+}
+
+.subtaskLabel,
+.date {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: #6b778c;
+  font-size: calc(12px * var(--text-scale));
+}
+
+.subtaskLabel svg,
+.date svg,
+.branch {
+  width: 12px;
+  height: 12px;
+  color: #6b778c;
+}
+
+.title {
+  border: 0;
+  padding: 0;
+  background: none;
+  color: #253858;
+  font-size: calc(14px * var(--text-scale));
+  font-weight: 600;
+  line-height: 1.4;
+  text-align: left;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.title::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+
+.title:focus-visible {
+  outline: none;
+}
+
+.title:focus-visible::after {
+  outline: 2px solid #6554c0;
+  outline-offset: -2px;
+}
+
+.dependencies {
+  display: flex;
+  min-width: 0;
+}
+
+.dependencies svg {
+  height: 11px;
+}
+
+.blocked {
+  display: flex;
+  gap: 5px;
+  margin: 0;
+  color: #bf2600;
+  font-size: calc(12px * var(--text-scale));
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.blocked svg {
+  flex: 0 0 13px;
+  width: 13px;
+  height: 17px;
+}
+
+.meta {
+  color: #6b778c;
+  font-size: calc(12px * var(--text-scale));
+}
+
+.assignee {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* A 44px touch target that does not make the row taller. */
+.pr {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 44px;
+  margin-block: -12px;
+  padding-left: 8px;
+  font-size: calc(12px * var(--text-scale));
+  font-weight: 700;
+  text-decoration: none;
+}
+
+.pr svg {
+  width: 14px;
+  height: 14px;
+}

@@ -88,23 +88,23 @@
 .empty h3 {
   margin: 0;
   color: #42526e;
-  font-size: 18px;
+  font-size: calc(18px * var(--text-scale));
 }
 
 .empty p {
   margin: 0;
-  font-size: 14px;
+  font-size: calc(14px * var(--text-scale));
 }
 
 .fabArea {
   position: fixed;
-  bottom: 28px;
-  right: 28px;
+  bottom: calc(28px + var(--safe-bottom));
+  right: calc(28px + var(--safe-right));
   display: flex;
   flex-direction: column;
   align-items: flex-end;
   gap: 12px;
-  z-index: 1000;
+  z-index: var(--z-fab);
 }
 
 .fab {
@@ -116,7 +116,7 @@
   color: white;
   border: 0;
   border-radius: 24px;
-  font-size: 14px;
+  font-size: calc(14px * var(--text-scale));
   font-weight: 650;
   cursor: pointer;
   box-shadow: 0 4px 16px rgba(101, 84, 192, 0.4);
@@ -141,7 +141,7 @@
   color: #42526e;
   border: 1px solid #dfe1e6;
   border-radius: 24px;
-  font-size: 13px;
+  font-size: calc(13px * var(--text-scale));
   font-weight: 650;
   cursor: pointer;
   box-shadow: 0 2px 8px rgba(9, 30, 66, 0.08);
@@ -172,7 +172,7 @@
   justify-content: space-between;
   padding: 14px 16px;
   border-bottom: 1px solid #f0f1f3;
-  font-size: 13px;
+  font-size: calc(13px * var(--text-scale));
   font-weight: 650;
   color: #172b4d;
 }
@@ -234,44 +234,104 @@
 }
 
 .pickerText strong {
-  font-size: 13px;
+  font-size: calc(13px * var(--text-scale));
   color: #172b4d;
 }
 
 .pickerText small {
-  font-size: 11px;
+  font-size: calc(12px * var(--text-scale));
   color: #8993a4;
   line-height: 1.4;
 }
 
+.mobile .canvas {
+  min-height: 240px;
+}
+
 .mobileList {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 12px;
-  padding: 14px 12px 120px;
+  padding: 12px 12px calc(24px + var(--safe-bottom));
 }
 
 .mobileItem {
+  min-width: 0;
   min-height: 220px;
 }
 
+.actionBar {
+  display: flex;
+  gap: 8px;
+  padding: 12px 12px 0;
+}
+
+.actionBar .fab,
+.actionBar .fabReset {
+  flex: 1 1 0;
+  justify-content: center;
+  min-height: 44px;
+  padding: 0 12px;
+  border-radius: 8px;
+  box-shadow: none;
+  font-size: calc(13px * var(--text-scale));
+  white-space: nowrap;
+}
+
+/* A native dialog that fills the screen as the scrim, with the browser's own sizing reset. */
+.sheet {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  align-items: flex-end;
+  width: 100%;
+  max-width: none;
+  height: 100%;
+  max-height: none;
+  margin: 0;
+  border: 0;
+  padding: calc(24px + var(--safe-top)) 0 0;
+  background: rgba(9, 30, 66, 0.48);
+}
+
+.sheet .picker {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-height: 100%;
+  padding-bottom: var(--safe-bottom);
+  border-width: 1px 0 0;
+  border-radius: 16px 16px 0 0;
+}
+
+.sheet .pickerHeader {
+  flex: 0 0 auto;
+  padding: 6px 8px 6px 16px;
+  font-size: calc(15px * var(--text-scale));
+}
+
+.sheet .pickerClose {
+  width: 44px;
+  height: 44px;
+  align-items: center;
+  justify-content: center;
+}
+
+.sheet .pickerList {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.sheet .pickerItem {
+  flex: 0 0 auto;
+  min-height: 44px;
+}
+
+/* Hides the desktop grid until the container has been measured. */
 @media (max-width: 700px) {
   .gridBg,
   .grid {
     display: none;
-  }
-
-  .fabArea {
-    right: 12px;
-    bottom: 12px;
-    gap: 8px;
-  }
-
-  .fab,
-  .fabReset {
-    border-radius: 14px;
-  }
-
-  .picker {
-    width: min(92vw, 320px);
   }
 }

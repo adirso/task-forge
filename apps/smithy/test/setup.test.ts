@@ -5,9 +5,9 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { test, type TestContext } from "node:test";
 import { cleanupWorktree, parseSetup, setupWorktree } from "../src/setup.js";
-import { DISABLED_SANDBOX_POLICY } from "../src/sandbox.js";
+import { buildSandboxInvocation, DISABLED_SANDBOX_POLICY } from "../src/sandbox.js";
 import { prepareWorktree } from "../src/worktree.js";
-import type { executeCommand } from "../src/command.js";
+import { executeCommand } from "../src/command.js";
 
 const git = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, stdio: "pipe" });
 
@@ -17,7 +17,7 @@ async function fixture(t: TestContext) {
   git(repo, "init");
   git(repo, "config", "user.email", "test@example.org");
   git(repo, "config", "user.name", "Test");
-  writeFileSync(path.join(repo, ".gitignore"), "node_modules/\n.env\n");
+  writeFileSync(path.join(repo, ".gitignore"), "node_modules/\ndist/\n.env\n");
   writeFileSync(path.join(repo, "package-lock.json"), "{}");
   git(repo, "add", ".");
   git(repo, "commit", "-m", "initial");
@@ -39,7 +39,7 @@ test("ignored dependencies work offline and exclude credentials and external lin
   writeFileSync(path.join(modules, "fixture.js"), "module.exports = 42");
   const excluded = [".env", ".env.local", ".npmrc", "credentials.json", "private.pem"];
   for (const file of excluded) writeFileSync(path.join(modules, file), "");
-  symlinkSync("../package-lock.json", path.join(modules, "external"));
+  symlinkSync("../../outside", path.join(modules, "external"));
   assert.ok(!existsSync(path.join(cwd, "node_modules")));
   await setupWorktree(repo, cwd, parseSetup('{"copyIgnored":["node_modules"]}')!, DISABLED_SANDBOX_POLICY);
   execFileSync(process.execPath, ["-e", "require('node:assert').equal(require('fixture'),42)"], { cwd, env: {} });
@@ -72,7 +72,7 @@ test("setup retries failures, isolates credentials and permissions, and invalida
 
 test("cleanup retains unpushed, modified, untracked and ignored personal files", async t => {
   const { repo, cwd } = await fixture(t);
-  const cleanup = () => cleanupWorktree(repo, "task", parseSetup('{"cleanup":true}')!);
+  const cleanup = () => cleanupWorktree(repo, "task", parseSetup('{"cleanup":true,"disposableIgnored":["dist"]}')!);
   git(cwd, "commit", "--allow-empty", "-m", "local");
   assert.equal(await cleanup(), false);
   git(cwd, "update-ref", "refs/remotes/origin/task", "HEAD");
@@ -82,6 +82,61 @@ test("cleanup retains unpushed, modified, untracked and ignored personal files",
     rmSync(path.join(cwd, file));
   }
   git(cwd, "restore", "package-lock.json");
+  mkdirSync(path.join(cwd, "dist"));
+  writeFileSync(path.join(cwd, "dist/index.js"), "generated");
   assert.equal(await cleanup(), true);
   assert.ok(!existsSync(cwd));
+});
+
+test("workspace imports use checkout edits and ordinary auth directories survive", async t => {
+  const { repo, cwd } = await fixture(t);
+  for (const root of [repo, cwd]) {
+    mkdirSync(path.join(root, "packages/lib"), { recursive: true });
+    writeFileSync(path.join(root, "packages/lib/index.js"), "module.exports = " + Number(root === cwd));
+  }
+  const modules = path.join(repo, "node_modules");
+  mkdirSync(path.join(modules, "@x"), { recursive: true });
+  symlinkSync("../../packages/lib", path.join(modules, "@x/lib"));
+  mkdirSync(path.join(modules, "pkg/auth"), { recursive: true });
+  for (const file of ["authors.json", "tokens.json"]) writeFileSync(path.join(modules, "pkg/auth", file), "{}");
+  await setupWorktree(repo, cwd, parseSetup('{"copyIgnored":["node_modules"]}')!, DISABLED_SANDBOX_POLICY);
+  execFileSync(process.execPath, ["-e", "require('node:assert').equal(require('@x/lib'),1)"], { cwd, env: {} });
+  for (const file of ["authors.json", "tokens.json"]) assert.ok(existsSync(path.join(cwd, "node_modules/pkg/auth", file)));
+});
+
+test("copy rejects mismatched lockfiles and refuses to certify stale dependencies", async t => {
+  const { repo, cwd } = await fixture(t);
+  mkdirSync(path.join(repo, "node_modules"));
+  const prepare = () => setupWorktree(repo, cwd, parseSetup('{"copyIgnored":["node_modules"]}')!, DISABLED_SANDBOX_POLICY);
+  writeFileSync(path.join(cwd, "package-lock.json"), "new");
+  await assert.rejects(prepare(), /lockfiles differ/);
+  assert.ok(!existsSync(path.join(cwd, "node_modules")));
+  git(cwd, "restore", "package-lock.json");
+  await prepare();
+  for (const root of [repo, cwd]) writeFileSync(path.join(root, "package-lock.json"), "new");
+  await assert.rejects(prepare(), /stale/);
+  rmSync(path.join(cwd, "node_modules"), { recursive: true });
+  writeFileSync(path.join(repo, "node_modules/new.js"), "");
+  await prepare();
+  assert.ok(existsSync(path.join(cwd, "node_modules/new.js")));
+});
+
+test("setup grants the npm package outside system paths on both backends", async () => {
+  const root = "/opt/custom/lib/node_modules/npm";
+  for (const platform of ["darwin", "linux"] as const) {
+    const result = await buildSandboxInvocation("npm", ["ci"], "/checkout",
+      { ...DISABLED_SANDBOX_POLICY, mode: "required" }, {
+        platform, privateTemp: true,
+        resolveExecutable: async name => name === "npm" ? root + "/bin/npm-cli.js" : "/usr/bin/" + name,
+      });
+    assert.ok(result.args.some(arg => arg === root || arg.includes('(subpath "' + root + '")')));
+  }
+});
+
+test("successful setup stderr cannot trigger inferred policy violations", async () => {
+  const result = await executeCommand("sh -c 'echo permission denied >&2'", "", process.cwd(),
+    5000, undefined, undefined, {}, DISABLED_SANDBOX_POLICY, { setup: true });
+  assert.equal(result.code, 0);
+  assert.match(result.stderr, /permission denied/);
+  assert.equal(result.policyViolation, undefined);
 });

@@ -9,7 +9,10 @@ import { config } from "./config.js";
 import { db } from "./db/database.js";
 import { createUnitOfWork } from "./infrastructure/database.js";
 import { decryptSecret } from "./lib/token-crypto.js";
+import { createBackup, verifyBackup } from "./backup.js";
+import { BackupScheduler } from "./application/backup-scheduler.js";
 import { AlertDispatcher } from "./application/alert-dispatcher.js";
+import { AlertReader } from "./application/alert-reader.js";
 import type { AlertChannel } from "./application/alert-service.js";
 import { TelegramChannel } from "./lib/telegram.js";
 import { WebhookDispatcher } from "./lib/webhook.js";
@@ -29,9 +32,10 @@ import { attachmentRoutes } from "./routes/attachments.js";
 import { automationRoutes } from "./routes/automations.js";
 import { activityRoutes } from "./routes/activity.js";
 import { dashboardRoutes } from "./routes/dashboard.js";
-import { expireAgentRuns, runRoutes } from "./routes/runs.js";
+import { expireAgentRuns, resumeWaitingAgentRuns, runRoutes } from "./routes/runs.js";
 import { gateRoutes } from "./routes/gates.js";
 import { findingRoutes } from "./routes/findings.js";
+import { managementRoutes } from "./routes/management.js";
 import { agentLogRoutes } from "./routes/agent-logs.js";
 import { handoffRoutes } from "./routes/handoffs.js";
 import { RateLimiter } from "./lib/rate-limit.js";
@@ -56,6 +60,17 @@ export async function buildApp(options: { startWebhookDispatcher?: boolean; forc
   const alertDispatcher = new AlertDispatcher(createUnitOfWork(db), alertChannel, (ciphertext) => decryptSecret(ciphertext, config.tokenEncryptionKey), {
     logger: { warn: (details, message) => app.log.warn(details, message) },
   });
+  const backupScheduler = new BackupScheduler(createUnitOfWork(db), { directory: config.backupDirectory, keep: config.backupKeep, includeSecrets: config.backupIncludeSecrets }, {
+    verifyArchive: verifyBackup,
+    createArchive: async (outputPath) => {
+      await createBackup({ outputPath, includeSecrets: config.backupIncludeSecrets });
+      await verifyBackup(outputPath);
+    },
+    logger: { info: (details, message) => app.log.info(details, message), warn: (details, message) => app.log.warn(details, message) },
+  });
+  const alertReader = new AlertReader(createUnitOfWork(db), alertChannel, (ciphertext) => decryptSecret(ciphertext, config.tokenEncryptionKey), {
+    logger: { warn: (details, message) => app.log.warn(details, message) },
+  });
   let runReaper: ReturnType<typeof setInterval> | null = null;
   await app.register(cors, { origin: config.corsOrigins });
   await app.register(swagger, {
@@ -73,8 +88,15 @@ export async function buildApp(options: { startWebhookDispatcher?: boolean; forc
   if (!process.env.TEST) {
     app.addHook("onReady", async () => alertDispatcher.start());
     app.addHook("onClose", async () => alertDispatcher.stop());
+    app.addHook("onReady", async () => backupScheduler.start());
+    app.addHook("onClose", async () => backupScheduler.stop());
+    app.addHook("onReady", async () => alertReader.start());
+    app.addHook("onClose", async () => alertReader.stop());
     app.addHook("onReady", async () => {
-      runReaper = setInterval(() => void expireAgentRuns().catch((error) => app.log.warn({ error }, "agent run expiry sweep failed")), 30_000);
+      runReaper = setInterval(() => {
+        void expireAgentRuns().catch((error) => app.log.warn({ error }, "agent run expiry sweep failed"));
+        void resumeWaitingAgentRuns().catch((error) => app.log.warn({ error }, "waiting agent run sweep failed"));
+      }, 30_000);
     });
     app.addHook("onClose", async () => { if (runReaper) clearInterval(runReaper); runReaper = null; });
   }
@@ -117,6 +139,7 @@ export async function buildApp(options: { startWebhookDispatcher?: boolean; forc
   await app.register(runRoutes, { prefix: "/api", forceCycleOptions: { allowedOrigins: config.webhookAllowedOrigins, ...options.forceCycleOptions } });
   await app.register(gateRoutes, { prefix: "/api" });
   await app.register(findingRoutes, { prefix: "/api" });
+  await app.register(managementRoutes, { prefix: "/api" });
   await app.register(agentLogRoutes, { prefix: "/api" });
   await app.register(handoffRoutes, { prefix: "/api" });
   await app.register(deliveryMonitorRoutes, { prefix: "/api/delivery-monitor" });

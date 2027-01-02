@@ -14,7 +14,7 @@ function repositories(overrides: Partial<RepositorySet> = {}): RepositorySet {
     activity: { record: async () => undefined } as never,
     notifications: { notify: async () => undefined } as never,
     webhookDeliveries: { create: async (delivery: unknown) => delivery } as never,
-    reporting: {} as never, runs: { findById: async () => null } as never,
+    reporting: {} as never, runs: { findById: async () => null, listForTask: async () => [] } as never,
     users: { findById: async () => null } as never, updates: {} as never, tokens: {} as never, search: {} as never,
     ...overrides,
   };
@@ -192,7 +192,7 @@ test("tasks can move between any statuses enabled by the project workflow", asyn
   await service.update({ actor: { userId: "owner-1", kind: "HUMAN", role: "ADMIN", tokenScopes: null } }, task.id, { status: "READY_FOR_REVIEW" });
 });
 
-test("agent API clients may hand off published task evidence without a Smithy run", async () => {
+test("pull request fields on the task do not replace an agent's own run at handoff", async () => {
   const task = {
     id: "task-manual-handoff", projectId: "project-1", number: 65, title: "Manual handoff", description: "", definitionOfDone: "",
     status: "IN_PROGRESS", priority: "MEDIUM", type: "FEATURE", assigneeId: "agent-1", creatorId: "owner-1", parentId: null,
@@ -206,8 +206,11 @@ test("agent API clients may hand off published task evidence without a Smithy ru
     tasks: { findById: async () => updated, update: async (_id: string, input: Record<string, unknown>) => { updated = { ...task, ...input }; return updated; } } as never,
   });
   const service = new TaskApplicationService({ run: async (work) => work(set) });
-  const result = await service.update({ actor: { userId: "agent-1", name: "Builder", kind: "AGENT", role: "MEMBER", tokenScopes: null } }, task.id, { status: "READY_FOR_REVIEW" });
-  assert.equal(result.status, "READY_FOR_REVIEW");
+  const supplied = { branch: "agent/manual", pullRequestUrl: task.pullRequestUrl, pullRequestTitle: "Manual handoff", pullRequestState: "OPEN" } as const;
+  for (const fields of [{}, supplied]) await assert.rejects(() => service.update({ actor: { userId: "agent-1", name: "Builder", kind: "AGENT", role: "MEMBER", tokenScopes: null } }, task.id, { status: "READY_FOR_REVIEW", ...fields }), /your own running IMPLEMENTATION or FIX run/);
+  assert.equal(updated.status, "IN_PROGRESS");
+  const moved = await service.update({ actor: { userId: "owner-1", name: "Owner", kind: "HUMAN", role: "MEMBER", tokenScopes: null } }, task.id, { status: "READY_FOR_REVIEW" });
+  assert.equal(moved.status, "READY_FOR_REVIEW");
 });
 
 test("agent handoff without a run still rejects missing publication evidence", async () => {
@@ -233,4 +236,23 @@ test("claim emits a status-changed event with the source status", async () => {
   assert.equal(deliveries[0]?.eventType, "task.status_changed");
   assert.equal(JSON.parse(String(deliveries[0]?.payload)).previousStatus, "TODO");
   assert.equal(JSON.parse(String(deliveries[0]?.payload)).runId, "00000000-0000-4000-8000-000000000063");
+});
+
+test("changing the task PR or branch clears reviews and human merge authorization", async () => {
+  for (const input of [{ branch: "agent/new" }, { pullRequestUrl: "https://github.com/example/repo/pull/2" }]) {
+    const existing = { id: "task-gate", projectId: "project-1", status: "IN_PROGRESS", assigneeId: null, creatorId: "owner-1", branch: "agent/old", pullRequestUrl: "https://github.com/example/repo/pull/1" };
+    let gate: any = { headSha: "a".repeat(40), approvals: [{ reviewerId: "reviewer" }], approvedHeadSha: "a".repeat(40), mergedHeadSha: "a".repeat(40), delivery: { status: "WAITING" } };
+    let invalidated = false;
+    const set = repositories({
+      tasks: { findById: async () => existing, update: async (_id: string, fields: Record<string, unknown>) => ({ ...existing, ...fields }) } as never,
+      gates: { findByTask: async () => gate, invalidateApprovals: async () => { invalidated = true; }, save: async (value: unknown) => { gate = value; return gate; } } as never,
+    });
+    const service = new TaskApplicationService({ run: async (work) => work(set) });
+    await service.update({ actor: { userId: "owner-1", kind: "HUMAN", role: "ADMIN", tokenScopes: null } }, existing.id, input);
+    assert.equal(invalidated, true);
+    assert.deepEqual(gate.approvals, []);
+    assert.equal(gate.approvedHeadSha, null);
+    assert.equal(gate.mergedHeadSha, null);
+    assert.equal(gate.delivery, null);
+  }
 });

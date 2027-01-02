@@ -39,12 +39,12 @@ export function PhaseDeleteModal({
 
   return (
     <div className={`modal-backdrop ${styles.root}`} onMouseDown={(event) => { if (event.target === event.currentTarget && !deleting) onClose(); }}>
-      <form className="delete-project-modal" onSubmit={submit}>
+      <form className="delete-project-modal confirm-dialog" role="dialog" aria-modal="true" aria-labelledby="delete-phase-title" onSubmit={submit}>
         <header>
           <span className="delete-warning-icon"><AlertTriangle /></span>
           <button type="button" className="icon-button" onClick={onClose} disabled={deleting} aria-label="Close"><X /></button>
         </header>
-        <h2>Delete Phase {phase.number}?</h2>
+        <h2 id="delete-phase-title">Delete Phase {phase.number}?</h2>
         <p>{hasTasks
           ? `This phase has ${taskCount} ${taskCount === 1 ? "task" : "tasks"}. Choose what should happen to them before the phase is removed.`
           : "This phase has no tasks and can be deleted safely."}</p>

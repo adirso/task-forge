@@ -12,14 +12,14 @@
 
 .heading h3 {
   margin: 0;
-  font-size: 14px;
+  font-size: calc(14px * var(--text-scale));
   color: #172b4d;
 }
 
 .heading p {
   margin: 0;
   color: #6b778c;
-  font-size: 12px;
+  font-size: calc(12px * var(--text-scale));
   line-height: 1.4;
 }
 
@@ -33,7 +33,7 @@
 .tokenBlock > h4,
 .list h4 {
   margin: 0;
-  font-size: 12px;
+  font-size: calc(12px * var(--text-scale));
   color: #42526e;
 }
 
@@ -48,7 +48,7 @@
   display: grid;
   gap: 7px;
   color: #42526e;
-  font-size: 12px;
+  font-size: calc(12px * var(--text-scale));
   font-weight: 650;
 }
 
@@ -63,7 +63,7 @@
   color: #172b4d;
   outline: 0;
   padding: 0 11px;
-  font-size: 13px;
+  font-size: calc(13px * var(--text-scale));
 }
 
 .form input:focus,
@@ -82,13 +82,13 @@
 
 .issued > strong {
   color: #006644;
-  font-size: 11px;
+  font-size: calc(12px * var(--text-scale));
 }
 
 .issued > p {
   color: #47705f;
   margin: 4px 0 10px;
-  font-size: 9px;
+  font-size: calc(12px * var(--text-scale));
 }
 
 .issued > div {
@@ -103,7 +103,7 @@
   flex: 1;
   min-width: 0;
   padding: 9px;
-  font-size: 9px;
+  font-size: calc(12px * var(--text-scale));
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -118,7 +118,7 @@
   align-items: center;
   gap: 5px;
   padding: 0 10px;
-  font-size: 9px;
+  font-size: calc(12px * var(--text-scale));
   font-weight: 700;
 }
 
@@ -128,7 +128,7 @@
 
 .list h4 {
   margin: 0 0 9px;
-  font-size: 11px;
+  font-size: calc(12px * var(--text-scale));
 }
 
 .item {
@@ -151,12 +151,12 @@
 }
 
 .item strong {
-  font-size: 10px;
+  font-size: calc(12px * var(--text-scale));
 }
 
 .item small {
   color: #7a869a;
-  font-size: 8px;
+  font-size: calc(12px * var(--text-scale));
 }
 
 .itemRevoked {
@@ -201,7 +201,7 @@
 
 .empty {
   color: #8993a4;
-  font-size: 10px;
+  font-size: calc(12px * var(--text-scale));
 }
 
 @media (max-width: 860px) {
@@ -212,4 +212,14 @@
   .form {
     grid-template-columns: 1fr;
   }
+}
+
+@media (max-width: 650px) {
+  .form input, .form select { height: 44px; }
+  .issued button { min-height: 44px; }
+  .list h4, .item strong { font-size: calc(13px * var(--text-scale)); }
+  .item { min-height: 56px; }
+  .item small, .empty { overflow-wrap: anywhere; }
+  .actions > button { width: 44px; height: 44px; }
+  .actions > button svg { width: 16px; }
 }

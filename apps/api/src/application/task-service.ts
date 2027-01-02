@@ -1,27 +1,23 @@
 import { randomUUID } from "node:crypto";
-import { DEFAULT_DEPENDENCY_RESOLUTION_STATUSES, TASK_CLAIM_SOURCE_STATUSES, TASK_CLAIM_TARGET_STATUS, TASK_REVIEW_STATUSES, type AgentRoutingRequest, type TaskStatus } from "@taskforge/contracts";
+import { DEFAULT_AGENT_WORKFLOW, DEFAULT_DEPENDENCY_RESOLUTION_STATUSES, TASK_CLAIM_SOURCE_STATUSES, TASK_CLAIM_TARGET_STATUS, TASK_REVIEW_STATUSES, type AgentRoutingRequest, type TaskStatus } from "@taskforge/contracts";
 import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from "./errors.js";
-import type { ProjectContext, RequestContext, TokenScope } from "./context.js";
-import type { PageRequest, TaskDependencyEntity, TaskEntity, TaskUpdateEntity } from "./models.js";
+import { assertTokenScope, type ProjectContext, type RequestContext } from "./context.js";
+import type { PageRequest, ProjectEntity, TaskDependencyEntity, TaskEntity, TaskUpdateEntity } from "./models.js";
 import type { RepositorySet, UnitOfWork } from "./repositories.js";
 import type { TaskCreateInput, TaskFilters, TaskService, TaskUpdateInput } from "./services.js";
 import { AutomationEngine, AutomationFailureError } from "./automation-service.js";
+import { acceptsTask, byWorkload, normalizeRepository } from "./agent-eligibility.js";
 import { decideFixEscalation, recordFixEscalation } from "./fix-escalation.js";
 import { createFixRun } from "./run-service.js";
-import { assertVisualProofForTask, withVisualProofRequest } from "./visual-proof.js";
-import { enqueueTaskStatusWebhook } from "./transition-effects.js";
+import { assertHandoffProof, assertVisualProofForTask, withVisualProofRequest } from "./visual-proof.js";
+import { managedHandOverRole, recordHandOver } from "./managed-hand-over.js";
+import { revokeMergeOnCancellation } from "./merge-authorization.js";
+import { enqueueTaskAssignedWebhook, enqueueTaskStatusWebhook } from "./transition-effects.js";
 
 export class TaskApplicationService implements TaskService {
   constructor(private readonly unitOfWork: UnitOfWork, private readonly now: () => string = () => new Date().toISOString(), private readonly newId: () => string = randomUUID, private readonly automationEngine = new AutomationEngine()) {}
 
   async list(context: ProjectContext, filters: TaskFilters | undefined, page: PageRequest) { return this.unitOfWork.run(async (repositories) => { await this.assertProjectAccess(repositories, context); return repositories.tasks.listByProject(context.projectId, filters, page); }); }
-
-  private assertScope(context: RequestContext, scope: TokenScope) {
-    const { tokenScopes } = context.actor;
-    if (tokenScopes !== null && tokenScopes !== undefined && !tokenScopes.includes(scope)) {
-      throw new ForbiddenError(`This token does not have the '${scope}' permission. Required to perform this action.`);
-    }
-  }
 
   private BRANCH_FIELDS = new Set(["branch", "pullRequestUrl", "pullRequestTitle", "pullRequestState"] as const);
   private META_FIELDS = new Set(["title", "description", "definitionOfDone", "priority", "type", "assigneeId", "parentId", "dueDate", "estimatePoints", "phaseId", "tags", "dependencyIds"] as const);
@@ -31,7 +27,7 @@ export class TaskApplicationService implements TaskService {
 
   async create(context: ProjectContext, input: TaskCreateInput) {
     return this.unitOfWork.run(async (repositories) => {
-      this.assertScope(context, "task:create");
+      assertTokenScope(context, "task:create");
       const project = await this.assertProjectAccess(repositories, context);
       const phaseId = input.phaseId === undefined ? (await repositories.phases.findActive(context.projectId))?.id ?? null : input.phaseId;
       const normalized = { ...input, description: input.description ?? "", definitionOfDone: input.definitionOfDone ?? "", status: input.status ?? project.defaultStatus, priority: input.priority ?? "MEDIUM", type: input.type ?? "FEATURE", assigneeId: input.assigneeId ?? null, parentId: input.parentId ?? null, branch: input.branch ?? null, dueDate: input.dueDate ?? null, estimatePoints: input.estimatePoints ?? null, phaseId, pullRequestUrl: input.pullRequestUrl ?? null, pullRequestTitle: input.pullRequestTitle ?? null, pullRequestState: input.pullRequestState ?? null };
@@ -46,7 +42,7 @@ export class TaskApplicationService implements TaskService {
       await repositories.activity.record({ projectId: task.projectId, taskId: task.id, actorId: context.actor.userId, action: "task.created", metadata: { title: task.title } });
       if (task.assigneeId && task.assigneeId !== context.actor.userId) await this.notify(repositories, task.assigneeId, task, context, "TASK_ASSIGNED", "Task assigned to you");
       const automated = await this.automationEngine.apply(repositories, context, null, task, "TASK_CREATED");
-      if (automated.assigneeId && automated.assigneeId !== context.actor.userId) await this.enqueueAssignmentWebhook(repositories, automated, context);
+      if (automated.assigneeId && automated.assigneeId !== context.actor.userId) await enqueueTaskAssignedWebhook(repositories, automated, context, this.newId, this.now);
       return repositories.tasks.findById ? await repositories.tasks.findById(automated.id) ?? automated : automated;
     }, (error) => this.persistAutomationFailure(error));
   }
@@ -57,9 +53,9 @@ export class TaskApplicationService implements TaskService {
       await this.assertProjectAccess(repositories, context, existing.projectId);
       // Check field-level scopes when token has an explicit scope list
       const hasField = (keys: ReadonlySet<string>) => Object.keys(input).some((k) => keys.has(k));
-      if ("status" in input) this.assertScope(context, "task:update:status");
-      if (hasField(this.BRANCH_FIELDS)) this.assertScope(context, "task:update:branch");
-      if (hasField(this.META_FIELDS)) this.assertScope(context, "task:update:meta");
+      if ("status" in input) assertTokenScope(context, "task:update:status");
+      if (hasField(this.BRANCH_FIELDS)) assertTokenScope(context, "task:update:branch");
+      if (hasField(this.META_FIELDS)) assertTokenScope(context, "task:update:meta");
       if (input.status) {
         const project = await repositories.projects.findById(existing.projectId);
         if (!project) throw new NotFoundError("Project");
@@ -69,24 +65,18 @@ export class TaskApplicationService implements TaskService {
           const blockers = (await repositories.dependencies.listForTask(existing.id)).filter((dependency) => !resolutionStatuses.includes(dependency.status as (typeof resolutionStatuses)[number]));
           if (blockers.length) throw new ValidationError(`Task is blocked by incomplete dependencies: ${blockers.map((dependency) => `${dependency.projectKey}-${dependency.number} (${dependency.status})`).join(", ")}`);
         }
-        const reviewHandoff = project.agentWorkflow?.reviewHandoff ?? "READY_FOR_REVIEW";
-        if (input.status === reviewHandoff && context.actor.kind === "AGENT") {
-          if (input.runId) {
-            const handoff = await repositories.handoffs.findByRun(input.runId);
-            if (!handoff || handoff.taskId !== existing.id || handoff.status !== "PUBLISHED" || !handoff.branch || !handoff.headSha || !handoff.branchPublished || !handoff.pullRequestUrl || !handoff.pullRequestState) throw new ValidationError("Review handoff requires published branch, head SHA, and pull request evidence");
-          } else {
-            // Non-Smithy API clients may hand off an already-published task without a run.
-            // Require the durable task fields so an agent cannot bypass publication checks.
-            const branch = input.branch ?? existing.branch;
-            const pullRequestUrl = input.pullRequestUrl ?? existing.pullRequestUrl;
-            const pullRequestState = input.pullRequestState ?? existing.pullRequestState;
-            if (!branch || !pullRequestUrl || !pullRequestState) throw new ValidationError("Review handoff requires published branch, head SHA, and pull request evidence");
-          }
-        }
+        if (context.actor.kind === "AGENT") await this.assertAgentHandoff(repositories, context, project, existing, input);
       }
       await this.validateRelations(repositories, existing.projectId, taskId, input, existing.assigneeId);
       const { tags, dependencyIds, runId, ...fields } = input;
       const now = this.now();
+      if ((input.pullRequestUrl !== undefined && input.pullRequestUrl !== existing.pullRequestUrl) || (input.branch !== undefined && input.branch !== existing.branch)) {
+        const gate = await repositories.gates?.findByTask(taskId);
+        if (gate) {
+          await repositories.gates.invalidateApprovals(taskId);
+          await repositories.gates.save({ ...gate, approvals: [], approvedHeadSha: null, approvedById: null, approvedAt: null, mergedHeadSha: null, mergedById: null, mergedAt: null, delivery: null, updatedAt: now });
+        }
+      }
       const task = Object.keys(fields).length ? await repositories.tasks.update(taskId, fields) : existing;
       if (!Object.keys(fields).length) await repositories.tasks.update(taskId, { updatedAt: now });
       await this.replaceMetadata(repositories, { ...task, updatedAt: now }, tags, dependencyIds, now);
@@ -96,6 +86,7 @@ export class TaskApplicationService implements TaskService {
       const reviewStatuses = new Set<TaskStatus>(TASK_REVIEW_STATUSES);
       if (input.status && reviewStatuses.has(input.status) && !reviewStatuses.has(existing.status) && existing.creatorId !== context.actor.userId) await this.notify(repositories, existing.creatorId, { ...existing, ...task, title: input.title ?? existing.title }, context, "REVIEW_REQUESTED", "Review requested");
       const automated = await this.automationEngine.apply(repositories, context, existing, { ...task, updatedAt: now }, "TASK_UPDATED");
+      await revokeMergeOnCancellation(repositories, context, existing, automated, now);
       if (automated.status !== existing.status) {
         const approvedStatus = (await repositories.projects.findById(existing.projectId))?.agentWorkflow?.approved ?? "APPROVED";
         if (automated.status === approvedStatus) await assertVisualProofForTask(repositories, taskId);
@@ -106,7 +97,11 @@ export class TaskApplicationService implements TaskService {
         await enqueueTaskStatusWebhook(repositories, escalated.task, existing.status, context, escalated.runId, this.newId, this.now);
         return await repositories.tasks.findById(automated.id) ?? escalated.task;
       }
-      if (assigneeChanged && input.assigneeId && input.assigneeId !== context.actor.userId) await this.enqueueAssignmentWebhook(repositories, { ...task, assigneeId: input.assigneeId }, context);
+      const reassigned = automated.assigneeId !== existing.assigneeId;
+      const managedRole = automated.status !== existing.status || reassigned ? await managedHandOverRole(repositories, await repositories.projects.findById(existing.projectId), automated) : null;
+      if (managedRole && !reassigned) return await repositories.tasks.findById(automated.id) ?? automated;
+      if (managedRole && automated.assigneeId !== context.actor.userId) await recordHandOver(repositories, automated, managedRole, this.now());
+      if (assigneeChanged && input.assigneeId && input.assigneeId !== context.actor.userId) await enqueueTaskAssignedWebhook(repositories, { ...task, assigneeId: input.assigneeId }, context, this.newId, this.now);
       if (automated.status !== existing.status && automated.assigneeId !== context.actor.userId) await enqueueTaskStatusWebhook(repositories, automated, existing.status, context, runId ?? null, this.newId, this.now);
       return repositories.tasks.findById ? await repositories.tasks.findById(automated.id) ?? automated : automated;
     }, (error) => this.persistAutomationFailure(error)), this.now, this.newId);
@@ -114,11 +109,12 @@ export class TaskApplicationService implements TaskService {
 
   async claimTask(context: ProjectContext, options?: { phaseId?: string | null; priority?: string; runId?: string | null }) {
     return this.unitOfWork.run(async (repositories) => {
-      this.assertScope(context, "task:claim");
+      assertTokenScope(context, "task:claim");
       const project = await this.assertProjectAccess(repositories, context);
       if (options?.runId && !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(options.runId)) throw new ValidationError("runId must be a valid UUID");
       const run = options?.runId ? await repositories.runs.findById(options.runId) : null;
       if (options?.runId && (!run || run.projectId !== context.projectId)) throw new ValidationError("runId must reference a run in this project");
+      if (run?.kind === "PLAN") throw new ValidationError("Planning runs cannot claim implementation tasks");
       if (run && !["PENDING", "FAILED"].includes(run.status)) throw new ValidationError("runId must reference a pending or retryable run");
       if (!project.availableStatuses.includes(TASK_CLAIM_TARGET_STATUS)) {
         throw new ValidationError(`Task claiming requires ${TASK_CLAIM_TARGET_STATUS} to be enabled as the claim target. Enable it in project settings before claiming tasks.`);
@@ -149,7 +145,7 @@ export class TaskApplicationService implements TaskService {
         if (!duplicate) {
           await repositories.activity.record({ projectId: project.id, taskId, actorId: context.actor.userId, action: "task.routing_overridden", metadata: { selectedAgentId: agent.id } });
           await this.notify(repositories, agent.id, task, context, "TASK_ASSIGNED", "Task routed to you");
-          await this.enqueueAssignmentWebhook(repositories, task, context);
+          await enqueueTaskAssignedWebhook(repositories, task, context, this.newId, this.now);
         }
         return { task, selectedAgentId: agent.id, override: true, duplicate };
       }
@@ -167,15 +163,8 @@ export class TaskApplicationService implements TaskService {
       const members = projectAgents.filter((member) => member.capabilityProfile);
       const counts = await repositories.tasks.activeAssignmentCounts(members.map((member) => member.id));
       const requiredSkills = input.requiredSkills ?? [];
-      const candidates = members.filter((member) => {
-        const profile = member.capabilityProfile!;
-        const allowedRepositories = profile.repositories.map(normalizeRepository);
-        return profile.availability === "AVAILABLE" && profile.health === "HEALTHY"
-          && profile.taskTypes.includes(existing.type)
-          && (allowedRepositories.includes("*") || allowedRepositories.includes(repository))
-          && requiredSkills.every((skill) => profile.skills.includes(skill))
-          && (counts.get(member.id) ?? 0) < profile.maxConcurrency;
-      }).sort((left, right) => (counts.get(left.id) ?? 0) - (counts.get(right.id) ?? 0) || stableCompare(left.name, right.name) || stableCompare(left.id, right.id));
+      const now = this.now();
+      const candidates = members.filter((member) => acceptsTask(member, existing, repository, requiredSkills, counts.get(member.id) ?? 0, now)).sort(byWorkload(counts));
       if (!candidates.length) throw new ValidationError(`No available agent matches repository ${repository}, task type ${existing.type}, required skills [${requiredSkills.join(", ") || "none"}], and remaining capacity. Update an agent capability profile or use an operator override.${invalidProfileCount ? ` ${invalidProfileCount} stored agent profile${invalidProfileCount === 1 ? " is" : "s are"} invalid and must be saved again by an administrator.` : ""}`);
 
       for (const candidate of candidates) {
@@ -191,7 +180,7 @@ export class TaskApplicationService implements TaskService {
         if (!duplicate) {
           await repositories.activity.record({ projectId: project.id, taskId, actorId: context.actor.userId, action: "task.auto_routed", metadata: { selectedAgentId: candidate.id, candidateCount: candidates.length, requiredSkills, repository, workload: counts.get(candidate.id) ?? 0, maxConcurrency: candidate.capabilityProfile!.maxConcurrency, policy: "workload,name,id" } });
           await this.notify(repositories, candidate.id, task, context, "TASK_ASSIGNED", "Task routed to you");
-          await this.enqueueAssignmentWebhook(repositories, task, context);
+          await enqueueTaskAssignedWebhook(repositories, task, context, this.newId, this.now);
         }
         return { task, selectedAgentId: candidate.id, override: false, duplicate };
       }
@@ -201,7 +190,7 @@ export class TaskApplicationService implements TaskService {
 
   async delete(context: RequestContext, taskId: string) {
     return this.unitOfWork.run(async (repositories) => {
-      this.assertScope(context, "task:delete");
+      assertTokenScope(context, "task:delete");
       const task = await this.requireTask(repositories, taskId);
       await this.assertProjectAccess(repositories, context, task.projectId);
       await repositories.tasks.delete(taskId);
@@ -210,7 +199,7 @@ export class TaskApplicationService implements TaskService {
 
   async addUpdate(context: RequestContext, taskId: string, body: string): Promise<TaskUpdateEntity> {
     return this.unitOfWork.run(async (repositories) => {
-      this.assertScope(context, "task:update:notes");
+      assertTokenScope(context, "task:update:notes");
       const task = await this.requireTask(repositories, taskId);
       await this.assertProjectAccess(repositories, context, task.projectId);
       const now = this.now();
@@ -244,6 +233,28 @@ export class TaskApplicationService implements TaskService {
     if (!availableStatuses.includes(status)) throw new ValidationError(`Status ${status} is not available in this project`);
   }
 
+  /** An agent handing work to review, or a fix to re-review, must prove it with its own running run. */
+  private async assertAgentHandoff(repositories: RepositorySet, context: RequestContext, project: ProjectEntity, existing: TaskEntity, input: TaskUpdateInput) {
+    const { reviewHandoff, reviewStart, reReview } = project.agentWorkflow ?? DEFAULT_AGENT_WORKFLOW;
+    if (input.status !== reviewHandoff && input.status !== reReview) return;
+    // Reviewers repeat the current status to start a re-review, and may start a review in a status that doubles as the re-review one.
+    if (input.status === existing.status || (input.status === reviewStart && existing.status === reviewHandoff)) return;
+    // Only the requesting run's evidence counts, so never fall back to another run of the same agent.
+    const boundRunId = context.actor.credentialRunId;
+    if (boundRunId && input.runId && input.runId.toLowerCase() !== boundRunId) throw new ValidationError(`Review handoff names run ${input.runId}, but this credential belongs to run ${boundRunId}. Use the credential's own runId, or leave it out.`);
+    const requestedRunId = boundRunId ?? input.runId?.toLowerCase();
+    const candidates = (await repositories.runs.listForTask(existing.id)).filter((item) => item.status === "RUNNING" && item.leaseOwner === context.actor.userId && ["IMPLEMENTATION", "FIX"].includes(item.kind) && (!requestedRunId || item.id === requestedRunId));
+    if (candidates.length > 1) throw new ValidationError(`Review handoff requires a runId because you have ${candidates.length} running runs on this task: ${candidates.map((item) => `${item.id} (${item.kind})`).join(", ")}. Send the runId of the run that did this work.`);
+    const run = candidates[0];
+    const required = "Review handoff requires published branch, head SHA, and pull request evidence";
+    if (!run) throw new ValidationError(`${required} from your own running IMPLEMENTATION or FIX run on this task. Create one with POST /api/tasks/${existing.id}/runs, claim it with POST /api/runs/:id/claim, and save a PUBLISHED handoff first.`);
+    const handoff = await repositories.handoffs.findByRun(run.id);
+    if (!handoff || handoff.status !== "PUBLISHED" || !handoff.branch || !handoff.headSha || !handoff.branchPublished || !handoff.pullRequestUrl || !handoff.pullRequestState) throw new ValidationError(`${required}. Save a PUBLISHED handoff with PUT /api/runs/${run.id}/handoff first.`);
+    const shown = { ...existing, ...input };
+    if (shown.branch !== handoff.branch || shown.pullRequestUrl !== handoff.pullRequestUrl || !shown.pullRequestTitle?.trim() || !shown.pullRequestState) throw new ValidationError(`Review handoff requires the task to show the branch and pull request URL, title, and state from the run's handoff. Save it again with PUT /api/runs/${run.id}/handoff, and do not change those fields in this request.`);
+    await assertHandoffProof(repositories, run.id, handoff.headSha);
+  }
+
   private async requireTask(repositories: RepositorySet, taskId: string) { const task = await repositories.tasks.findById(taskId); if (!task) throw new NotFoundError("Task"); return task; }
 
   private async validateRelations(repositories: RepositorySet, projectId: string, taskId: string | null, input: Partial<TaskCreateInput & TaskUpdateInput>, currentAssigneeId: string | null = null) {
@@ -272,6 +283,8 @@ export class TaskApplicationService implements TaskService {
     const fixStatus = workflow?.fixNeeded ?? "FIX_NEEDED";
     // A workflow that reuses its implementation statuses for fixes cannot tell the two apart here.
     if (task.status !== fixStatus || fixStatus === workflow?.implementationQueue || fixStatus === workflow?.implementationStart) return null;
+    // The manager upgrades the model once it has given the fix to the implementer; the reviewer may still be assigned here.
+    if (!project.escalationPolicy.agentId && await managedHandOverRole(repositories, project, task)) return null;
     // Normal routing never webhooks the actor, so a model-only policy has no run to upgrade.
     if (!project.escalationPolicy.agentId && task.assigneeId === context.actor.userId) return null;
     const escalation = await decideFixEscalation(repositories, project, task, await repositories.tasks.countStatusEntries(task.id, task.status), operatorChoseAssignee);
@@ -292,30 +305,6 @@ export class TaskApplicationService implements TaskService {
     await this.unitOfWork.run(async (repositories) => {
       await repositories.activity.record(error.auditEvent);
     }).catch(() => undefined);
-  }
-
-  private async enqueueAssignmentWebhook(repositories: RepositorySet, task: TaskEntity, context: RequestContext) {
-    if (!task.assigneeId) return;
-    const assignee = await repositories.users.findById(task.assigneeId);
-    if (!assignee || assignee.kind !== "AGENT" || !assignee.webhookUrl) return;
-    const project = await repositories.projects.findById(task.projectId);
-    const id = this.newId();
-    const timestamp = this.now();
-    const payload = {
-      id,
-      event: "task.assigned",
-      task: {
-        id: task.id, number: task.number, title: task.title,
-        description: task.description, definitionOfDone: task.definitionOfDone,
-        status: task.status, priority: task.priority, type: task.type,
-        branch: task.branch, projectId: task.projectId,
-        projectKey: project?.key, projectName: project?.name,
-        assigneeId: task.assigneeId,
-      },
-      assignedBy: { id: context.actor.userId, name: context.actor.name },
-      timestamp,
-    };
-    await repositories.webhookDeliveries.create({ id, agentId: assignee.id, taskId: task.id, eventType: "task.assigned", payload: JSON.stringify(payload), status: "PENDING", attemptCount: 0, nextAttemptAt: timestamp, lockedUntil: null, lastAttemptAt: null, deliveredAt: null, failedAt: null, lastError: null, httpStatus: null, createdAt: timestamp, updatedAt: timestamp });
   }
 
   private async enqueueUpdateWebhook(repositories: RepositorySet, task: TaskEntity, update: TaskUpdateEntity, context: RequestContext) {
@@ -342,20 +331,4 @@ export class TaskApplicationService implements TaskService {
     await repositories.webhookDeliveries.create({ id, agentId: assignee.id, taskId: task.id, eventType: "task.update_added", payload: JSON.stringify(payload), status: "PENDING", attemptCount: 0, nextAttemptAt: update.createdAt, lockedUntil: null, lastAttemptAt: null, deliveredAt: null, failedAt: null, lastError: null, httpStatus: null, createdAt: update.createdAt, updatedAt: update.createdAt });
   }
 
-}
-
-function normalizeRepository(value: string): string | null {
-  const normalized = value.trim().toLowerCase();
-  if (normalized === "*") return "*";
-  const ssh = normalized.match(/^git@([^:]+):(.+)$/);
-  const withoutProtocol = ssh ? `${ssh[1]}/${ssh[2]}` : normalized.replace(/^[a-z][a-z0-9+.-]*:\/\//, "");
-  const withoutCredentials = withoutProtocol.replace(/^[^/@]+@/, "");
-  const result = withoutCredentials.replace(/[?#].*$/, "").replace(/\/+$/, "").replace(/\.git$/, "");
-  return result.includes("/") ? result : null;
-}
-
-function stableCompare(left: string, right: string) {
-  const first = left.toLowerCase();
-  const second = right.toLowerCase();
-  return first < second ? -1 : first > second ? 1 : 0;
 }
