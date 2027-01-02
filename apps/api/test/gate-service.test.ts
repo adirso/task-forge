@@ -14,7 +14,7 @@ function setup(reviewPolicy = project.reviewPolicy) {
     findByTask: async () => gate,
     invalidateApprovals: async () => { if (gate) gate.approvals = []; },
     save: async (input: any) => { gate = input; return input; },
-    approve: async (_id: string, headSha: string, actorId: string, approvalPolicy: { requiredReviewerCount: number; excludedReviewerId: string | null; allowedReviewerIds: string[] }, now: string) => { if (!gate || gate.headSha !== headSha) return null; const approvals = gate.approvals.some((item: any) => item.reviewerId === actorId) ? gate.approvals : [...gate.approvals, { reviewerId: actorId, approvedAt: now }]; const eligible = approvals.filter((item: any) => (!approvalPolicy.excludedReviewerId || item.reviewerId !== approvalPolicy.excludedReviewerId) && (!approvalPolicy.allowedReviewerIds.length || approvalPolicy.allowedReviewerIds.includes(item.reviewerId))); gate = { ...gate, approvals, approvedHeadSha: eligible.length >= approvalPolicy.requiredReviewerCount ? headSha : null, approvedById: eligible.length >= approvalPolicy.requiredReviewerCount ? actorId : null, approvedAt: eligible.length >= approvalPolicy.requiredReviewerCount ? now : null }; return gate; },
+    approve: async (_id: string, headSha: string, actorId: string, approvalPolicy: { requiredReviewerCount: number; excludedReviewerId: string | null; allowedReviewerIds: string[]; provider?: string | null }, now: string) => { if (!gate || gate.headSha !== headSha) return null; const approvals = gate.approvals.some((item: any) => item.reviewerId === actorId) ? gate.approvals : [...gate.approvals, { reviewerId: actorId, approvedAt: now, provider: approvalPolicy.provider }]; const eligible = approvals.filter((item: any) => (!approvalPolicy.excludedReviewerId || item.reviewerId !== approvalPolicy.excludedReviewerId) && (!approvalPolicy.allowedReviewerIds.length || approvalPolicy.allowedReviewerIds.includes(item.reviewerId))); gate = { ...gate, approvals, approvedHeadSha: eligible.length >= approvalPolicy.requiredReviewerCount ? headSha : null, approvedById: eligible.length >= approvalPolicy.requiredReviewerCount ? actorId : null, approvedAt: eligible.length >= approvalPolicy.requiredReviewerCount ? now : null }; return gate; },
     merge: async (_id: string, headSha: string, actorId: string, now: string) => { if (!gate || gate.headSha !== headSha || gate.approvedHeadSha !== headSha) return null; gate = { ...gate, mergedHeadSha: headSha, mergedById: actorId, mergedAt: now }; return gate; },
   } } as unknown as RepositorySet;
   return { updates, set, findings, artifacts, taskRecord, service: new TaskGateApplicationService({ run: async (work) => work(set) }, () => "2026-08-24T12:00:00.000Z") };
@@ -206,4 +206,41 @@ test("wrong PR base reports the expected target once across sweeps", async () =>
   for (let i = 0; i < 2; i++) await service.record(human, task.id, { ...evidence, baseRef: "release" });
   assert.equal(updates.length, 1);
   assert.match(updates[0].body, /Retarget the pull request to main/);
+});
+
+test("strict provider checks reject missing and matching labels and recheck approvals before merge", async () => {
+  const policy = { ...project.reviewPolicy, differentProvider: "require" };
+  const { service, set, updates } = setup(policy);
+  const headSha = "a".repeat(40);
+  const author = { id: "run-1", executedById: "implementer-1", provider: "North", model: "one" };
+  const review = { kind: "REVIEW", status: "RUNNING", leaseOwner: codex.actor.userId, provider: "", model: "two" };
+  set.runs.findById = async () => author as never;
+  set.runs.listForTask = async () => [review as never];
+  await service.record(human, task.id, { headSha, requiredChecks: ["CI"], checks: [{ name: "CI", status: "PASS", headSha }] });
+  await assert.rejects(service.approve(codex, task.id, headSha), /not recorded/);
+  review.provider = " north ";
+  await assert.rejects(service.approve(codex, task.id, headSha), /different provider/);
+  policy.differentProvider = "prefer";
+  await service.approve(codex, task.id, headSha);
+  assert.match(updates[0].body, /fallback/);
+  policy.differentProvider = "require";
+  review.provider = "South";
+  await assert.rejects(service.merge(human, task.id, headSha), /eligible/);
+  await set.gates.invalidateApprovals(task.id);
+  await service.approve(codex, task.id, headSha);
+  assert.equal((await service.merge(human, task.id, headSha)).mergedHeadSha, headSha);
+});
+
+test("review routing prefers different providers and never falls back to an author", async () => {
+  const { chooseReviewer } = await import("../src/application/review-provider.js");
+  const { set } = setup();
+  set.runs.latestProvider = async (_, id) => id === "other" ? "South" : "North";
+  const policy = { ...project.reviewPolicy, differentProvider: "prefer" as const };
+  const runs = [{ kind: "FIX", executedById: "author", provider: "North" } as never];
+  const pick = (ids: string[], mode: "prefer" | "require" = "prefer") =>
+    chooseReviewer(set, project.id, { ...policy, differentProvider: mode }, runs, ids);
+  assert.deepEqual(await pick(["author", "same", "other"]), { id: "other", fallback: false });
+  assert.deepEqual(await pick(["author", "same"]), { id: "same", fallback: true });
+  assert.equal(await pick(["same"], "require"), null);
+  assert.equal(await pick(["author"]), null);
 });

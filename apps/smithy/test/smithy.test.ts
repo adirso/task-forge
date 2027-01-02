@@ -1309,7 +1309,7 @@ async function runFix(config: object, claimedRun: object, modelEndpoint: () => u
 test("runner uses the command an operator configured for the requested model", async () => {
   const result = await runFix({ model: "cheap", models: { strong: "claude --strong -p {prompt}" } }, { requestedModel: "strong" });
   assert.deepEqual(result.commands, ["claude --strong -p {prompt}"]);
-  assert.deepEqual(result.reported, { model: "strong", controlVersion: 4 });
+  assert.deepEqual(result.reported, { provider: "claude", model: "strong", controlVersion: 4 });
   assert.equal(result.usage?.model, "strong");
   assert.equal(result.completed?.status, "SUCCEEDED");
 });
@@ -1318,18 +1318,18 @@ test("runner falls back to its default command when the requested model is not c
   for (const requestedModel of ["missing", "toString", "cheap"]) {
     const result = await runFix({ model: "cheap", models: { strong: "claude --strong -p {prompt}" } }, { requestedModel });
     assert.deepEqual(result.commands, ["claude -p {prompt}"], requestedModel);
-    assert.deepEqual(result.reported, { model: "cheap", controlVersion: 4 }, requestedModel);
+    assert.deepEqual(result.reported, { provider: "claude", model: "cheap", controlVersion: 4 }, requestedModel);
     assert.equal(result.usage?.model, "cheap");
   }
   const unlabelled = await runFix({}, { requestedModel: "missing" });
-  assert.deepEqual(unlabelled.reported, { model: null, controlVersion: 4 });
+  assert.deepEqual(unlabelled.reported, { provider: "claude", model: null, controlVersion: 4 });
 });
 
 test("runner without a requested model keeps its command and tolerates an API without model reporting", async () => {
   const result = await runFix({ model: "cheap" }, {}, () => { throw new Error("TaskForge API returned HTTP 404"); });
   assert.deepEqual(result.commands, ["claude -p {prompt}"]);
   assert.equal(result.completed?.status, "SUCCEEDED");
-  assert.equal((await runFix({}, {})).reported, undefined);
+  assert.deepEqual((await runFix({}, {})).reported, { provider: "claude", model: null, controlVersion: 4 });
 });
 
 test("provider model commands are validated and survive reconfiguration", async () => {

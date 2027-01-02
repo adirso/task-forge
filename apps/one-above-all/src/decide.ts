@@ -76,6 +76,7 @@ export function decide(snapshot: ManagementSnapshot, unavailableSince: ReadonlyM
     if (starting && (implementerAway || task.blockedBy.length || active - Number(task.active) >= policy.maxActiveTasks)) continue;
     // An unclaimed run is offered again, which does not use another one.
     if (task.runCount >= task.runLimit && run?.status !== "PENDING") { add("REQUEST_RUNS"); continue; }
+    if (next.holdReason) { hold(next.holdReason); continue; }
     if (waitFor(next.agentId)) {
       // One alert is enough for the whole queue.
       if (starting) implementerAway = true;

@@ -41,6 +41,7 @@ export const agentWorkflowSchema = z.object({
 export const projectMergeTargetSchema = z.enum(["main", "phase"]);
 export type ProjectMergeTarget = z.infer<typeof projectMergeTargetSchema>;
 export const projectReviewPolicySchema = z.object({
+  differentProvider: z.enum(["off", "prefer", "require"]).optional(),
   requireIndependentReview: z.boolean(),
   requiredReviewerCount: z.number().int().min(1).max(10),
   allowedReviewerAgentIds: z.array(z.string().uuid()).max(50)
@@ -52,6 +53,7 @@ export const projectReviewPolicySchema = z.object({
 });
 export type ProjectReviewPolicy = z.infer<typeof projectReviewPolicySchema>;
 export const DEFAULT_PROJECT_REVIEW_POLICY: ProjectReviewPolicy = {
+  differentProvider: "off",
   requireIndependentReview: true,
   requiredReviewerCount: 1,
   allowedReviewerAgentIds: [],
@@ -90,7 +92,7 @@ export type RunLimitDecision = z.infer<typeof runLimitDecisionSchema>;
 export type TaskManagementAction = z.infer<typeof taskManagementActionSchema>;
 export type ManagementRole = "IMPLEMENTER" | "REVIEWER";
 /** The hand-over a task is waiting for, already resolved to an agent. */
-export interface ManagementStep { role: ManagementRole; kind: "IMPLEMENTATION" | "REVIEW" | "FIX" | "RE_REVIEW"; agentId: string }
+export interface ManagementStep { holdReason?: string; role: ManagementRole; kind: "IMPLEMENTATION" | "REVIEW" | "FIX" | "RE_REVIEW"; agentId: string }
 export interface ManagementDispatch { role: ManagementRole; agentId: string; dispatchedAt: string }
 /** Why a task needs more agent runs than its limit allows. */
 export interface RunLimitRequest { runCount: number; runLimit: number; fixRounds: number; nextKind: ManagementStep["kind"]; findings: string[] }
@@ -149,6 +151,7 @@ export interface ManagementStatus {
   holds: Array<{ taskId: string; hold: ManagementHold }>;
 }
 export const agentRunModelSchema = z.object({
+  provider: z.string().trim().min(1).max(120).optional(),
   model: z.string().trim().min(1).max(120).nullable(),
   controlVersion: z.number().int().nonnegative(),
 });

@@ -90,6 +90,7 @@ export interface AgentRunEntity {
   /** Model label the runner was asked to use; null keeps the runner's default. */
   requestedModel?: string | null;
   /** Model label the runner reported it is using. */
+  provider?: string | null;
   model?: string | null;
   escalationStatus?: AgentRunEscalationStatus | null;
   escalationReason?: string | null;
@@ -197,7 +198,7 @@ export interface TaskGateEntity {
   checks: Array<{ name: string; status: GateCheckStatus; headSha: string; detailsUrl?: string | null }>;
   implementationRunId: string | null;
   implementationAgentId: string | null;
-  approvals: Array<{ reviewerId: string; approvedAt: string }>;
+  approvals: Array<{ provider?: string | null; reviewerId: string; approvedAt: string }>;
   approvedHeadSha: string | null;
   approvedById: string | null;
   approvedAt: string | null;

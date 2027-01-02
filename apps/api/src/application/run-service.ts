@@ -154,7 +154,7 @@ export class AgentRunApplicationService {
   async heartbeat(context: RequestContext, runId: string, controlVersion: number, leaseMs = 60_000) { return this.unitOfWork.run(async (r) => { await r.runs.expire(this.now()); const run = await r.runs.findById(runId); if (!run) throw new NotFoundError("Agent run"); await this.authorize(r, context, run.projectId); const now = this.now(); const ok = await r.runs.heartbeat(runId, context.actor.userId, controlVersion, now, new Date(Date.parse(now) + Math.max(5_000, Math.min(15 * 60_000, leaseMs))).toISOString()); if (!ok) { const current = await r.runs.findById(runId); if (current && (current.controlVersion !== controlVersion || current.controlState !== "ACTIVE")) throw new ConflictError("Agent run control decision superseded this worker"); throw new ValidationError("Agent run lease is stale"); } return r.runs.findById(runId); }); }
 
   /** The lease owner reports which model it is running; a different model than requested is a visible fallback. */
-  async recordModel(context: RequestContext, runId: string, input: { model: string | null; controlVersion: number }) {
+  async recordModel(context: RequestContext, runId: string, input: { provider?: string; model: string | null; controlVersion: number }) {
     return this.unitOfWork.run(async (r) => {
       const run = await r.runs.findById(runId);
       if (!run) throw new NotFoundError("Agent run");
@@ -165,7 +165,7 @@ export class AgentRunApplicationService {
       const missed = run.escalationStatus === "ESCALATED" && run.requestedModel && model !== run.requestedModel
         ? `Requested model ${run.requestedModel} is not available on the runner, so ${model ?? "its default model"} was used.`
         : null;
-      const ok = await r.runs.recordModel(runId, context.actor.userId, input.controlVersion, { model, escalationStatus: missed ? "FALLBACK" : run.escalationStatus ?? null, escalationReason: missed ? `${run.escalationReason ?? ""} ${missed}`.trim() : run.escalationReason ?? null }, now);
+      const ok = await r.runs.recordModel(runId, context.actor.userId, input.controlVersion, { provider: input.provider ? redact(input.provider) : null, model, escalationStatus: missed ? "FALLBACK" : run.escalationStatus ?? null, escalationReason: missed ? `${run.escalationReason ?? ""} ${missed}`.trim() : run.escalationReason ?? null }, now);
       if (!ok) throw new ConflictError("Agent run control decision superseded this worker");
       if (missed) {
         await postTaskNote(r, context, run.taskId, `Fix run fell back to a different model. ${missed}`, now, this.newId);
