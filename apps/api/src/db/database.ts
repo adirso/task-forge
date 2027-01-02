@@ -1075,6 +1075,18 @@ export const migrations: readonly Migration[] = [
       if (await db.get("PRAGMA foreign_key_check", [])) throw new Error("Planning migration broke foreign keys");
     },
   },
+  {
+    version: "0051_gate_diff_capacity",
+    async up(db, dialect) {
+      if (dialect === "mysql") await db.run("ALTER TABLE task_gate_evidence MODIFY delivery_json MEDIUMTEXT NULL", []);
+    },
+  },
+  {
+    version: "0052_merge_leases",
+    async up(db) {
+      await db.run("CREATE TABLE IF NOT EXISTS merge_leases (target_key CHAR(64) PRIMARY KEY, holder CHAR(36) NOT NULL, expires_at VARCHAR(32) NOT NULL)", []);
+    },
+  },
 ];
 
 async function validateMigrationLedger(adapter: Adapter, registry: readonly Migration[]) {

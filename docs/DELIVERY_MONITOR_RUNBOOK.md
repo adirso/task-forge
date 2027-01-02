@@ -21,7 +21,7 @@ GITHUB_INSTALLATION_ID=<installation-id>
 GITHUB_PRIVATE_KEY=<private-key>
 ```
 
-Grant the TaskForge token `task:read`, `task:update:status`, `task:update:notes` and `task:update:branch`.
+Grant the TaskForge token `task:read`, `task:update:status`, `task:update:notes` and `task:update:branch`. For projects with protected paths or diff limits, also grant the dedicated monitor `task:delivery:confirm` to close externally merged PRs. Keep this scope off reviewer and implementation tokens.
 
 The GitHub App needs repository **Metadata: read**, **Contents: read**, and
 **Pull requests: read** only. Install it only on repositories that should be
