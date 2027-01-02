@@ -1,3 +1,4 @@
+import { clearStaleProof } from "./criteria.js";
 import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from "./errors.js";
 import { assertTokenScope, type RequestContext } from "./context.js";
 import type { AgentHandoffEntity, TaskEntity } from "./models.js";
@@ -21,6 +22,7 @@ export class AgentHandoffApplicationService {
   }
   /** Show the published pull request on the task. Unchanged details leave no trace, so retries stay idempotent. */
   private async recordOnTask(r: RepositorySet, context: RequestContext, task: TaskEntity, handoff: AgentHandoffEntity) {
+    await clearStaleProof(r, task, handoff.headSha);
     const samePullRequest = task.pullRequestUrl === handoff.pullRequestUrl;
     const details = {
       branch: handoff.branch,

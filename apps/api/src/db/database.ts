@@ -1096,7 +1096,39 @@ export const migrations: readonly Migration[] = [
     },
   },
   {
-    version: "0054_project_lessons",
+    version: "0054_acceptance_criteria",
+    async up(executor, dialect) {
+      for (const table of ["tasks", "agent_plans"]) {
+        if (!(await hasColumn(executor, dialect, table, "criteria_json"))) {
+          await executor.run(`ALTER TABLE ${table} ADD COLUMN criteria_json ${dialect === "mysql" ? "MEDIUMTEXT" : "TEXT"} NULL`, []);
+        }
+      }
+    },
+  },
+  {
+    version: "0055_gate_head_recorded_at",
+    async up(executor, dialect) {
+      if (!(await hasColumn(executor, dialect, "task_gate_evidence", "head_recorded_at"))) {
+        await executor.run("ALTER TABLE task_gate_evidence ADD COLUMN head_recorded_at VARCHAR(30) NULL", []);
+      }
+      await executor.run("UPDATE task_gate_evidence SET head_recorded_at = updated_at WHERE head_recorded_at IS NULL", []);
+    },
+  },
+  {
+    version: "0056_issue_imports",
+    async up(db, dialect) {
+      // Keep the key after a task is deleted so polling cannot recreate it.
+      await db.run(`CREATE TABLE IF NOT EXISTS issue_imports (
+        project_id CHAR(36) NOT NULL, source_url VARCHAR(400) NOT NULL,
+        task_id CHAR(36) NULL UNIQUE, comment_id VARCHAR(32) NULL,
+        PRIMARY KEY (project_id, source_url),
+        FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE,
+        FOREIGN KEY (task_id) REFERENCES tasks(id) ON DELETE SET NULL
+      )${dialect === "mysql" ? " ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci" : ""}`, []);
+    },
+  },
+  {
+    version: "0057_project_lessons",
     async up(executor, dialect) {
       const mysql = dialect === "mysql";
       const id = mysql ? "CHAR(36)" : "TEXT";

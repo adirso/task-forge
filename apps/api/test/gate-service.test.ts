@@ -23,6 +23,19 @@ function setup(reviewPolicy = project.reviewPolicy) {
 const human = { actor: { userId: "owner-1", kind: "HUMAN" as const, role: "ADMIN" as const, name: "Owner", tokenScopes: null } };
 const codex = { actor: { userId: "codex-1", kind: "AGENT" as const, role: "MEMBER" as const, name: "Review Agent", tokenScopes: ["task:gate:approve"] as const } };
 
+test("approval and merge require accepted criteria for the gate commit", async () => {
+  const { service, taskRecord, set } = setup();
+  set.handoffs.latestPublished = async () => null;
+  const headSha = "d".repeat(40);
+  await service.record(human, task.id, { headSha, requiredChecks: ["Quality"], checks: [{ name: "Quality", status: "PASS", headSha }] });
+  taskRecord.criteria = [{ number: 1, text: "Download", proof: { number: 1, headSha, type: "NOTE", value: "Checked" } }];
+  await assert.rejects(service.approve(codex, task.id, headSha), /Criterion 1 must be accepted/);
+  taskRecord.criteria[0].review = { number: 1, headSha, decision: "ACCEPTED", reviewerId: "owner-1" };
+  await service.approve(codex, task.id, headSha);
+  taskRecord.criteria[0].review.headSha = "a".repeat(40);
+  await assert.rejects(service.merge(human, task.id, headSha), /Criterion 1 must be accepted/);
+});
+
 test("head changes invalidate prior approval and only matching checks can approve", async () => {
   const { service } = setup();
   await service.record(human, task.id, { headSha: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", requiredChecks: ["Quality"], checks: [{ name: "Quality", status: "PASS", headSha: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" }] });
