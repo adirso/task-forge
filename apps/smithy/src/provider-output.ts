@@ -85,8 +85,9 @@ export function parseProviderUsage(stdout: string, stderr = ""): ProviderUsage {
 
 /** Readable text for a provider event, "" for events with nothing to show, or null when the format is not known. */
 function eventText(event: Json): string | null {
-  if (["heartbeat", "ping", "keepalive"].includes(String(event.type))) return "";
-  if (event.type === "result" && ("result" in event || "usage" in event)) return typeof event.result === "string" ? event.result : `Provider finished: ${String(event.subtype ?? "no result")}`;
+  if (["heartbeat", "ping", "keepalive", "usage", "token_count"].includes(String(event.type))) return "";
+  if (event.type === "result" && "usage" in event && !("result" in event)) return "";
+  if (event.type === "result" && "result" in event) return typeof event.result === "string" ? event.result : `Provider finished: ${String(event.subtype ?? "no result")}`;
   if (event.type === "turn.failed" && isObject(event.error)) return String(event.error.message ?? "Provider turn failed");
   if (event.type === "error" && typeof event.message === "string") return event.message;
   if (event.type === "item.completed" && isObject(event.item)) {
@@ -99,7 +100,11 @@ function eventText(event: Json): string | null {
 }
 
 /** Turn provider JSON events back into readable log entries; any other output passes through unchanged. */
-export function createLogFormatter(log: (text: string) => void, action?: (key: string | null) => void) {
+export function createLogFormatter(
+  log: (text: string) => void,
+  action?: (key: string | null) => void,
+  commandState?: (id: string, completed: boolean) => void,
+) {
   let pending = "";
   const emit = (text: string) => {
     let plain = "";
@@ -112,11 +117,22 @@ export function createLogFormatter(log: (text: string) => void, action?: (key: s
       flushPlain();
       events.forEach((event, index) => {
         const value = texts[index];
+        if (isObject(event.item) && ["item.started", "item.updated", "item.completed"].includes(String(event.type))) {
+          const item = event.item;
+          if (item.type === "command_execution") {
+            commandState?.(String(item.id ?? item.command ?? ""), event.type === "item.completed");
+          }
+          // Record progress without persisting reasoning, todo contents or partial output.
+          if (!value && typeof item.type === "string" && !["usage", "ping", "heartbeat", "token_count"].includes(item.type)) {
+            log(item.type === "command_execution" ? "Command in progress" : "Provider item activity");
+          }
+        }
         if (value) log(value);
         if (event.type === "item.completed" && isObject(event.item) && CODEX_ACTIONS.has(String(event.item.type))) {
           const item = event.item;
+          const failed = item.status === "failed" || (typeof item.exit_code === "number" && item.exit_code !== 0);
           action?.(item.type === "command_execution" && typeof item.command === "string" && item.command.trim()
-            ? JSON.stringify([item.command.trim(), item.exit_code, item.status, item.aggregated_output]) : null);
+            ? JSON.stringify([item.command.trim(), item.exit_code, item.status, failed ? null : item.aggregated_output]) : null);
         } else if (value && (event.type === "error" || event.type === "turn.failed")) {
           action?.(value);
         }

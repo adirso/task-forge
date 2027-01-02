@@ -1,11 +1,17 @@
+import path from "node:path";
+import { providerExecutable, renderCommand } from "./command.js";
 import { createLogFormatter } from "./provider-output.js";
 
 export function inactivityLimit(cmd: string, configured?: number) {
-  return configured ?? (/^codex\s+exec\b.*\s--json(?:\s|$)/.test(cmd.trim()) ? 600_000 : 0);
+  if (configured !== undefined) return configured;
+  if (path.basename(providerExecutable(cmd)) !== "codex") return 0;
+  const { args } = renderCommand(cmd, "");
+  return args.includes("exec") && args.includes("--json") ? 600_000 : 0;
 }
 
 /** One monitor per attempt. Only completed actions participate in repetition detection. */
 export function monitorActivity(limit: number, controller: AbortController, output: (text: string) => void, warn: (text: string) => void) {
+  const running = new Set<string>();
   let warning: NodeJS.Timeout | undefined;
   let deadline: NodeJS.Timeout | undefined;
   let failure: string | undefined;
@@ -27,6 +33,7 @@ export function monitorActivity(limit: number, controller: AbortController, outp
   function reset() {
     if (!limit || controller.signal.aborted) return;
     clear();
+    if (running.size) return;
     warning = setTimeout(() => warn(`Warning: no provider activity. Smithy will stop this attempt after ${limit} ms of inactivity.`), limit * 0.8);
     deadline = setTimeout(() => stop(`Provider inactivity limit reached: no meaningful output for ${limit} ms`), limit);
   }
@@ -41,6 +48,9 @@ export function monitorActivity(limit: number, controller: AbortController, outp
     previous = key;
     if (consecutive === 4) warn("Warning: identical command results or failures four times in succession. Smithy will stop at six.");
     if (consecutive === 6) stop("Provider repetition limit reached: six identical command results or failures in succession");
+  }, (id, completed) => {
+    if (completed) running.delete(id);
+    else running.add(id);
   });
   reset();
   return {

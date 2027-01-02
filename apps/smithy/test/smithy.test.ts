@@ -31,6 +31,10 @@ test("only streaming defaults enable inactivity and explicit limits take precede
   assert.equal(inactivityLimit(HEADLESS_PROVIDER_COMMANDS.claude!), 0);
   assert.equal(inactivityLimit(HEADLESS_PROVIDER_COMMANDS.cursor!), 0);
   assert.equal(inactivityLimit(HEADLESS_PROVIDER_COMMANDS.codex!, 0), 0);
+  for (const cmd of ["/opt/homebrew/bin/codex exec --json", "env A=b codex exec --json", "codex -m gpt exec --json"]) {
+    assert.equal(inactivityLimit(cmd), 600_000);
+  }
+  assert.equal(inactivityLimit("codex exec"), 0);
   const read = (inactivityMs: number) => loadConfig({ SMITHY_PROVIDERS: JSON.stringify({ custom: { ...provider, inactivityMs } }) });
   assert.equal(read(900).providers.custom?.inactivityMs, 900);
   assert.throws(() => read(-1), /inactivityMs/);
@@ -66,11 +70,28 @@ test("silence warns then fails despite provider pings and lease renewals", async
 });
 
 test("repeated failed commands warn then fail before runtime expiry", async () => {
-  const { result, logs } = await scriptedRun("setTimeout(()=>process.exit(0),1200);setInterval(()=>console.log(JSON.stringify({type:'item.completed',item:{type:'command_execution',command:'npm test',exit_code:1}})),20)");
+  const { result, logs } = await scriptedRun("setTimeout(()=>process.exit(0),1200);setInterval(()=>console.log(JSON.stringify({type:'item.completed',item:{type:'command_execution',command:'npm test',exit_code:1,aggregated_output:'duration_ms='+Date.now()}})),20)");
   assert.equal(result.status, "FAILED");
   assert.match(result.error!, /repetition limit/);
   assert.equal(logs.filter(line => line.startsWith("Ran ")).length, 6);
   assert.match(logs.at(-4)!, /Warning/);
+});
+
+test("reasoning and todo progress refresh activity without exposing contents", async () => {
+  const { result, logs } = await scriptedRun("let i=0;const timer=setInterval(()=>{console.log(JSON.stringify({type:i%2?'item.completed':'item.updated',item:{type:i%2?'reasoning':'todo_list',text:'hidden'}}));if(++i===8)clearInterval(timer)},80)", 400);
+  assert.equal(result.status, "SUCCEEDED");
+  assert.equal(logs.filter(line => line === "Provider item activity").length, 8);
+  assert.ok(!logs.some(line => /hidden|Warning/.test(line)));
+});
+
+test("a running command suspends inactivity until completion", async () => {
+  const script = "const emit=type=>console.log(JSON.stringify({type,item:{type:'command_execution',id:'build',command:'build'}}));emit('item.started');setTimeout(()=>emit('item.completed'),650)";
+  const { result, logs } = await scriptedRun(script, 400);
+  assert.equal(result.status, "SUCCEEDED");
+  assert.ok(logs.includes("Command in progress"));
+  assert.ok(!logs.some(line => line.includes("Warning")));
+  const stalled = await scriptedRun(script + ";setTimeout(()=>{},2000)", 400);
+  assert.match(stalled.result.error!, /inactivity limit/);
 });
 
 test("quiet final JSON providers and changing command results are safe by default", async () => {
