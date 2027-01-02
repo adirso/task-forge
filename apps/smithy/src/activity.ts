@@ -4,7 +4,14 @@ import { createLogFormatter } from "./provider-output.js";
 
 export function inactivityLimit(cmd: string, configured?: number) {
   if (configured !== undefined) return configured;
-  if (path.basename(providerExecutable(cmd)) !== "codex") return 0;
+  let executable: string;
+  try {
+    executable = providerExecutable(cmd);
+  } catch {
+    // An unrecognized wrapper can still run, but its streaming behavior is unknown.
+    return 0;
+  }
+  if (path.basename(executable) !== "codex") return 0;
   const { args } = renderCommand(cmd, "");
   return args.includes("exec") && args.includes("--json") ? 600_000 : 0;
 }

@@ -35,6 +35,9 @@ test("only streaming defaults enable inactivity and explicit limits take precede
     assert.equal(inactivityLimit(cmd), 600_000);
   }
   assert.equal(inactivityLimit("codex exec"), 0);
+  assert.equal(inactivityLimit("env -u FOO claude -p {prompt}"), 0);
+  assert.equal(inactivityLimit("env -i codex exec --json"), 0);
+  assert.equal(inactivityLimit("env -u FOO claude -p {prompt}", 900), 900);
   const read = (inactivityMs: number) => loadConfig({ SMITHY_PROVIDERS: JSON.stringify({ custom: { ...provider, inactivityMs } }) });
   assert.equal(read(900).providers.custom?.inactivityMs, 900);
   assert.throws(() => read(-1), /inactivityMs/);
