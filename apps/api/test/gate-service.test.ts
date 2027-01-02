@@ -255,7 +255,9 @@ test("review routing prefers different providers and never falls back to an auth
   runs.push({ kind: "IMPLEMENTATION", executedById: "first", provider: "South" } as never);
   assert.equal(await pick(["other"], "require"), null);
   runs.pop();
-  Object.assign(runs[0], { movedFromAgentId: "first", movedFromProvider: "South" });
+  Object.assign(runs[0], { priorContributors: [{ agentId: "first", provider: null }] });
+  assert.equal(await pick(["other"], "require"), null);
+  Object.assign(runs[0], { priorContributors: [], movedFromAgentId: "first", movedFromProvider: "South" });
   assert.equal(await pick(["other"], "require"), null);
 });
 

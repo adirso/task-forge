@@ -200,6 +200,8 @@ export class TaskApplicationService implements TaskService {
     const choice = await chooseReviewer(repositories, project.id, project.reviewPolicy, await repositories.runs.listForTask(task.id),
       [...candidates, ...busyAgents, ...waiting], input?.overrideAgentId);
     if (choice && waiting.includes(choice.id)) {
+      // Leave dispatch and both webhooks to the manager once the reviewer returns.
+      if (managedRole) return repositories.tasks.update(task.id, { assigneeId: null });
       const message = "Review is waiting because the selected reviewer is unavailable. Retry routing when they return or choose another reviewer.";
       await postTaskNote(repositories, context, task.id, message, now, this.newId);
       await this.notify(repositories, project.ownerId, task, context, "REVIEW_REQUESTED", message);

@@ -3183,9 +3183,9 @@ test("managed reviews use reported providers, record fallback and hold for a per
   assert.equal((await f.find(routed)).next.agentId, f.strong.id);
   assert.equal((await f.dispatch(routed)).json().result.step.agentId, f.strong.id);
 
-  const profile = (health: string) => f.call(f.adminToken, "PATCH", `/users/${f.strong.id}/capabilities`, {
+  const profile = (health: string, maxConcurrency = 1) => f.call(f.adminToken, "PATCH", `/users/${f.strong.id}/capabilities`, {
     provider: "custom", model: "model", repositories: ["*"], skills: [], taskTypes: ["FEATURE"],
-    maxConcurrency: 1, availability: "AVAILABLE", health,
+    maxConcurrency, availability: "AVAILABLE", health,
   });
   for (const mode of ["prefer", "require"]) {
     await configure(mode);
@@ -3199,6 +3199,12 @@ test("managed reviews use reported providers, record fallback and hold for a per
     assert.ok(!next.holdReason);
     await f.refuses(queued, /offline/);
     assert.equal((await f.find(queued)).hold, null);
+
+    const named = await report(f.implementer, "North");
+    await f.patchTask(named, { status: "READY_FOR_REVIEW", assigneeId: f.strong.id });
+    await f.refuses(named, /offline/);
+    await profile("HEALTHY", 10);
+    assert.equal((await f.dispatch(named)).json().result.step.agentId, f.strong.id);
   }
 });
 

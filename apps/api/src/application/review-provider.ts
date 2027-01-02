@@ -9,7 +9,9 @@ export const providerFallback = "Review provider fallback. A different provider 
 export function contributorProviders(runs: AgentRunEntity[]) {
   return runs.flatMap(run => {
     if (!["IMPLEMENTATION", "FIX"].includes(run.kind)) return [];
-    return [...(run.priorContributors ?? []).map(item => item.provider), ...(run.movedFromAgentId ? [run.movedFromProvider] : []), ...(run.executedById ? [run.provider] : [])];
+    // A move can precede the first claim. Actual claims, including missing labels,
+    // are retained in executedById or priorContributors on the next claim.
+    return [...(run.priorContributors ?? []).map(item => item.provider), ...(run.movedFromProvider != null ? [run.movedFromProvider] : []), ...(run.executedById ? [run.provider] : [])];
   });
 }
 
