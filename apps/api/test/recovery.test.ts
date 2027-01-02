@@ -499,6 +499,7 @@ test("review feedback is redacted, deduplicated across restarts and capped", asy
   await report(task.id, next);
   const { findings } = await call("GET", `/tasks/${task.id}/findings`);
   assert.equal(findings.length, 2);
+  assert.ok(findings.every((f: any) => f.disposition === "FIX_NEEDED"));
   assert.ok(findings.some((f: any) => f.filePath === item.filePath && f.lineNumber === 8 && f.body.includes("[REDACTED]")));
   assert.equal((await getTask(task.id)).status, "RE_REVIEW");
   assert.equal((await report(task.id, next)).gate.feedbackHandled, false);
@@ -506,8 +507,21 @@ test("review feedback is redacted, deduplicated across restarts and capped", asy
     await call("POST", `/findings/${finding.id}/disposition`, { disposition: "ACCEPTED", reason: "Verified fix", headSha: sha("b") }, owner);
   }
   assert.equal((await report(task.id, next)).gate.feedbackHandled, true);
-  assert.equal((await report(task.id, { ...next, feedback: [{ ...item, sourceId: "another" }] })).gate.feedbackHandled, false);
+  const capped = { ...next, feedback: [{ ...item, sourceId: "another" }] };
+  assert.equal((await report(task.id, capped)).gate.feedbackHandled, false);
   assert.equal((await getGate(task.id)).repair!.latest!.status, "STOPPED");
+  assert.equal((await getTask(task.id)).status, "PENDING_DECISION");
+  await report(task.id, capped);
+  const escalated = async () => (await call("GET", `/tasks/${task.id}/findings`)).findings
+    .filter((f: any) => !findings.some((original: any) => original.id === f.id))
+    .map((f: any) => f.disposition);
+  assert.deepEqual(await escalated(), ["OPEN"]);
+  const notes = (await getNotes(task.id)).filter(note => note.includes("src/a.ts:8"));
+  assert.equal(notes.length, 1);
+  assert.match(notes[0], /fix this/);
+  assert.doesNotMatch(notes[0], /token=example/);
+  await report(task.id, { ...next, feedback: [] });
+  assert.deepEqual(await escalated(), ["ACCEPTED"]);
   assert.equal((await getRuns(task.id)).filter(run => run.kind === "FIX").length, 1);
 });
 
