@@ -2429,6 +2429,102 @@ test("inbox lists approved work until its merge is decided", async () => {
   assert.deepEqual(await f.inbox(f.ownerToken), []);
 });
 
+test("risk policy lets manual and externally merged tasks close but agents cannot unlink a PR", async () => {
+  const f = await inboxFixture("RISKD");
+  await f.call(f.ownerToken, "PATCH", `/projects/${f.project.id}`, { reviewPolicy: {
+    requireIndependentReview: false, requiredReviewerCount: 1, allowedReviewerAgentIds: [], maxChangedFiles: 1,
+  } });
+  const manual = await f.createTask("Manual", { status: "APPROVED" });
+  await f.call(f.ownerToken, "PATCH", `/tasks/${manual.id}`, { status: "DONE" });
+  const pullRequestUrl = "https://github.com/example/repo/pull/194";
+  const merged = await f.createTask("External", { pullRequestUrl, pullRequestState: "MERGED" });
+  await f.call(f.ownerToken, "PATCH", `/tasks/${merged.id}`, { status: "DONE" });
+  const open = await f.createTask("Open", { pullRequestUrl, pullRequestState: "OPEN" });
+  await assert.rejects(f.call(f.inboxAgentToken, "PATCH", `/tasks/${open.id}`, { pullRequestUrl: null }), /Only a person/);
+  const completion = { status: "DONE", pullRequestState: "MERGED" };
+  await assert.rejects(f.call(f.inboxAgentToken, "PATCH", `/tasks/${open.id}`, completion), /verified GitHub/);
+  const monitor = (await f.call(f.adminToken, "POST", `/users/${f.inboxAgentId}/tokens`, {
+    name: "Monitor", permissions: ["task:update:branch", "task:update:status", "task:delivery:confirm"],
+  })).token;
+  await f.call(monitor, "PATCH", `/tasks/${open.id}`, completion);
+});
+
+test("protected paths persist and surface in the owner inbox before agent review", async () => {
+  const f = await inboxFixture("RISK");
+  const named = randomUUID();
+  const now = new Date().toISOString();
+  await db.prepare("INSERT INTO users (id, email, name, kind, role, created_at) VALUES (?, ?, ?, 'AGENT', 'MEMBER', ?)").run(named, "risk-named@example.com", "Named reviewer", now);
+  await db.prepare("INSERT INTO project_members (project_id, user_id, role, created_at) VALUES (?, ?, 'MEMBER', ?)").run(f.project.id, named, now);
+  const second = (await f.call(f.adminToken, "POST", `/users/${named}/tokens`, {
+    name: "Named reviewer", permissions: ["task:read", "task:gate:approve"],
+  })).token;
+  const reviewPolicy = {
+    requireIndependentReview: false, requiredReviewerCount: 1, allowedReviewerAgentIds: [],
+    protectedPaths: [{ pattern: "**/auth/**", reviewerAgentId: named, additionalReviewers: 1, requireHuman: true }],
+  };
+  await f.call(f.ownerToken, "PATCH", `/projects/${f.project.id}`, { reviewPolicy });
+  const pullRequestUrl = "https://github.com/example/repo/pull/193";
+  const task = await f.createTask("Review login", { status: "IN_REVIEW", pullRequestUrl, pullRequestState: "OPEN" });
+  const token = async (name: string, permissions: string[]) =>
+    (await f.call(f.adminToken, "POST", `/users/${f.inboxAgentId}/tokens`, { name, permissions })).token;
+  const worker = await token("Merge worker", ["task:read", "task:gate:evidence", "task:gate:execute"]);
+  const approver = await token("Gate approver", ["task:read", "task:gate:approve"]);
+  const { approveReviewedGate } = await import("../../smithy/src/gate.js");
+  const api = (credential: string) => ({ request: async (url: string, init?: RequestInit) =>
+    f.call(credential, init?.method === "POST" ? "POST" : "GET", url.slice(4), init?.body ? JSON.parse(String(init.body)) : undefined) });
+  const headSha = "a".repeat(40);
+  const path = `/tasks/${task.id}/gate`;
+  const record = (file: string) => f.call(worker, "PUT", path, { headSha, pullRequestUrl, baseRef: "main",
+    diff: { paths: [file], files: 1, lines: 10 }, requiredChecks: ["ci"], checks: [{ name: "ci", status: "PASS", headSha }] });
+  const review = async () => {
+    await f.call(f.inboxAgentToken, "PATCH", `/tasks/${task.id}`, { status: "APPROVED" });
+    assert.equal(await approveReviewedGate(api(approver), task.id, headSha, headSha, "APPROVED"), true);
+    return (await f.call(worker, "GET", path)).gate;
+  };
+  assert.equal((await f.call(worker, "GET", path)).requiresDiff, true);
+  await record("README.md");
+  assert.equal((await review()).approvedHeadSha, headSha);
+  await f.call(f.ownerToken, "PATCH", `/tasks/${task.id}`, { status: "IN_REVIEW" });
+  await record("Auth/login.ts");
+  const [item] = await f.inbox(f.ownerToken);
+  assert.ok(item?.detail?.includes("Auth/login.ts"));
+  await record("Auth/login.ts");
+  assert.equal((await f.inbox(f.ownerToken))[0]?.waitingSince, item.waitingSince);
+  const pending = await review();
+  assert.deepEqual(pending.risk.matched, ["Auth/login.ts"]);
+  assert.equal(pending.approvedHeadSha, null);
+  assert.deepEqual(pending.approvals, []);
+  await record("Auth/login.ts");
+  const partial = (await f.call(f.ownerToken, "POST", path + "/approve", { headSha })).gate;
+  assert.equal(partial.approvedHeadSha, null);
+  assert.equal(partial.approvals.length, 1);
+  await assert.rejects(f.call(f.ownerToken, "POST", path + "/merge", { headSha }), /approval/);
+  assert.equal(await approveReviewedGate(api(second), task.id, headSha, headSha, "APPROVED"), true);
+  assert.equal((await f.call(worker, "GET", path)).gate.approvedHeadSha, headSha);
+  await f.call(f.ownerToken, "POST", path + "/merge", { headSha });
+
+  // A verified target update keeps every approval only while the protected diff stays the same.
+  const update = async (previous: string, next: string, file: string) => {
+    const target = "f".repeat(40);
+    const body = (sha: string, paths: string[]) => ({ headSha: sha, pullRequestUrl, baseRef: "main", diff: { paths, files: 1, lines: 10 },
+      requiredChecks: ["ci"], checks: [{ name: "ci", status: "PASS", headSha: sha }] });
+    const queued = (await f.call(worker, "PUT", path, { ...body(previous, ["Auth/login.ts"]), queue: { position: 1, reason: "target update", updateTarget: target } })).gate;
+    assert.equal(queued.mergedHeadSha, previous);
+    return (await f.call(worker, "PUT", path, { ...body(next, [file]), verifiedUpdate: { previous, target } })).gate;
+  };
+  const same = "b".repeat(40), altered = "c".repeat(40);
+  const carried = await update(headSha, same, "Auth/login.ts");
+  assert.equal(carried.mergedHeadSha, same);
+  assert.equal(carried.approvals.length, 2);
+  assert.ok(carried.delivery.humanApprovedBy);
+  await f.call(worker, "POST", path + "/execute", { headSha: same, pullRequestUrl, baseRef: "main" });
+  const reset = await update(same, altered, "Auth/session.ts");
+  assert.equal(reset.mergedHeadSha, null);
+  assert.equal(reset.approvedHeadSha, null);
+  assert.deepEqual(reset.approvals, []);
+  assert.equal(reset.delivery.humanApprovedBy, undefined);
+});
+
 test("cancelling a task revokes its pending merge until a person authorizes it again", async () => {
   const f = await inboxFixture("GATEC");
   const pullRequestUrl = "https://github.com/example/repo/pull/134";

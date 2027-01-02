@@ -18,9 +18,10 @@ export function ordered(tasks: Task[]) {
 type Sweep = Map<string, { count: number; busy: boolean }>;
 
 /** One task at a time. GitHub's expected SHA makes retries safe across worker restarts. */
-export async function syncTask(task: MergeTask, github: Pick<GithubClient, "pullRequest" | "evidence" | "merge" | "target" | "verifiedUpdate" | "enqueue" | "update">, api: TaskforgeRequest, sweep: Sweep = new Map(), blocked = false) {
+export async function syncTask(task: MergeTask, github: Pick<GithubClient, "pullRequest" | "evidence" | "merge" | "feedback" | "target" | "verifiedUpdate" | "enqueue" | "update"> & Partial<Pick<GithubClient, "diff">>, api: TaskforgeRequest, sweep: Sweep = new Map(), blocked = false) {
   const path = `/api/tasks/${task.id}/gate`;
-  let gate: TaskGate | null = (await api(path)).gate;
+  const initial = await api(path);
+  let gate: TaskGate | null = initial.gate;
   let failure = "GITHUB_ERROR";
   try {
     const pr = await github.pullRequest(task.pullRequestUrl);
@@ -38,11 +39,16 @@ export async function syncTask(task: MergeTask, github: Pick<GithubClient, "pull
       && gate.delivery?.baseRef === pr.base.ref && gate.delivery.pullRequestUrl === task.pullRequestUrl
       && await github.verifiedUpdate(task.pullRequestUrl, pr.head.sha, previous, pending)
       ? { previous, target: pending } : undefined;
-    const recorded = await api(path, "PUT", { ...evidence, verifiedUpdate });
+    const diff = initial.requiresDiff ? await github.diff!(task.pullRequestUrl, pr) : undefined;
+    const feedback = await github.feedback(task.pullRequestUrl, pr.head.sha);
+    // Every report for this head carries the diff: TaskForge revokes approval when a required diff is missing.
+    const snapshot = { ...evidence, ...(diff && { diff }) };
+    const recorded = await api(path, "PUT", { ...snapshot, feedback, ...(verifiedUpdate && { verifiedUpdate }) });
     // The evidence endpoint also records a task update for a mismatched base.
     if (recorded.gate?.targetBase !== binding.baseRef) return;
     gate = recorded.gate;
     if (!gate || gate.mergedHeadSha !== pr.head.sha || gate.delivery?.status === "FAILED" || gate.delivery?.status === "MERGED") return;
+    if (feedback.length && recorded.gate.feedbackHandled !== true) return;
     const repo = parseDeliveryMonitorPullRequestUrl(task.pullRequestUrl)!;
     const key = [repo.owner.toLowerCase(), repo.repository.toLowerCase(), binding.baseRef].join("/");
     const lane = sweep.get(key) ?? { count: 0, busy: false };
@@ -52,7 +58,7 @@ export async function syncTask(task: MergeTask, github: Pick<GithubClient, "pull
     const report = async (reason: string, updateTarget?: string, submitted = prior?.submitted) => {
       const checksSince = reason === "checks" ? prior?.checksSince ?? Date.now() : undefined;
       const queue = { position, reason, updateTarget, submitted, checksSince };
-      if (JSON.stringify(queue) !== JSON.stringify(gate?.delivery?.queue)) await api(path, "PUT", { ...evidence, queue });
+      if (JSON.stringify(queue) !== JSON.stringify(gate?.delivery?.queue)) await api(path, "PUT", { ...snapshot, queue });
     };
     if (evidence.mergeConflict || evidence.checks.some(check => check.status === "FAIL")) {
       await report("repair");
@@ -86,6 +92,8 @@ export async function syncTask(task: MergeTask, github: Pick<GithubClient, "pull
         await api(path, "PUT", await github.evidence(task.pullRequestUrl, current));
         return;
       }
+      // Other merges move the target. Verify the diff again next sweep instead of revoking approval.
+      if (diff && current.base.sha !== pr.base.sha) return;
       const target = await github.target(task.pullRequestUrl, current);
       if (target.queued) {
         await report("GitHub queue", undefined, true);
@@ -123,7 +131,7 @@ export async function syncTask(task: MergeTask, github: Pick<GithubClient, "pull
             return;
           }
           if (refreshed.base.ref === binding.baseRef && refreshed.mergeable_state === "dirty") {
-            await api(path, "PUT", { ...evidence, mergeConflict: true, queue: { position, reason: "repair" } });
+            await api(path, "PUT", { ...snapshot, mergeConflict: true, queue: { position, reason: "repair" } });
           }
           throw new Error("Target update failed");
         }

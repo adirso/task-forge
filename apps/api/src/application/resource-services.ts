@@ -116,7 +116,7 @@ export class ProjectApplicationService implements ProjectService {
     if (input.reviewPolicy) {
       const parsed = projectReviewPolicySchema.safeParse(input.reviewPolicy);
       if (!parsed.success) throw new ValidationError(parsed.error.issues[0]?.message ?? "Invalid review policy");
-      for (const reviewerId of parsed.data.allowedReviewerAgentIds) {
+      for (const reviewerId of new Set([...parsed.data.allowedReviewerAgentIds, ...(parsed.data.protectedPaths ?? []).flatMap(rule => rule.reviewerAgentId ? [rule.reviewerAgentId] : [])])) {
         const reviewer = await repositories.users.findById(reviewerId);
         if (!reviewer || reviewer.kind !== "AGENT" || !(await repositories.memberships.isMember(project.id, reviewerId))) throw new ValidationError("Allowed reviewers must be agent members of this project");
       }
@@ -178,13 +178,30 @@ export class ProjectApplicationService implements ProjectService {
   async delete(context: ProjectContext) { return this.unitOfWork.run(async (repositories) => { const project = await projectAccess(repositories, context, context.projectId); if (context.actor.role !== "ADMIN" && project.ownerId !== context.actor.userId) throw new ForbiddenError("Only the project owner or an administrator can delete this project"); await repositories.projects.delete(context.projectId); }); }
   async reorder(context: RequestContext, projectIds: string[]) { return this.unitOfWork.run(async (repositories) => { const accessible = await repositories.projects.listAccessible(context.actor.userId, context.actor.role === "ADMIN", "active"); const allowed = new Set(accessible.map((project) => project.id)); if (projectIds.length !== accessible.length || projectIds.some((id) => !allowed.has(id))) throw new ValidationError("Project order must include every active accessible project exactly once"); if (new Set(projectIds).size !== projectIds.length) throw new ValidationError("Project order contains duplicates"); await repositories.projects.reorder(projectIds); }); }
   async addMember(context: ProjectContext, userId: string, role: "OWNER" | "MEMBER") { return this.unitOfWork.run(async (repositories) => { const project = await projectAccess(repositories, context, context.projectId); if (context.actor.role !== "ADMIN" && project.ownerId !== context.actor.userId) throw new ForbiddenError("Only the project owner or an administrator can manage members"); const user = await repositories.users.findById(userId); if (!user) throw new NotFoundError("User"); if (user.deactivatedAt) throw new ValidationError("Reactivate this person before adding them to a project"); if (role === "OWNER" && userId !== project.ownerId) throw new ValidationError("A project can only have its original owner"); if (!(await repositories.memberships.add(context.projectId, userId, userId === project.ownerId ? "OWNER" : role))) throw new ConflictError(`${user.name} is already a member of this project`); }); }
-  async removeMember(context: ProjectContext, userId: string) { return this.unitOfWork.run(async (repositories) => { const project = await projectAccess(repositories, context, context.projectId); if (context.actor.role !== "ADMIN" && project.ownerId !== context.actor.userId) throw new ForbiddenError("Only the project owner or an administrator can manage members"); if (userId === project.ownerId) throw new ValidationError("The project owner cannot be removed"); if (!(await repositories.memberships.isMember(context.projectId, userId))) throw new NotFoundError("Project member"); if (project.reviewPolicy.allowedReviewerAgentIds.includes(userId)) throw new ValidationError("Remove this agent from the allowed reviewer policy before removing project membership"); if (project.escalationPolicy?.agentId === userId) throw new ValidationError("Choose another escalation agent before removing project membership"); if (managedAgentIds(project).includes(userId)) throw new ValidationError("Choose another One Above All agent, or turn it off, before removing project membership"); await repositories.tasks.unassignForProjectMember(context.projectId, userId); await repositories.memberships.remove(context.projectId, userId); }); }
+  async removeMember(context: ProjectContext, userId: string) { return this.unitOfWork.run(async (repositories) => { const project = await projectAccess(repositories, context, context.projectId); if (context.actor.role !== "ADMIN" && project.ownerId !== context.actor.userId) throw new ForbiddenError("Only the project owner or an administrator can manage members"); if (userId === project.ownerId) throw new ValidationError("The project owner cannot be removed"); if (!(await repositories.memberships.isMember(context.projectId, userId))) throw new NotFoundError("Project member"); if (project.reviewPolicy.allowedReviewerAgentIds.includes(userId) || project.reviewPolicy.protectedPaths?.some(rule => rule.reviewerAgentId === userId)) throw new ValidationError("Remove this agent from the allowed reviewer policy before removing project membership"); if (project.escalationPolicy?.agentId === userId) throw new ValidationError("Choose another escalation agent before removing project membership"); if (managedAgentIds(project).includes(userId)) throw new ValidationError("Choose another One Above All agent, or turn it off, before removing project membership"); await repositories.tasks.unassignForProjectMember(context.projectId, userId); await repositories.memberships.remove(context.projectId, userId); }); }
 }
 
 export class PhaseApplicationService implements PhaseService {
   constructor(private readonly unitOfWork: UnitOfWork, private readonly now: () => string = () => new Date().toISOString(), private readonly newId: () => string = randomUUID) {}
   async list(context: ProjectContext) { await this.unitOfWork.run((repositories) => projectAccess(repositories, context, context.projectId)); return this.unitOfWork.run((repositories) => repositories.phases.list(context.projectId)); }
-  async create(context: ProjectContext, input: { number: number; goal: string; isActive: boolean }) { return this.unitOfWork.run(async (repositories) => { const project = await projectAccess(repositories, context, context.projectId); if (input.isActive) assertCanStartPhase(context, project); const phases = await repositories.phases.list(context.projectId); if (phases.some((phase) => phase.number === input.number)) throw new ConflictError(`Phase number ${input.number} is already in use`); if (input.isActive) await repositories.phases.deactivateOthers(context.projectId); const now = this.now(); const phase: PhaseEntity = { ...input, id: this.newId(), projectId: context.projectId, createdAt: now, updatedAt: now }; return repositories.phases.create(phase); }); }
+  async create(context: ProjectContext, input: { number?: number; goal: string; isActive: boolean }) {
+    return this.unitOfWork.run(async (repositories) => {
+      const project = await projectAccess(repositories, context, context.projectId);
+      if (input.isActive) assertCanStartPhase(context, project);
+      const phases = await repositories.phases.list(context.projectId);
+      const used = new Set(phases.map((phase) => phase.number));
+      let number = input.number ?? Math.max(0, ...used) + 1;
+      if (number > 10000) {
+        number = 1;
+        while (used.has(number)) number++;
+        if (number > 10000) throw new ConflictError("No phase numbers are available");
+      }
+      if (used.has(number)) throw new ConflictError(`Phase number ${number} is already in use`);
+      if (input.isActive) await repositories.phases.deactivateOthers(context.projectId);
+      const now = this.now();
+      return repositories.phases.create({ ...input, number, id: this.newId(), projectId: context.projectId, createdAt: now, updatedAt: now });
+    });
+  }
   async update(context: RequestContext, phaseId: string, { afterPhaseId, ...input }: PhaseUpdateInput) {
     return this.unitOfWork.run(async (repositories) => {
       const existing = await repositories.phases.findById(phaseId);

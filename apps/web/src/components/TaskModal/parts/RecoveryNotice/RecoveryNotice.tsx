@@ -10,13 +10,18 @@ export function RecoveryNotice({ run, members, observedAt, busy, canControl, onR
   const waits = run.status === "PENDING" && Boolean(run.retryAt);
   const scheduled = waitsForRepair(run);
   if (!waits && !run.repairKind && !run.movedFromAgentId) return null;
+  const labels = {
+    REVIEW: ["Review fixes scheduled", "Addressing review comments"],
+    CONFLICT: ["Merge conflict repair scheduled", "Repairing merge conflicts"],
+    CHECKS: ["Failed checks repair scheduled", "Repairing failed checks"],
+  };
   const nameOf = (id: string | null | undefined, fallback: string) => members.find((member) => member.id === id)?.name ?? fallback;
   const agent = nameOf(run.assignedAgentId, "The agent");
   return (
     <div className={styles.root} role="note" aria-label="Automatic recovery">
       {waits ? <TimerReset aria-hidden="true" /> : <Wrench aria-hidden="true" />}
       <div>
-        <strong>{scheduled ? run.repairKind === "CONFLICT" ? "Merge conflict repair scheduled" : "Failed checks repair scheduled" : waits ? "Waiting for a provider limit" : run.repairKind ? run.repairKind === "CONFLICT" ? "Repairing merge conflicts" : "Repairing failed checks" : `Moved to ${agent}`}</strong>
+        <strong>{scheduled && run.repairKind ? labels[run.repairKind][0] : waits ? "Waiting for a provider limit" : run.repairKind ? labels[run.repairKind][1] : `Moved to ${agent}`}</strong>
         {waits && <p>{agent} {scheduled ? "starts" : "continues"} by itself {formatNextAttempt(run.retryAt!, observedAt)}.{run.retryCount ? ` Wait ${run.retryCount} of ${MAX_PROVIDER_WAITS}.` : ""}</p>}
         {waits && run.retryReason && <p>{run.retryReason}</p>}
         {run.movedFromAgentId && <p>{nameOf(run.movedFromAgentId, "The previous agent")} met a provider limit, so {agent} took over.{!waits && run.retryReason ? ` ${run.retryReason}` : ""}</p>}

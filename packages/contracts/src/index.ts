@@ -40,12 +40,36 @@ export const agentWorkflowSchema = z.object({
 });
 export const projectMergeTargetSchema = z.enum(["main", "phase"]);
 export type ProjectMergeTarget = z.infer<typeof projectMergeTargetSchema>;
+export const trustedDiffSchema = z.object({
+  paths: z.array(z.string().min(1)).max(6000),
+  files: z.number().int().nonnegative().max(3000),
+  lines: z.number().int().nonnegative(),
+}).refine(d => d.paths.length >= d.files && d.paths.length <= d.files * 2);
+export type TrustedDiff = z.infer<typeof trustedDiffSchema>;
+
 export const projectReviewPolicySchema = z.object({
+  maxChangedFiles: z.number().int().positive().optional(),
+  maxChangedLines: z.number().int().positive().optional(),
+  protectedPaths: z.array(z.object({
+    pattern: z.string().trim().min(1).max(200).refine(p => !p.startsWith("/") && !p.split("/").some(part => ["", ".", ".."].includes(part)), "Use a repository-relative pattern"),
+    additionalReviewers: z.number().int().min(1).max(9).optional(),
+    reviewerAgentId: z.string().uuid().optional(),
+    requireHuman: z.boolean().optional(),
+  }).refine(rule => rule.additionalReviewers || rule.reviewerAgentId || rule.requireHuman, "Choose an extra approval for each protected path")).max(50).optional(),
   requireIndependentReview: z.boolean(),
   requiredReviewerCount: z.number().int().min(1).max(10),
   allowedReviewerAgentIds: z.array(z.string().uuid()).max(50)
     .refine((ids) => new Set(ids).size === ids.length, "Allowed reviewer agents must be unique"),
 }).superRefine((policy, context) => {
+  const rules = policy.protectedPaths ?? [];
+  const extra = Math.max(0, ...rules.map(rule => rule.additionalReviewers ?? 0));
+  const named = new Set(rules.flatMap(rule => rule.reviewerAgentId ? [rule.reviewerAgentId] : []));
+  if (policy.allowedReviewerAgentIds.length && [...named].some(id => !policy.allowedReviewerAgentIds.includes(id))) {
+    context.addIssue({ code: "custom", path: ["protectedPaths"], message: "Named reviewers must be allowed reviewers" });
+  }
+  if (policy.requiredReviewerCount + extra > 10 || (policy.allowedReviewerAgentIds.length && policy.requiredReviewerCount + extra > policy.allowedReviewerAgentIds.length)) {
+    context.addIssue({ code: "custom", path: ["protectedPaths"], message: "Too many additional reviewers for this policy" });
+  }
   if (policy.allowedReviewerAgentIds.length > 0 && policy.requiredReviewerCount > policy.allowedReviewerAgentIds.length) {
     context.addIssue({ code: "custom", path: ["requiredReviewerCount"], message: "Reviewer count cannot exceed the allowed reviewer agent count" });
   }
@@ -155,8 +179,9 @@ export const agentRunModelSchema = z.object({
 export type AgentRunEscalationStatus = "ESCALATED" | "FALLBACK";
 /** How often one run may meet a provider usage or rate limit before a person has to look at it. */
 export const MAX_PROVIDER_WAITS = 8;
-/** Consecutive automatic repairs of one pull request. A repair that works starts the count again. */
-export const MAX_REPAIRS = { CHECKS: 1, CONFLICT: 2 } as const;
+export type ReviewFeedback = { sourceId: string; body: string; filePath: string | null; lineNumber: number | null };
+/** Checks and conflicts reset when solved. REVIEW is capped per PR because a push cannot confirm reviewer acceptance. */
+export const MAX_REPAIRS = { CHECKS: 1, CONFLICT: 2, REVIEW: 1 } as const;
 export type RepairKind = keyof typeof MAX_REPAIRS;
 export const agentRunDeferSchema = z.object({
   controlVersion: z.number().int().nonnegative(),
@@ -530,7 +555,7 @@ export type ProjectArchiveFilter = (typeof PROJECT_ARCHIVE_FILTERS)[number];
 export const projectListQuerySchema = z.object({ archived: z.enum(PROJECT_ARCHIVE_FILTERS).default("active") });
 
 export const phaseCreateSchema = z.object({
-  number: z.number().int().min(1).max(10000),
+  number: z.number().int().min(1).max(10000).optional(),
   goal: z.string().trim().min(1).max(1000),
   isActive: z.boolean().default(false),
 });
@@ -677,6 +702,7 @@ export const TOKEN_SCOPES = [
   "task:gate:evidence",
   "task:gate:approve",
   "task:gate:execute",
+  "task:delivery:confirm",
   "task:plan",
   "task:artifact",
   "task:run",
@@ -1233,7 +1259,8 @@ export interface TaskGate {
   approvals: Array<{ reviewerId: string; approvedAt: string }>;
   approvedHeadSha: string | null; approvedById: string | null; approvedAt: string | null;
   mergedHeadSha: string | null; mergedById: string | null; mergedAt: string | null; updatedAt: string;
-  delivery?: { queue?: { position: number; reason: string; updateTarget?: string; submitted?: boolean; checksSince?: number }; reviewedHead?: string; pullRequestUrl: string; baseRef: string; status: "WAITING" | "FAILED" | "MERGED"; error: string | null; confirmedAt: string | null } | null;
+  risk?: { matched: string[]; required: number; named: string[]; humanPending: boolean; blocked?: string };
+  delivery?: { queue?: { position: number; reason: string; updateTarget?: string; submitted?: boolean; checksSince?: number }; reviewedHead?: string; diff?: TrustedDiff; firstSeenAt?: string; pendingReviewers?: string[]; humanApprovedBy?: string; pullRequestUrl: string; baseRef: string; status: "WAITING" | "FAILED" | "MERGED"; error: string | null; confirmedAt: string | null } | null;
   repair?: GateRepair | null;
 }
 /** Automatic repairs of this pull request after failed checks or merge conflicts. */

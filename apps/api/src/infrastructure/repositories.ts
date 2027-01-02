@@ -586,7 +586,7 @@ function createInboxRepository(db: DatabasePort): InboxRepository {
       return (await Promise.all([
         list("AGENT_QUESTION", `${run}, r.input_request AS detail, COALESCE(r.input_requested_at, r.updated_at) AS waiting_since`, "JOIN agent_runs r ON r.task_id = t.id", "r.control_state = 'WAITING_FOR_INPUT'"),
         list("PLAN_APPROVAL", `pl.id AS source_id, ${noRun}, pl.summary AS detail, pl.created_at AS waiting_since`, "JOIN agent_plans pl ON pl.task_id = t.id", `pl.status = 'PROPOSED' AND ${open}`),
-        list("MERGE_DECISION", `t.id AS source_id, ${noRun}, NULL AS detail, CASE WHEN t.status = 'APPROVED' THEN ${statusSince} ELSE g.approved_at END AS waiting_since`, "LEFT JOIN task_gate_evidence g ON g.task_id = t.id", "(t.status = 'APPROVED' OR (t.status IN ('READY_FOR_REVIEW', 'IN_REVIEW', 'RE_REVIEW') AND g.approved_head_sha = g.head_sha)) AND g.merged_head_sha IS NULL AND COALESCE(t.pull_request_state, '') NOT IN ('MERGED', 'CLOSED')"),
+        list("MERGE_DECISION", `t.id AS source_id, ${noRun}, NULL AS detail, CASE WHEN t.status = 'APPROVED' THEN ${statusSince} ELSE COALESCE(g.approved_at, g.updated_at) END AS waiting_since`, "LEFT JOIN task_gate_evidence g ON g.task_id = t.id", "(t.status = 'APPROVED' OR (t.status IN ('READY_FOR_REVIEW', 'IN_REVIEW', 'RE_REVIEW') AND (g.approved_head_sha = g.head_sha OR (p.review_policy LIKE '%\"pattern\"%' AND g.delivery_json IS NOT NULL)))) AND g.merged_head_sha IS NULL AND COALESCE(t.pull_request_state, '') NOT IN ('MERGED', 'CLOSED')"),
         list("PENDING_DECISION", `t.id AS source_id, ${noRun}, NULL AS detail, ${statusSince} AS waiting_since`, "", "t.status = 'PENDING_DECISION'"),
         ...([["TASK_STUCK", "<> 'RUN_LIMIT'"], ["RUN_LIMIT_REQUEST", "= 'RUN_LIMIT'"]] as const).map(([type, kind]) => list(type, `h.id AS source_id, ${noRun}, h.reason AS detail, h.request, h.kind AS hold_kind, h.held_at AS waiting_since`, "JOIN task_holds h ON h.task_id = t.id", `h.kind ${kind} AND h.stopped_at IS NULL AND h.released_at IS NULL AND ${managed} AND ${open}`)),
         // Planning cannot supersede a delivery failure. The manager retries failures itself and holds the task when it cannot.
@@ -899,8 +899,8 @@ function createTaskGateRepository(db: DatabasePort): TaskGateRepository {
       const eligibilityParams: unknown[] = [taskId, headSha];
       if (policy.excludedReviewerId) { eligibility.push("reviewer_id <> ?"); eligibilityParams.push(policy.excludedReviewerId); }
       if (policy.allowedReviewerIds.length) { eligibility.push(`reviewer_id IN (${policy.allowedReviewerIds.map(() => "?").join(", ")})`); eligibilityParams.push(...policy.allowedReviewerIds); }
-      const count = Number((await db.prepare(`SELECT COUNT(*) AS count FROM task_gate_approvals WHERE ${eligibility.join(" AND ")}`).get(...eligibilityParams))?.count ?? 0);
-      if (count >= policy.requiredReviewerCount) await db.prepare("UPDATE task_gate_evidence SET approved_head_sha = head_sha, approved_by_id = ?, approved_at = ?, updated_at = ? WHERE task_id = ? AND head_sha = ?").run(actorId, now, now, taskId, headSha);
+      const reviewers = new Set((await db.prepare(`SELECT reviewer_id FROM task_gate_approvals WHERE ${eligibility.join(" AND ")}`).all(...eligibilityParams)).map(row => text(row.reviewer_id)));
+      if (reviewers.size >= policy.requiredReviewerCount && policy.named?.every(id => reviewers.has(id)) !== false) await db.prepare("UPDATE task_gate_evidence SET approved_head_sha = head_sha, approved_by_id = ?, approved_at = ?, updated_at = ? WHERE task_id = ? AND head_sha = ?").run(actorId, now, now, taskId, headSha);
       else await db.prepare("UPDATE task_gate_evidence SET approved_head_sha = NULL, approved_by_id = NULL, approved_at = NULL, updated_at = ? WHERE task_id = ? AND head_sha = ?").run(now, taskId, headSha);
       return this.findByTask(taskId);
     },

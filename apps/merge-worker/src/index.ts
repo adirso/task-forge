@@ -20,7 +20,7 @@ if (!Number.isFinite(checkTimeout) || checkTimeout <= 0) throw new Error("Invali
 if (!env.MERGE_WORKER_GITHUB_BOT_LOGIN?.endsWith("[bot]")) {
   console.warn("Merge Worker: set MERGE_WORKER_GITHUB_BOT_LOGIN to the dedicated App login including [bot]. Unverified branch updates require fresh approval.");
 }
-const github = new GithubClient(githubToken, fetch, env.MERGE_WORKER_GITHUB_BOT_LOGIN);
+const github = new GithubClient(githubToken, fetch, env.MERGE_WORKER_ALLOW_BOT_REVIEWS, env.MERGE_WORKER_GITHUB_BOT_LOGIN);
 const controller = new AbortController();
 process.once("SIGINT", () => controller.abort()); process.once("SIGTERM", () => controller.abort());
 const interval = Number(env.MERGE_WORKER_POLL_INTERVAL_MS ?? 30_000);
