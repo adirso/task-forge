@@ -16,6 +16,7 @@ export const WRITE_PERMISSIONS: Record<string, Requirement> = {
   "PATCH /api/projects/order": "project:manage",
   "PATCH /api/projects/:id": "project:manage",
   "DELETE /api/projects/:id": "project:manage",
+  "PUT /api/agent-work/:scope": "UNRESTRICTED_ONLY",
   "POST /api/projects/:id/agent-workflow/enable": "project:manage",
   "POST /api/projects/:id/archive": "project:manage",
   "POST /api/projects/:id/restore": "project:manage",

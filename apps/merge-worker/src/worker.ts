@@ -2,6 +2,8 @@ import { randomUUID } from "node:crypto";
 import { parseDeliveryMonitorPullRequestUrl, type Task, type TaskGate } from "@taskforge/contracts";
 import type { GithubClient } from "./github.js";
 
+export class WorkPaused extends Error {}
+
 export type MergeTask = { id: string; pullRequestUrl: string };
 /** Cancelled tasks never merge; the API enforces the same rule if one is cancelled during a sweep. */
 export const needsSync = (task: { pullRequestUrl: string | null; pullRequestState: string | null; status: string }) =>
@@ -21,6 +23,7 @@ type Sweep = Map<string, { count: number; busy: boolean }>;
 export async function syncTask(task: MergeTask, github: Pick<GithubClient, "pullRequest" | "evidence" | "merge" | "feedback" | "target" | "verifiedUpdate" | "enqueue" | "update"> & Partial<Pick<GithubClient, "diff">>, api: TaskforgeRequest, sweep: Sweep = new Map(), blocked = false) {
   const path = `/api/tasks/${task.id}/gate`;
   const initial = await api(path);
+  if (initial.workPaused) return;
   let gate: TaskGate | null = initial.gate;
   let failure = "GITHUB_ERROR";
   try {
@@ -142,7 +145,9 @@ export async function syncTask(task: MergeTask, github: Pick<GithubClient, "pull
     } finally {
       await api(`${path}/lease`, "POST", { ...lease, release: true }).catch(() => undefined);
     }
-  } catch {
+  } catch (error) {
+    // A pause after the initial snapshot leaves the human authorization in the queue.
+    if (error instanceof WorkPaused) return;
     // Report against the binding the human authorized: GitHub may have failed before returning the PR.
     // TaskForge rejects it if the head, PR, target or authorization changed since. A recorded failure is not repeated.
     if (gate?.delivery?.status === "WAITING" && gate.mergedHeadSha === gate.headSha && gate.delivery.pullRequestUrl === task.pullRequestUrl) {

@@ -1,3 +1,4 @@
+import { workPaused } from "./work-pause.js";
 import { randomUUID } from "node:crypto";
 import { DEFAULT_AGENT_WORKFLOW, MAX_PROVIDER_WAITS } from "@taskforge/contracts";
 import { findSubstitute } from "./agent-eligibility.js";
@@ -54,7 +55,7 @@ export async function parkRun(r: RepositorySet, project: ProjectEntity, task: Ta
   // The interrupted claim used an attempt. A limit must not eat into the failure budget, so give it back.
   const shared = { status: "PENDING" as const, completedAt: null, lastError: null, retryReason: reason, retryCount: waits, maxAttempts: run.maxAttempts + (attempted ? 1 : 0) };
   // One move per run keeps two limited agents from passing it back and forth, and keeps every author on record.
-  const substitute = run.movedFromAgentId ? null : await findSubstitute(r, project, task, run.kind, agentId, now);
+  const substitute = run.movedFromAgentId || await workPaused(r, project.id) ? null : await findSubstitute(r, project, task, run.kind, agentId, now);
   if (substitute) {
     const moved = await settle({ ...shared, assignedAgentId: substitute.id, movedFromAgentId: agentId }, "agent_run.moved_for_provider_limit", `The run moved to ${substitute.name} because of a provider limit. ${reason}`, { targetAgentId: substitute.id });
     const reassigned = await r.tasks.update(task.id, { assigneeId: substitute.id });
@@ -69,6 +70,7 @@ export async function parkRun(r: RepositorySet, project: ProjectEntity, task: Ta
 /** Offer a waiting run again once its time has come, or end it when the task no longer needs it. */
 export async function resumeWaitingRun(r: RepositorySet, runId: string, now: string, newId: () => string = randomUUID) {
   const found = await r.runs.findById(runId);
+  if (found && await workPaused(r, found.projectId)) return;
   if (!found) return;
   await r.plans.lockTask(found.taskId);
   // Read again under the lock: another server or a person may have been faster.

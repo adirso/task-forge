@@ -722,3 +722,28 @@ test("only the owner or an administrator can start the next phase, and only once
   await call("PATCH", `/phases/${finished.id}`, admin, { isActive: true });
   assert.equal((await phases()).find((phase) => phase.isActive)!.id, finished.id);
 });
+
+test("Telegram pause and resume require a fresh confirmation from the connected owner", async () => {
+  await configure();
+  await connect(owner, 501);
+  await connect(outsider, 601);
+  const state = () => call("GET", `/agent-work/${projectId}`, owner);
+  assert.match(await say(501, "/pause workspace maintenance"), /administrator/);
+  assert.match(await say(601, "/pause ALR maintenance"), /owner/);
+  const prompt = await say(501, "/pause ALR --now maintenance");
+  const command = prompt.match(/\/confirm \w+/)?.[0];
+  assert.ok(command, prompt);
+  assert.equal((await state()).length, 0);
+  await say(601, command);
+  assert.equal((await state()).length, 0);
+  await say(501, command);
+  const [pause] = await state();
+  assert.equal(pause.reason, "maintenance");
+  assert.equal(pause.stopNow, true);
+  assert.equal(pause.actor, "Owner");
+  const resume = (await say(501, "/resume ALR fixed")).match(/\/confirm \w+/)?.[0];
+  assert.ok(resume);
+  await say(501, resume);
+  await say(501, command);
+  assert.equal((await state()).length, 0);
+});

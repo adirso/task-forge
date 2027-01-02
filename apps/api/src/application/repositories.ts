@@ -186,6 +186,7 @@ export interface WebhookDeliveryRepository {
   create(input: WebhookDeliveryEntity): Promise<WebhookDeliveryEntity>;
   findById(id: string): Promise<WebhookDeliveryEntity | null>;
   list(filters: { agentId?: string; status?: WebhookDeliveryEntity["status"]; limit: number }): Promise<WebhookDeliveryEntity[]>;
+  staggerDue(scope: string, now: string, intervalMs: number): Promise<void>;
   listDue(now: string, limit: number): Promise<string[]>;
   claim(id: string, now: string, lockedUntil: string): Promise<boolean>;
   markDelivered(id: string, deliveredAt: string, httpStatus: number): Promise<void>;
@@ -195,7 +196,12 @@ export interface WebhookDeliveryRepository {
   metrics(): Promise<Record<WebhookDeliveryEntity["status"], number>>;
   purgeDelivered(before: string, limit: number): Promise<number>;
 }
+export interface WorkPause { scope: string; actor: string; at: string; reason: string; stopNow: boolean }
+
 export interface AgentRunRepository {
+  pauses(projectId: string): Promise<WorkPause[]>;
+  setPause(scope: string, pause: WorkPause | null): Promise<void>;
+  running(scope: string): Promise<AgentRunEntity[]>;
   create(input: AgentRunEntity): Promise<AgentRunEntity>;
   findById(id: string): Promise<AgentRunEntity | null>;
   listForTask(taskId: string): Promise<AgentRunEntity[]>;
@@ -307,6 +313,7 @@ export interface AlertRepository {
   markDelivered(id: string, now: string, messageKey: string | null): Promise<void>;
   findByMessage(messageKey: string): Promise<{ userId: string; itemId: string; itemType: AlertItemType } | null>;
   /** Whether anyone who can sign in is connected to this chat. */
+  connectedUser(channel: AlertChannelId, destination: string): Promise<string | null>;
   isConnected(channel: AlertChannelId, destination: string): Promise<boolean>;
   /** Become, or stay, the only server reading this channel. False while another server is. */
   holdReader(channel: AlertChannelId, holder: string, now: string, expiresAt: string): Promise<boolean>;

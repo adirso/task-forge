@@ -1,3 +1,4 @@
+import { assertWorkAllowed } from "./work-pause.js";
 import type { WebhookDelivery } from "@taskforge/contracts";
 import type { RequestContext } from "./context.js";
 import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from "./errors.js";
@@ -40,6 +41,8 @@ export class WebhookDeliveryApplicationService implements WebhookDeliveryService
     return this.unitOfWork.run(async (repositories) => {
       const delivery = await repositories.webhookDeliveries.findById(deliveryId);
       if (!delivery) throw new NotFoundError("Webhook delivery");
+      const task = delivery.taskId ? await repositories.tasks.findById(delivery.taskId) : null;
+      await assertWorkAllowed(repositories, task?.projectId ?? "workspace");
       if (delivery.status !== "FAILED") throw new ValidationError("Only terminally failed webhook deliveries can be retried");
       if (!(await repositories.webhookDeliveries.retry(deliveryId, this.now()))) throw new ConflictError("Webhook delivery status changed before it could be retried");
       const retried = await repositories.webhookDeliveries.findById(deliveryId);

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { TaskGate } from "@taskforge/contracts";
-import { needsSync, ordered, syncTask } from "../src/worker.js";
+import { WorkPaused, needsSync, ordered, syncTask } from "../src/worker.js";
 
 const head = "a".repeat(40), url = "https://github.com/example/repo/pull/1";
 function fixture(targetBase = "main") {
@@ -352,4 +352,19 @@ test("queue reports keep the verified diff, and a moved target waits for the nex
   assert.equal(moved.merged(), 0);
   assert.deepEqual(moved.results, []);
   for (const body of reports) assert.deepEqual(body.diff, diff);
+});
+
+test("a pause during execution leaves the authorized merge waiting for a later sweep", async () => {
+  const f = fixture();
+  const task = { id: "task", pullRequestUrl: url };
+  await syncTask(task, f.github, async () => ({ workPaused: true }));
+  assert.equal(f.reads(), 0);
+  await syncTask(task, f.github, async (path, method, body) => {
+    if (path.endsWith("/execute")) throw new WorkPaused();
+    return f.api(path, method, body);
+  });
+  assert.equal(f.results.length, 0);
+  assert.equal(f.merged(), 0);
+  await syncTask(task, f.github, f.api);
+  assert.equal(f.merged(), 1);
 });
