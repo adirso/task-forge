@@ -65,8 +65,7 @@ export async function repairPullRequest(r: RepositorySet, context: RequestContex
   // Gate recording locks the task. Stable IDs survive retries, dispositions and head changes.
   let added = 0;
   for (const item of feedback) {
-    const hash = createHash("sha256").update(JSON.stringify([task.id, task.pullRequestUrl, item.sourceId])).digest("hex");
-    const id = `${hash.slice(0,8)}-${hash.slice(8,12)}-8${hash.slice(13,16)}-a${hash.slice(17,20)}-${hash.slice(20,32)}`;
+    const id = reviewFindingId(task, item);
     if (await r.findings.findById(id)) continue;
     await r.findings.create({
       id, taskId: task.id, authorId: context.actor.userId, runId: gate.implementationRunId,
@@ -123,4 +122,9 @@ async function findObstacle(r: RepositorySet, project: ProjectEntity, task: Task
   try { await assertAgentBudgetAllows(r, task); }
   catch (error) { if (error instanceof ValidationError) return error.message; throw error; }
   return null;
+}
+
+export function reviewFindingId(task: TaskEntity, item: ReviewFeedback) {
+  const hash = createHash("sha256").update(JSON.stringify([task.id, task.pullRequestUrl, item.sourceId])).digest("hex");
+  return `${hash.slice(0,8)}-${hash.slice(8,12)}-8${hash.slice(13,16)}-a${hash.slice(17,20)}-${hash.slice(20,32)}`;
 }

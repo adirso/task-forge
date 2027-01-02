@@ -183,3 +183,15 @@ test("the worker reports changes with gate evidence and does not merge on an old
   assert.deepEqual(reported, { ...await f.github.evidence(url, f.pr), feedback });
   assert.equal(f.merged(), 0);
 });
+
+test("a fresh authorization executes after TaskForge accepts a still-visible summary", async () => {
+  const f = fixture();
+  const feedback = async () => [{ sourceId: "summary", body: "fix", filePath: null, lineNumber: null }];
+  await syncTask({ id: "task", pullRequestUrl: url }, { ...f.github, feedback }, async (path, method, body) => {
+    const { gate } = await f.api(path, method, body);
+    return { gate: { ...gate, feedbackHandled: method === "PUT" } };
+  });
+  assert.ok(f.calls.includes("POST /api/tasks/task/gate/execute"));
+  assert.equal(f.merged(), 1);
+  assert.equal(f.results.at(-1).status, "MERGED");
+});

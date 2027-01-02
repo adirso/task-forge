@@ -44,16 +44,22 @@ export class GithubClient {
   async feedback(url: string, head: string): Promise<ReviewFeedback[]> {
     const { repo, number } = this.root(url);
     const reviews = await this.pages(`${repo}/pulls/${number}/reviews`);
-    // REST lists reviews chronologically. A later approval supersedes a change request.
-    const latest = new Map<string, typeof reviews[number]>();
+    // REST lists reviews chronologically. Each approval or dismissal clears that author's batch.
+    const requests = new Map<string, typeof reviews>();
     for (const review of reviews) {
-      if (review.user?.login && ["APPROVED", "DISMISSED", "CHANGES_REQUESTED"].includes(review.state))
-        latest.set(review.user.login, review);
+      const login = review.user?.login;
+      if (!login) continue;
+      if (review.state === "APPROVED" || review.state === "DISMISSED") requests.delete(login);
+      if (review.state === "CHANGES_REQUESTED" && review.node_id) {
+        const batch = requests.get(login) ?? [];
+        batch.push(review);
+        requests.set(login, batch);
+      }
     }
     const accepted = new Map<string, string>();
     const feedback: ReviewFeedback[] = [];
-    for (const [login, review] of latest) {
-      if (review.state !== "CHANGES_REQUESTED" || !review.node_id) continue;
+    for (const [login, batch] of requests) {
+      const review = batch[0];
       const bot = review.user.type === "Bot" || /\[bot\]$/i.test(login);
       // App bots have no collaborator permission. Only explicitly trusted bots bypass it.
       const trusted = bot && this.botReviews.split(",").some(entry =>
@@ -64,8 +70,10 @@ export class GithubClient {
         if (!["admin", "maintain", "write"].includes(access?.permission)) continue;
       }
       // Re-poll outstanding requests across pushes, including while a repair is busy.
-      accepted.set(review.node_id, loginKey(login));
-      if (review.body?.trim()) feedback.push({ sourceId: review.node_id, body: review.body, filePath: null, lineNumber: null });
+      for (const request of batch) {
+        accepted.set(request.node_id, loginKey(login));
+        if (request.body?.trim()) feedback.push({ sourceId: request.node_id, body: request.body, filePath: null, lineNumber: null });
+      }
     }
     if (!accepted.size) return [];
     // REST line positions cannot distinguish a resolved thread from an open one.

@@ -89,3 +89,17 @@ test("only current change requests from writers contribute unresolved line comme
   assert.deepEqual(result[3], { sourceId: "file", filePath: "src/a.ts", lineNumber: null, body: "fix" });
   assert.deepEqual((await new GithubClient("", fetcher, "robot[bot]").feedback(url, head)).map(item => item.sourceId), ["writer", "robot[bot]", "old", "inline", "file", "bot-line"]);
 });
+
+test("a writer's successive requests retain both summaries and open threads since the last reset", async () => {
+  const review = (id: string, state = "CHANGES_REQUESTED") => ({ user: { login: "writer", type: "User" }, node_id: id, state, body: id });
+  const reviews = [review("old"), review("reset", "DISMISSED"), review("first"), review("note", "COMMENTED"), review("second")];
+  const nodes = reviews.map(r => ({ isResolved: false, isOutdated: false, path: "a.ts", line: 4,
+    comments: { nodes: [{ id: "c-" + r.node_id, author: r.user, body: "fix", pullRequestReview: { id: r.node_id } }] } }));
+  const fetcher: typeof fetch = async input => {
+    if (String(input).includes("/reviews?")) return Response.json(reviews);
+    if (String(input).endsWith("/permission")) return Response.json({ permission: "write" });
+    return Response.json({ data: { repository: { pullRequest: { headRefOid: head, reviewThreads: { nodes, pageInfo: { hasNextPage: false } } } } } });
+  };
+  const result = await new GithubClient("", fetcher).feedback(url, head);
+  assert.deepEqual(result.map(item => item.sourceId), ["first", "second", "c-first", "c-second"]);
+});

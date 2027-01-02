@@ -501,7 +501,12 @@ test("review feedback is redacted, deduplicated across restarts and capped", asy
   assert.equal(findings.length, 2);
   assert.ok(findings.some((f: any) => f.filePath === item.filePath && f.lineNumber === 8 && f.body.includes("[REDACTED]")));
   assert.equal((await getTask(task.id)).status, "RE_REVIEW");
-  await report(task.id, { ...next, feedback: [{ ...item, sourceId: "another" }] });
+  assert.equal((await report(task.id, next)).gate.feedbackHandled, false);
+  for (const finding of findings) {
+    await call("POST", `/findings/${finding.id}/disposition`, { disposition: "ACCEPTED", reason: "Verified fix", headSha: sha("b") }, owner);
+  }
+  assert.equal((await report(task.id, next)).gate.feedbackHandled, true);
+  assert.equal((await report(task.id, { ...next, feedback: [{ ...item, sourceId: "another" }] })).gate.feedbackHandled, false);
   assert.equal((await getGate(task.id)).repair!.latest!.status, "STOPPED");
   assert.equal((await getRuns(task.id)).filter(run => run.kind === "FIX").length, 1);
 });
