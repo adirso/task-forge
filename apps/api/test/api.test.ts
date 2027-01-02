@@ -3525,7 +3525,7 @@ for (const recovery of ["success", "failed read", "human retry"]) test(`verified
   await f.call(f.ownerToken, "POST", path + "/merge", { headSha: f.headSha });
   const target = "b".repeat(40), headSha = "c".repeat(40);
   for (const position of [2, 1]) {
-    await f.call(token, "PUT", path, { ...evidence(f.headSha), queue: { position, reason: "target update", updateTarget: target } });
+    await f.call(token, "PUT", path, { ...evidence(f.headSha), queue: { position, reason: "checks", updateTarget: target, checksSince: 1 } });
   }
   assert.equal((await f.notes()).filter(note => note.startsWith("Merge queue")).length, 1);
   if (recovery !== "success") {
@@ -3533,6 +3533,7 @@ for (const recovery of ["success", "failed read", "human retry"]) test(`verified
     if (recovery === "human retry") {
       const retry = await f.call(f.ownerToken, "POST", path + "/merge", { headSha: f.headSha });
       assert.equal(retry.gate.delivery.queue.updateTarget, target);
+      assert.equal(retry.gate.delivery.queue.checksSince, undefined);
     }
   }
   const carried = await f.call(token, "PUT", path, { ...evidence(headSha), verifiedUpdate: { previous: f.headSha, target } });

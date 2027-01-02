@@ -108,7 +108,13 @@ export class TaskGateApplicationService implements TaskGateService {
       if (project.reviewPolicy.requireIndependentReview && !gate.implementationAgentId) throw new ValidationError("Independent review requires recorded implementation provenance for the current PR head");
       if (eligibleApprovals.length < project.reviewPolicy.requiredReviewerCount) throw new ValidationError(`The current review policy requires ${project.reviewPolicy.requiredReviewerCount} eligible agent approval(s)`);
       if (gate.delivery && gate.delivery.pullRequestUrl !== task.pullRequestUrl) throw new ValidationError("The task PR changed; fresh evidence and approval are required");
-      if (gate.delivery) await r.gates.save({ ...gate, delivery: { ...gate.delivery, queue: gate.delivery.status === "FAILED" && !gate.delivery.queue?.updateTarget ? undefined : gate.delivery.queue, status: "WAITING", error: null }, updatedAt: this.now() });
+      if (gate.delivery) {
+        let queue = gate.delivery.queue;
+        if (gate.delivery.status === "FAILED") {
+          queue = queue?.updateTarget ? { position: queue.position, reason: "target update", updateTarget: queue.updateTarget } : undefined;
+        }
+        await r.gates.save({ ...gate, delivery: { ...gate.delivery, queue, status: "WAITING", error: null }, updatedAt: this.now() });
+      }
       const merged = await r.gates.merge(taskId, headSha, context.actor.userId, this.now()); if (!merged) throw new ValidationError("The PR head changed before merge authorization");
       // Authorization is not a merge: pullRequestState changes only when a confirmed source such as Delivery Monitor reports it.
       await r.activity.record({ projectId: task.projectId, taskId, actorId: context.actor.userId, action: "task.merge_authorized", metadata: { headSha, approvedById: gate.approvedById } }); return merged;

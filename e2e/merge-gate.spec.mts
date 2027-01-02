@@ -21,6 +21,7 @@ for (const suite of ["workspace browser smoke", "mobile workspace smoke"]) test(
   const workerToken = (await call("POST", `/users/${worker.id}/tokens`, { name: "Merge execution", permissions: ["task:read", "task:gate:evidence", "task:gate:execute"] })).token;
   const { task } = await call("POST", `/projects/${project.id}/tasks`, { title: "Reviewed commit awaits merge", status: "IN_REVIEW", pullRequestUrl: "https://github.com/example/repo/pull/1", pullRequestState: "OPEN" });
   const binding = { headSha: "a".repeat(40), pullRequestUrl: task.pullRequestUrl, baseRef: "main" };
+  const target = "b".repeat(40);
   let failLookup = false;
   let failMerge = true;
   let mergeRequests = 0;
@@ -28,7 +29,9 @@ for (const suite of ["workspace browser smoke", "mobile workspace smoke"]) test(
   let onFinalRead: (() => Promise<unknown>) | null = null;
   const github = new GithubClient("test-only", async (input, init) => {
     const path = String(input);
-    if (path.includes("/protection/")) return Response.json({ contexts: ["Quality"] });
+    if (path.endsWith("/graphql")) return Response.json({ data: { repository: { mergeQueue: null, ref: { target: { oid: target } } }, node: { mergeQueueEntry: null } } });
+    if (path.includes("/compare/")) return Response.json({ merge_base_commit: { sha: target } });
+    if (path.includes("/protection/")) return Response.json({ strict: true, contexts: ["Quality"] });
     if (path.includes("/rules/") || path.includes("/statuses")) return Response.json([]);
     if (path.includes("/check-runs")) return Response.json({ check_runs: [{ name: "Quality", head_sha: binding.headSha, status: "completed", conclusion: "success", app: { id: 42 } }] });
     if (init?.method === "PUT") {
@@ -38,7 +41,7 @@ for (const suite of ["workspace browser smoke", "mobile workspace smoke"]) test(
     }
     if (failLookup) return Response.json({ message: "Bad credentials" }, { status: 401 });
     if (++reads === 2) await onFinalRead?.();
-    return Response.json({ head: { sha: binding.headSha }, base: { ref: "main" }, state: "open", merged: false, draft: false });
+    return Response.json({ node_id: "PR_example", head: { sha: binding.headSha }, base: { ref: "main" }, state: "open", merged: false, draft: false });
   });
   const synchronize = () => syncTask(task, github, (path, method = "GET", body) => call(method, path.replace(/^\/api/, ""), body, workerToken));
   await synchronize(); // The real worker discovers CI and records evidence through HTTP.
@@ -76,14 +79,14 @@ for (const suite of ["workspace browser smoke", "mobile workspace smoke"]) test(
   await page.reload();
   await expect(panel.getByRole("status")).toContainText("Task cancelled");
   await expect(panel.getByRole("button")).toHaveCount(0);
-  const reopenAndAuthorize = async () => {
+  const reopenAndAuthorize = async (expectedStatus: string) => {
     await call("PATCH", `/tasks/${task.id}`, { status: "IN_REVIEW" });
     await page.reload();
     await expect(panel.getByRole("status")).toContainText("Awaiting human merge authorization");
     await panel.getByRole("button", { name: "Authorize merge" }).click();
-    await expect(panel.getByRole("status")).toContainText("Merge authorized");
+    await expect(panel.getByRole("status")).toContainText(expectedStatus);
   };
-  await reopenAndAuthorize();
+  await reopenAndAuthorize("Merge authorized");
   // Cancelling while the worker makes its final pull request read still stops the merge.
   reads = 0;
   onFinalRead = () => call("PATCH", `/tasks/${task.id}`, { status: "CANCELLED" });
@@ -91,7 +94,7 @@ for (const suite of ["workspace browser smoke", "mobile workspace smoke"]) test(
   expect(reads).toBe(2);
   expect(mergeRequests).toBe(1);
   onFinalRead = null;
-  await reopenAndAuthorize();
+  await reopenAndAuthorize("Merge queue #1. Waiting for merge.");
   await synchronize();
   expect(mergeRequests).toBe(2);
   await expect(panel.getByRole("status")).toContainText("confirmed by GitHub", { timeout: 10_000 });
