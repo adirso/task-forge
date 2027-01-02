@@ -67,10 +67,13 @@ for (const [state, expected] of [
 });
 
 test("approval proof requires a verified GitHub merge with exactly the expected ordered parents", async () => {
-  const commit = { sha: head, commit: { verification: { verified: true } }, committer: { login: "web-flow" }, parents: [{ sha: "old" }, { sha: "target" }] };
-  const client = new GithubClient("test-only", async () => Response.json(commit));
+  const commit = { author: { type: "Bot", login: "worker[bot]" }, sha: head, commit: { verification: { verified: true } }, committer: { login: "web-flow" }, parents: [{ sha: "old" }, { sha: "target" }] };
+  const client = new GithubClient("test-only", async () => Response.json(commit), "worker[bot]");
   assert.ok(await client.verifiedUpdate(url, head, "old", "target"));
   assert.equal(await client.verifiedUpdate(url, head, "old", "other"), false);
+  commit.author.login = "someone";
+  assert.equal(await client.verifiedUpdate(url, head, "old", "target"), false);
+  commit.author.login = "worker[bot]";
   commit.commit.verification.verified = false;
   assert.equal(await client.verifiedUpdate(url, head, "old", "target"), false);
 });

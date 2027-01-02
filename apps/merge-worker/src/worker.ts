@@ -21,6 +21,7 @@ type Sweep = Map<string, { count: number; busy: boolean }>;
 export async function syncTask(task: MergeTask, github: Pick<GithubClient, "pullRequest" | "evidence" | "merge" | "target" | "verifiedUpdate" | "enqueue" | "update">, api: TaskforgeRequest, sweep: Sweep = new Map(), blocked = false) {
   const path = `/api/tasks/${task.id}/gate`;
   let gate: TaskGate | null = (await api(path)).gate;
+  let failure = "GITHUB_ERROR";
   try {
     const pr = await github.pullRequest(task.pullRequestUrl);
     const binding = { headSha: pr.head.sha, pullRequestUrl: task.pullRequestUrl, baseRef: pr.base.ref };
@@ -47,8 +48,10 @@ export async function syncTask(task: MergeTask, github: Pick<GithubClient, "pull
     const lane = sweep.get(key) ?? { count: 0, busy: false };
     sweep.set(key, lane);
     const position = ++lane.count;
-    const report = async (reason: string, updateTarget?: string) => {
-      const queue = { position, reason, updateTarget };
+    const prior = gate.delivery?.queue;
+    const report = async (reason: string, updateTarget?: string, submitted = prior?.submitted) => {
+      const checksSince = reason === "checks" ? prior?.checksSince ?? Date.now() : undefined;
+      const queue = { position, reason, updateTarget, submitted, checksSince };
       if (JSON.stringify(queue) !== JSON.stringify(gate?.delivery?.queue)) await api(path, "PUT", { ...evidence, queue });
     };
     if (evidence.mergeConflict || evidence.checks.some(check => check.status === "FAIL")) {
@@ -60,6 +63,11 @@ export async function syncTask(task: MergeTask, github: Pick<GithubClient, "pull
       return;
     }
     if (evidence.checks.some(check => check.status !== "PASS")) {
+      const limit = Number(process.env.MERGE_WORKER_CHECK_TIMEOUT_MINUTES ?? 120);
+      if (prior?.checksSince !== undefined && Date.now() - prior.checksSince >= limit * 60_000) {
+        failure = "CHECKS_NOT_PASSING";
+        throw new Error("Required checks timed out");
+      }
       await report("checks", verifiedUpdate ? undefined : pending);
       lane.busy = true;
       return;
@@ -80,19 +88,22 @@ export async function syncTask(task: MergeTask, github: Pick<GithubClient, "pull
       }
       const target = await github.target(task.pullRequestUrl, current);
       if (target.queued) {
-        await report("GitHub queue");
+        await report("GitHub queue", undefined, true);
         lane.busy = true;
         return;
       }
+      if (prior?.submitted) throw new Error("GitHub queue entry removed");
       const update = !target.native && !target.current;
-      await report(target.native ? "GitHub queue" : update ? "target update" : "merge", update ? target.sha : undefined);
+      if (!target.native) await report(update ? "target update" : "merge", update ? target.sha : undefined);
       if (!update && !target.native) {
         // The REST merge endpoint guards the head only. Strict checks close the final base race.
         if (!evidence.strict) throw new Error("Strict branch protection required");
         const latest = await github.target(task.pullRequestUrl, current);
         if (latest.sha !== target.sha || !latest.current || latest.native) return;
       }
-      // Keep this the last step before the write: a cancellation or revoked approval during any GitHub read must stop the merge.
+      // Persist intent before submission so a crash cannot cause automatic resubmission.
+      if (target.native) await report("GitHub queue", undefined, true);
+      // Revalidate authorization after all GitHub reads.
       await api(`${path}/execute`, "POST", binding);
       if (performance.now() - started > 180_000) return;
       if (target.native) {
@@ -105,7 +116,10 @@ export async function syncTask(task: MergeTask, github: Pick<GithubClient, "pull
           await github.update(task.pullRequestUrl, binding.headSha);
           lane.busy = true;
         } catch {
-          await api(path, "PUT", { ...evidence, mergeConflict: true, queue: { position, reason: "repair" } });
+          const refreshed = await github.pullRequest(task.pullRequestUrl);
+          if (refreshed.head.sha === binding.headSha && refreshed.base.ref === binding.baseRef && refreshed.mergeable_state === "dirty") {
+            await api(path, "PUT", { ...evidence, mergeConflict: true, queue: { position, reason: "repair" } });
+          }
           throw new Error("Target update failed");
         }
         return;
@@ -121,7 +135,7 @@ export async function syncTask(task: MergeTask, github: Pick<GithubClient, "pull
     if (gate?.delivery?.status === "WAITING" && gate.mergedHeadSha === gate.headSha && gate.delivery.pullRequestUrl === task.pullRequestUrl) {
       // Store a fixed category; never persist GitHub bodies, headers, or credentials.
       const { pullRequestUrl, baseRef } = gate.delivery;
-      await api(`${path}/result`, "POST", { headSha: gate.headSha, pullRequestUrl, baseRef, status: "FAILED", error: "GITHUB_ERROR" }).catch(() => undefined);
+      await api(`${path}/result`, "POST", { headSha: gate.headSha, pullRequestUrl, baseRef, status: "FAILED", error: failure }).catch(() => undefined);
     }
     throw new Error("Merge synchronization failed; inspect permissions, required checks and gate status");
   }

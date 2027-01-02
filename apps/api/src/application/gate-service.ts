@@ -56,7 +56,7 @@ export class TaskGateApplicationService implements TaskGateService {
         pullRequestUrl: input.pullRequestUrl, baseRef: input.baseRef!, status: changedHead ? "WAITING" : existing?.delivery?.status ?? "WAITING", error: changedHead ? null : existing?.delivery?.error ?? null, confirmedAt: changedHead ? null : existing?.delivery?.confirmedAt ?? null } : changedHead ? null : existing?.delivery ?? null, taskId, headSha: input.headSha, requiredChecks: [...new Set(input.requiredChecks)], requiredArtifactTypes: [...new Set(requiredArtifactTypes)], checks: input.checks, implementationRunId: handoff?.runId ?? (changedHead ? null : existing?.implementationRunId ?? null), implementationAgentId: implementationAgentId ?? (changedHead ? null : existing?.implementationAgentId ?? null), approvals: changedHead ? [] : existing?.approvals ?? [], approvedHeadSha: carry ? input.headSha : changedHead ? null : existing?.approvedHeadSha ?? null, approvedById: changedHead ? null : existing?.approvedById ?? null, approvedAt: changedHead ? null : existing?.approvedAt ?? null, mergedHeadSha: carry ? input.headSha : changedHead ? null : existing?.mergedHeadSha ?? null, mergedById: changedHead ? null : existing?.mergedById ?? null, mergedAt: changedHead ? null : existing?.mergedAt ?? null, updatedAt: this.now() };
       if (changedHead) await r.gates.invalidateApprovals(taskId);
       const saved = await r.gates.save(gate);
-      if (input.queue && !changedHead && JSON.stringify(input.queue) !== JSON.stringify(delivery?.queue)) {
+      if (input.queue && !changedHead && input.queue.reason !== delivery?.queue?.reason) {
         const now = this.now();
         const body = `Merge queue #${input.queue.position} for ${targetBase}. Waiting for ${input.queue.reason}.`;
         await r.updates.create({ id: randomUUID(), taskId, authorId: context.actor.userId, body, createdAt: now, updatedAt: now });
@@ -89,7 +89,7 @@ export class TaskGateApplicationService implements TaskGateService {
       if (policy.requireIndependentReview && (!gate.implementationAgentId || gate.implementationAgentId === context.actor.userId)) throw new ForbiddenError("The implementing agent cannot approve its own work");
       if (policy.requireIndependentReview && await this.implementedSharedTask(r, taskId, context.actor.userId)) throw new ForbiddenError("The implementing agent cannot approve its own work");
       if (policy.allowedReviewerAgentIds.length && !policy.allowedReviewerAgentIds.includes(context.actor.userId)) throw new ForbiddenError("This agent is not allowed by the project review policy");
-      await assertVisualProof(r, taskId, headSha);
+      await assertVisualProof(r, taskId, gate.delivery?.reviewedHead ?? headSha);
       const approved = await r.gates.approve(taskId, headSha, context.actor.userId, { requiredReviewerCount: policy.requiredReviewerCount, excludedReviewerId: policy.requireIndependentReview ? gate.implementationAgentId : null, allowedReviewerIds: policy.allowedReviewerAgentIds }, this.now()); if (!approved) throw new ValidationError("The PR head changed before approval");
       const eligibleReviewerCount = this.eligibleApprovals(approved, project.reviewPolicy).length;
       await r.activity.record({ projectId: task.projectId, taskId, actorId: context.actor.userId, action: "task.gate_approved", metadata: { headSha, requiredChecks: gate.requiredChecks, implementationRunId: gate.implementationRunId, reviewerCount: eligibleReviewerCount, requiredReviewerCount: policy.requiredReviewerCount } }); return approved;
@@ -101,12 +101,14 @@ export class TaskGateApplicationService implements TaskGateService {
       const task = await this.lockedTask(r, taskId); const project = await this.authorize(r, context, task.projectId);
       if (context.actor.kind !== "HUMAN" || (context.actor.role !== "ADMIN" && context.actor.userId !== project.ownerId)) throw new ForbiddenError("Only a project owner or administrator can authorize a merge");
       this.assertNotCancelled(task);
-      await this.requireReady(r, taskId, headSha, false); await assertVisualProof(r, taskId, headSha); const gate = await r.gates.findByTask(taskId); if (!gate?.approvedHeadSha || gate.approvedHeadSha !== headSha) throw new ValidationError("A Codex approval for the current PR head is required before merging");
+      const gate = await this.requireReady(r, taskId, headSha, false);
+      await assertVisualProof(r, taskId, gate.delivery?.reviewedHead ?? headSha);
+      if (!gate.approvedHeadSha || gate.approvedHeadSha !== headSha) throw new ValidationError("A Codex approval for the current PR head is required before merging");
       const eligibleApprovals = this.eligibleApprovals(gate, project.reviewPolicy);
       if (project.reviewPolicy.requireIndependentReview && !gate.implementationAgentId) throw new ValidationError("Independent review requires recorded implementation provenance for the current PR head");
       if (eligibleApprovals.length < project.reviewPolicy.requiredReviewerCount) throw new ValidationError(`The current review policy requires ${project.reviewPolicy.requiredReviewerCount} eligible agent approval(s)`);
       if (gate.delivery && gate.delivery.pullRequestUrl !== task.pullRequestUrl) throw new ValidationError("The task PR changed; fresh evidence and approval are required");
-      if (gate.delivery) await r.gates.save({ ...gate, delivery: { ...gate.delivery, status: "WAITING", error: null }, updatedAt: this.now() });
+      if (gate.delivery) await r.gates.save({ ...gate, delivery: { ...gate.delivery, queue: gate.delivery.status === "FAILED" ? undefined : gate.delivery.queue, status: "WAITING", error: null }, updatedAt: this.now() });
       const merged = await r.gates.merge(taskId, headSha, context.actor.userId, this.now()); if (!merged) throw new ValidationError("The PR head changed before merge authorization");
       // Authorization is not a merge: pullRequestState changes only when a confirmed source such as Delivery Monitor reports it.
       await r.activity.record({ projectId: task.projectId, taskId, actorId: context.actor.userId, action: "task.merge_authorized", metadata: { headSha, approvedById: gate.approvedById } }); return merged;

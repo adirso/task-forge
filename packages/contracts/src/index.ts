@@ -1233,7 +1233,7 @@ export interface TaskGate {
   approvals: Array<{ reviewerId: string; approvedAt: string }>;
   approvedHeadSha: string | null; approvedById: string | null; approvedAt: string | null;
   mergedHeadSha: string | null; mergedById: string | null; mergedAt: string | null; updatedAt: string;
-  delivery?: { queue?: { position: number; reason: string; updateTarget?: string }; reviewedHead?: string; pullRequestUrl: string; baseRef: string; status: "WAITING" | "FAILED" | "MERGED"; error: string | null; confirmedAt: string | null } | null;
+  delivery?: { queue?: { position: number; reason: string; updateTarget?: string; submitted?: boolean; checksSince?: number }; reviewedHead?: string; pullRequestUrl: string; baseRef: string; status: "WAITING" | "FAILED" | "MERGED"; error: string | null; confirmedAt: string | null } | null;
   repair?: GateRepair | null;
 }
 /** Automatic repairs of this pull request after failed checks or merge conflicts. */

@@ -23,6 +23,7 @@ function fixture(targetBase = "main") {
     if (path.endsWith("/lease")) return { acquired: true };
     calls.push(`${method} ${path}`);
     if (path.endsWith("/result")) results.push(body);
+    if (method === "PUT" && body.queue) gate.delivery!.queue = body.queue;
     if (method === "PUT" && (body.headSha !== gate.headSha || body.baseRef !== gate.delivery!.baseRef)) gate = { ...gate, headSha: body.headSha, approvedHeadSha: null, mergedHeadSha: null };
     return { gate: { ...gate, targetBase } };
   };
@@ -202,6 +203,10 @@ test("a second green PR needs a new head and fresh checks after the first lands"
 test("update failure reports repair and permits the next item", async () => {
   const sweep = new Map(), failed = fixture(), next = fixture();
   failed.github.target = async () => ({ sha: "d".repeat(40), current: false, native: false, queued: false });
+  failed.github.update = async () => {
+    Object.assign(failed.pr, { mergeable_state: "dirty" });
+    throw new Error("Conflict");
+  };
   let repair = false;
   await assert.rejects(syncTask({ id: "one", pullRequestUrl: url }, failed.github, async (path, method, body: any) => {
     if (body?.mergeConflict) repair = true;
@@ -234,4 +239,36 @@ test("loose protection or a target change during validation prevents a direct me
   race.github.target = async () => ({ sha: String(++reads).repeat(40), current: true, native: false, queued: false });
   await syncTask({ id: "task", pullRequestUrl: url }, race.github, race.api);
   assert.equal(race.merged(), 0);
+});
+
+test("a forbidden branch update fails without reporting a conflict", async () => {
+  const f = fixture();
+  f.github.target = async () => ({ sha: head, current: false, native: false, queued: false });
+  f.github.update = async () => { throw new Error("403"); };
+  const conflicts: boolean[] = [];
+  await assert.rejects(syncTask({ id: "task", pullRequestUrl: url }, f.github, async (path, method, body: any) => {
+    if (body?.mergeConflict) conflicts.push(true);
+    return f.api(path, method, body);
+  }));
+  assert.deepEqual(conflicts, []);
+  assert.equal(f.results.at(-1).status, "FAILED");
+});
+
+for (const reason of ["ejected", "timeout"]) test(`${reason} survives restart and frees the lane`, async () => {
+  const f = fixture(), next = fixture(), sweep = new Map();
+  const task = { id: "first", pullRequestUrl: url };
+  let submissions = 0;
+  f.github.target = async () => ({ sha: head, current: false, native: true, queued: false });
+  f.github.enqueue = async () => { submissions++; };
+  if (reason === "timeout") f.setStatus("PENDING");
+  await syncTask(task, f.github, f.api);
+  if (reason === "timeout") {
+    assert.ok(f.gate.delivery?.queue?.checksSince);
+    f.gate.delivery.queue.checksSince = 0;
+  }
+  await assert.rejects(syncTask(task, f.github, f.api, sweep));
+  assert.equal(submissions, reason === "timeout" ? 0 : 1);
+  assert.equal(f.results.at(-1).status, "FAILED");
+  await syncTask({ ...task, id: "second" }, next.github, next.api, sweep);
+  assert.equal(next.merged(), 1);
 });

@@ -3509,3 +3509,29 @@ test("recordings upload up to the 5 MB limit and stay private to the project", a
   const tooBig = await f.send(f.ownerToken, "POST", `/runs/${f.run.id}/artifacts`, { type: "SCREENSHOT", name: "Big", headSha: f.headSha, mediaType: "video/mp4", data: Buffer.alloc(bytes.length + 1).toString("base64"), metadata: { stage: "AFTER" } });
   assert.equal(tooBig.statusCode, 400, tooBig.body);
 });
+
+test("human retry uses UI proof from the reviewed head after a verified update", async () => {
+  const f = await proofFixture("PRFRETRY");
+  await f.changedFiles(["apps/web/src/App.tsx"]);
+  await f.capture("BEFORE");
+  await f.capture("AFTER");
+  const path = `/tasks/${f.task.id}/gate`;
+  const { token } = await f.call(f.adminToken, "POST", `/users/${f.inboxAgentId}/tokens`, { name: "Worker", permissions: ["task:read", "task:gate:evidence", "task:gate:execute"] });
+  const binding = { pullRequestUrl: "https://github.com/example/repo/pull/9", baseRef: "main" };
+  const evidence = (headSha: string) => ({ ...binding, headSha, requiredChecks: ["Quality"], checks: [{ name: "Quality", status: "PASS", headSha }] });
+  await f.call(token, "PUT", path, evidence(f.headSha));
+  const approval = await f.approve();
+  assert.equal(approval.statusCode, 200, approval.body);
+  await f.call(f.ownerToken, "POST", path + "/merge", { headSha: f.headSha });
+  const target = "b".repeat(40), headSha = "c".repeat(40);
+  for (const position of [2, 1]) {
+    await f.call(token, "PUT", path, { ...evidence(f.headSha), queue: { position, reason: "target update", updateTarget: target } });
+  }
+  assert.equal((await f.notes()).filter(note => note.startsWith("Merge queue")).length, 1);
+  await f.call(token, "PUT", path, { ...evidence(headSha), verifiedUpdate: { previous: f.headSha, target } });
+  await f.call(token, "POST", path + "/execute", { ...binding, headSha });
+  await f.call(token, "POST", path + "/result", { ...binding, headSha, status: "FAILED" });
+  const { gate } = await f.call(f.ownerToken, "POST", path + "/merge", { headSha });
+  assert.equal(gate.delivery.status, "WAITING");
+  assert.equal(gate.delivery.reviewedHead, f.headSha);
+});

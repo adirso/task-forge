@@ -11,7 +11,7 @@ export class GithubError extends Error {
 }
 
 export class GithubClient {
-  constructor(private readonly token: string | (() => Promise<string>), private readonly fetcher: typeof fetch = fetch) {}
+  constructor(private readonly token: string | (() => Promise<string>), private readonly fetcher: typeof fetch = fetch, private readonly botLogin?: string) {}
   private async request(path: string, init: RequestInit = {}, allowMissing = false): Promise<any> {
     const token = typeof this.token === "string" ? this.token : await this.token();
     const response = await this.fetcher(`https://api.github.com${path}`, { ...init, signal: AbortSignal.timeout(30_000), redirect: "error", headers: { accept: "application/vnd.github+json", authorization: `Bearer ${token}`, "content-type": "application/json", "X-GitHub-Api-Version": "2022-11-28" } });
@@ -106,7 +106,8 @@ export class GithubClient {
   async verifiedUpdate(url: string, head: string, previous: string, target: string) {
     const { repo } = this.root(url);
     const commit = await this.request(`${repo}/commits/${head}`);
-    return commit.sha === head && commit.commit.verification.verified === true && commit.committer?.login === "web-flow"
+    return Boolean(this.botLogin?.endsWith("[bot]")) && commit.author?.type === "Bot"
+      && commit.author.login === this.botLogin && commit.sha === head && commit.commit.verification.verified === true && commit.committer?.login === "web-flow"
       && commit.parents.length === 2 && commit.parents[0].sha === previous && commit.parents[1].sha === target;
   }
 
