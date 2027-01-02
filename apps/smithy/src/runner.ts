@@ -184,13 +184,14 @@ type RunContextPack = {
   version: number; fingerprint: string;
   content: {
     approvedPlan?: string;
+    task?: { criteria?: unknown[] };
     history?: { decisions?: Array<{ body?: string }>; recentUpdates?: Array<{ body?: string }>; findings?: TaskFinding[]; summary?: { omittedSummary?: string | null } };
     dependencies?: Array<{ projectKey?: string; number?: number; title?: string; status?: string; isBlocking?: boolean }>;
     attachments?: Array<{ fileName?: string; mimeType?: string; size?: number; downloadUrl?: string }>;
     repository?: { guidanceFiles?: string[]; relevantFiles?: string[] };
   };
 };
-type ContextResponse = { project: { id?: string; key: string; availableStatuses: string[]; localRepoPath?: string | null; repoUrl?: string | null; mergeTarget?: "main" | "phase"; agentWorkflow?: AgentWorkflow | null }; task: AgentEvent["task"] & { updates?: Array<{ body: string }>; findings?: TaskFinding[] } };
+type ContextResponse = { project: { id?: string; key: string; availableStatuses: string[]; localRepoPath?: string | null; repoUrl?: string | null; mergeTarget?: "main" | "phase"; agentWorkflow?: AgentWorkflow | null }; task: AgentEvent["task"] & { criteria?: unknown[]; updates?: Array<{ body: string }>; findings?: TaskFinding[] } };
 type WorktreeFactory = (repo: string, branch: string | null, taskId: string) => Promise<string>;
 
 // Legacy projects have no persisted mapping. Keep their historical routing
@@ -541,6 +542,10 @@ export class SmithyRunner {
         : (task.updates ?? []).map((update) => `Human update: ${redact(update.body)}`);
       const contextPackLines = contextPack ? [
         `Durable context pack: version ${contextPack.version}; fingerprint ${contextPack.fingerprint}. Retries must reuse this stored version unless TaskForge records an explicit refresh.`,
+        ...(contextPack.content.task?.criteria?.length ? [
+          `Acceptance criteria: ${redact(JSON.stringify(contextPack.content.task.criteria))}`,
+          "After publication and before handoff, PATCH the task once per number with criterionProof {number, headSha, type, value}. Use TEST, ARTIFACT (artifact ID), NOTE or NOT_VERIFIED (reason). Reviewers PATCH criterionReview {number, headSha, decision, comment} with ACCEPTED or REJECTED for each criterion.",
+        ] : []),
         ...(contextPack.content.history?.summary?.omittedSummary ? [`History summary: ${redact(contextPack.content.history.summary.omittedSummary)}`] : []),
         ...(contextPack.content.dependencies?.length ? ["Dependencies:", ...contextPack.content.dependencies.map((dependency) => `- ${redact(dependency.projectKey ?? "")}-${dependency.number ?? "?"}: ${redact(dependency.title ?? "")} (${redact(dependency.status ?? "unknown")}${dependency.isBlocking ? ", blocking" : ""})`)] : []),
         ...(contextPack.content.attachments?.length ? ["Attachments:", ...contextPack.content.attachments.map((attachment) => `- ${redact(attachment.fileName ?? "attachment")} (${redact(attachment.mimeType ?? "unknown")}, ${attachment.size ?? 0} bytes): ${redact(attachment.downloadUrl ?? "")}`)] : []),
@@ -555,7 +560,8 @@ export class SmithyRunner {
       const planning = kind === "PLAN";
       const prompt = planning ? [
         "Explore the repository read-only. Submit a plan through Smithy and stop. Do not implement anything.",
-        "Return only JSON with summary (written steps and likely files), expectedFiles (array of repository-relative paths or globs using *, ** and ?, also optional on each subtask), risks and acceptanceEvidence (arrays of strings describing risks and tests), requiresApproval: true, and items: [] unless subtasks are needed. Each subtask needs key, title, description, definitionOfDone and dependencyKeys.",
+        "Return only JSON with summary (written steps and likely files), expectedFiles (array of repository-relative paths or globs using *, ** and ?, also optional on each subtask), risks and acceptanceEvidence (arrays of strings describing risks and tests), acceptanceCriteria (additional ordered requirements for the source task, preserving existing criteria), requiresApproval: true, and items: [] unless subtasks are needed. Each subtask needs key, title, description, definitionOfDone and dependencyKeys. Include acceptanceCriteria as an ordered array of strings on each applicable subtask.",
+        `Existing acceptance criteria: ${redact(JSON.stringify(task.criteria ?? contextPack?.content.task?.criteria ?? []))}`,
         redact(task.title ?? ""), redact(task.description ?? ""), redact(task.definitionOfDone ?? ""), ...memoryUpdates,
       ].join("\n\n") : [...(phase ? [phasePrompt(phase)] : []), `TaskForge task ${projectKey}-${taskNumber}: ${redact(task.title ?? "")}`, `Branch: ${task.branch?.trim() || "(no branch configured)"}`, `Canonical publication (${publicationState}): branch ${redact(publication.branch ?? task.branch ?? "(not recorded)")}; head SHA ${redact(publication.headSha ?? "(not recorded)")}; pull request ${redact(publication.pullRequestUrl ?? prTask.pullRequestUrl ?? "(not recorded)")} (${redact(publication.pullRequestState ?? prTask.pullRequestState ?? "unknown")})`, ...contextPackLines, ...(contextPack?.content.approvedPlan ? ["Approved plan: " + contextPack.content.approvedPlan] : []), redact(task.description ?? ""), `Definition of done: ${redact(task.definitionOfDone ?? "")}`, ...memoryUpdates, ...(event.operatorInput ? [`Operator input: ${redact(event.operatorInput)}`] : []), ...(claimResponse.run?.repairReason ? [`Repair needed: ${redact(claimResponse.run.repairReason)} Fix this on the existing branch. For failed checks, read the check logs first, for example with gh run view --log-failed. For merge conflicts, bring the latest target branch into this branch and resolve them. Then push a new commit.`] : []), ...(claimResponse.run?.retryCount || claimResponse.run?.movedFromAgentId ? ["A provider limit interrupted an earlier attempt of this run. Check the working tree, the branch, and the task for finished work before continuing."] : []), ...(findingLines.length ? ["Review findings:", ...findingLines] : []), this.statusPrompt(task, statuses, workflow, kind, contextEndpoint, runId), `If a decision is required, POST /api/runs/${runId}/interventions with an Idempotency-Key and {"action":"REQUEST_INPUT","controlVersion":${controlVersion},"input":"your concise question"}; stop work after TaskForge accepts it.`, "TaskForge access is available through TASKFORGE_API_URL and the short-lived TASKFORGE_TOKEN. The credential is bound to this task and run; never print, persist, or copy it.", "Report provider output through agent logs and keep human updates focused on decisions and handoffs. Do not merge changes yourself."].join("\n\n");
       const cwd = await taskWorkspace(context.project, config.repo, task.branch ?? event.task?.branch ?? null,

@@ -96,11 +96,16 @@ export async function assembleContextPack(repositories: RepositorySet, run: Agen
   const approved = ["IMPLEMENTATION", "FIX"].includes(run.kind)
     ? (await repositories.plans.listForTask(run.taskId)).find(plan => plan.status === "APPROVED") : undefined;
   const content: AgentContextPackContent = {
-    ...(approved ? { approvedPlan: redact(JSON.stringify({ summary: approved.summary, risks: approved.risks, acceptanceEvidence: approved.acceptanceEvidence, items: approved.items })) } : {}),
+    ...(approved ? { approvedPlan: redact(JSON.stringify({ summary: approved.summary, risks: approved.risks, acceptanceEvidence: approved.acceptanceEvidence, acceptanceCriteria: approved.acceptanceCriteria, items: approved.items })) } : {}),
     schemaVersion: AGENT_CONTEXT_PACK_SCHEMA_VERSION,
     task: {
       id: task.id, projectKey: project.key, number: task.number, title: redact(task.title), description: redact(task.description),
-      definitionOfDone: redact(task.definitionOfDone), status: task.status, priority: task.priority, type: task.type,
+      definitionOfDone: redact(task.definitionOfDone),
+      criteria: task.criteria?.map(item => ({
+        ...item, text: redact(item.text),
+        proof: item.proof && { ...item.proof, value: redact(item.proof.value).slice(0, 1000) },
+        review: item.review && { ...item.review, comment: item.review.comment && redact(item.review.comment).slice(0, 1000) },
+      })), status: task.status, priority: task.priority, type: task.type,
       branch: task.branch ? redact(task.branch) : null, phaseId: task.phaseId,
     },
     project: {

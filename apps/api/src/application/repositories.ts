@@ -74,6 +74,11 @@ export interface PhaseRepository {
 export type PhaseDeleteOptions = { taskAction?: "move" | "delete"; targetPhaseId?: string };
 
 export interface TaskRepository {
+  findImport(projectId: string, url: string): Promise<{ taskId: string | null; commentId: string | null } | null>;
+  linkImport(projectId: string, url: string, taskId: string): Promise<void>;
+  claimComment(taskId: string): Promise<boolean>;
+  isImported(taskId: string): Promise<boolean>;
+  saveComment(taskId: string, commentId: string | null, expected?: string): Promise<void>;
   findById(id: string): Promise<TaskEntity | null>;
   findByProjectNumber(projectId: string, number: number): Promise<TaskEntity | null>;
   listByProject(projectId: string, filters: TaskFilters | undefined, page: PageRequest): Promise<Page<TaskEntity>>;
@@ -241,7 +246,7 @@ export interface AgentArtifactRepository {
   listForTask(taskId: string, headSha?: string): Promise<AgentArtifactSummary[]>;
   create(input: AgentArtifactEntity): Promise<AgentArtifactEntity>;
 }
-export interface AgentHandoffRepository { findByRun(runId: string): Promise<AgentHandoffEntity | null>; findPublishedByTaskHead(taskId: string, headSha: string): Promise<AgentHandoffEntity | null>; save(input: AgentHandoffEntity): Promise<AgentHandoffEntity>; }
+export interface AgentHandoffRepository { latestPublished(taskId: string): Promise<AgentHandoffEntity | null>; findByRun(runId: string): Promise<AgentHandoffEntity | null>; findPublishedByTaskHead(taskId: string, headSha: string): Promise<AgentHandoffEntity | null>; save(input: AgentHandoffEntity): Promise<AgentHandoffEntity>; }
 export interface AgentPlanRepository {
   lockTask(taskId: string): Promise<void>;
   listForTask(taskId: string): Promise<AgentPlanEntity[]>;

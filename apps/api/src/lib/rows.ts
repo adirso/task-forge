@@ -88,7 +88,7 @@ export async function toTask(row: Row): Promise<Task> {
     number: Number(row.number),
     title: String(row.title),
     description: String(row.description),
-    definitionOfDone: String(row.definition_of_done),
+    definitionOfDone: String(row.definition_of_done), criteria: row.criteria_json ? JSON.parse(String(row.criteria_json)) : [],
     status: row.status as Task["status"],
     priority: row.priority as Task["priority"],
     type: (row.type as Task["type"]) ?? "FEATURE",

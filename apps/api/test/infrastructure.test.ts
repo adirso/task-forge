@@ -122,6 +122,9 @@ test("claim repository rechecks source and dependency eligibility in the atomic 
     const update = queries.find(({ operation, sql }) => operation === "run" && sql.startsWith("UPDATE tasks SET assignee_id"));
     assert.match(candidate?.sql ?? "", /t\.status IN \(\?, \?\)/);
     assert.match(candidate?.sql ?? "", /NOT EXISTS .*dependency\.status NOT IN \(\?, \?\)/);
+    for (const query of [candidate, update]) {
+      assert.match(query?.sql ?? "", /status = 'TODO' OR NOT EXISTS .*FROM issue_imports/);
+    }
     assert.deepEqual(candidate?.params.slice(0, 5), ["project-1", "BACKLOG", "TODO", "DONE", "CANCELLED"]);
     assert.match(update?.sql ?? "", /project_id = \? AND status IN \(\?, \?\) AND assignee_id IS NULL/);
     assert.match(update?.sql ?? "", /NOT EXISTS .*dependency\.status NOT IN \(\?, \?\)/);

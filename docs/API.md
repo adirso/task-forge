@@ -93,6 +93,24 @@ A `P0`, `P1`, or `P2` finding blocks gate approval and merging until it is accep
 
 A `FIX_NEEDED` finding cannot change to anything else. The `task.finding_disposed` activity entry records the previous decision and reason, the commit, and the fix and review runs. Accepting a fix does not approve the commit or authorize its merge.
 
+## Acceptance criteria
+
+Task creation and MCP `create_task` accept `acceptanceCriteria`, an optional ordered array of up to 50 requirements of up to 500 characters each. Free-text `definitionOfDone` stays independent. Task responses and context packs expose `criteria` with one-based numbers, text, proof and review. A human can replace the list with a task PATCH. Changed or renumbered entries need fresh proof. Planning runs can propose `acceptanceCriteria` on the source task or individual plan items for human approval. Approval appends new, distinct requirements to the source task and preserves existing numbers, proof and reviews. An empty proposal leaves the list unchanged. Approval fails if the combined list would exceed 50 criteria.
+
+Send one operation per `PATCH /tasks/:id` or MCP `update_task` call. Use the published implementation or fix commit, or the current gate commit. For example, after publishing a handoff, submit proof before requesting review.
+
+```json
+{"criterionProof":{"number":1,"headSha":"abcdef1234567","type":"TEST","value":"npm test"}}
+```
+
+A proof value can be a test command, a task artifact ID for this commit (`ARTIFACT`), a `NOTE`, or a reason verification was skipped (`NOT_VERIFIED`). Each criterion needs a value before review or re-review. Replacing proof clears that decision. Changing the head invalidates earlier proof and decisions.
+
+```json
+{"criterionReview":{"number":1,"headSha":"abcdef1234567","decision":"REJECTED","comment":"The export loses empty rows."}}
+```
+
+A human reviewer, an eligible review run or an agent with `task:gate:approve` can record a decision. A rejection creates a P2 finding. Every criterion must be `ACCEPTED` for the current head before task or gate approval. Existing finding resolution rules still apply.
+
 ## Optional planning
 
 - **Optional planning** — Project owners and administrators can POST `{"kind":"PLAN","agentId":"<uuid>"}` to `/tasks/:taskId/runs`. The project agent needs a signed runner webhook. A concurrent planning start returns 409. This leaves status, assignment and delivery cycle count unchanged. GET the same route for progress and `lastError`.
@@ -109,6 +127,20 @@ A run has a limit on attempts, `maxAttempts` (3 unless set when the run is creat
 - **Provider limits** do not. The lease owner reports one with `POST /runs/:id/defer` and `{ controlVersion, reason, retryAt? }`, where `retryAt` is the provider's reset time. The interrupted attempt is given back, and the response is the run in its new state: `PENDING` with `retryAt` while it waits, `PENDING` with a new `assignedAgentId` and `movedFromAgentId` after a move, `SUCCEEDED` if the work was already handed over, or `FAILED` after 8 waits. Claiming a waiting run returns `409`. `RESUME` tries a waiting run right away. See [automatic recovery](AGENT_DELIVERY.md#automatic-recovery).
 
 Interventions need an `Idempotency-Key` header. Repeating an `ANSWER` with the same key returns `"duplicate": true` and does not grant another attempt.
+
+## GitHub issue intake
+
+Set `ISSUE_INTAKE_CONFIG` on the API server to a JSON object like the following. Replace the project UUID and repository with your own.
+
+```json
+{"projectId":"11111111-1111-4111-8111-111111111111","repository":"example/reports","label":"ready for triage","status":"REFINING","comments":false}
+```
+
+Supply `ISSUE_INTAKE_GITHUB_TOKEN` separately through your secret manager. Grant access to the selected repository with Issues read and Metadata read for collaborator permissions. Keep Delivery Monitor credentials separate. Enable `comments` only with Issues write permission and permission to share the task key, status and GitHub pull request link with issue readers.
+
+Schedule an authenticated `POST /api/projects/:projectId/issue-imports` with an empty body from a human administrator account. A scoped token needs `task:create`. Each call polls once and returns the number of new tasks in `imported`. The server configuration binds one project to one repository and label. Callers cannot override those settings.
+
+The latest application of the label must come from someone who currently has write access. The poll skips closed issues and pull requests. Imported tasks have the `external` tag and no phase or assignee. Choose an enabled `REFINING` (default) or `BACKLOG` outside the agent workflow. Agents cannot change the status, phase, or assignee of an import in either intake status. After review, a person can move the report to TODO to allow claims or add a BACKLOG report to the active phase for One Above All to dispatch. Later polls preserve task edits and deletions. With comments enabled, polls update one comment while the issue remains eligible. Comment errors do not interrupt intake. The optional response field `commentFailures` lists affected issue numbers. A 404 on an existing comment permanently stops updates for that issue. If the first write has an unknown outcome, automatic reposting stops to prevent a duplicate.
 
 ## Token permissions
 
@@ -127,7 +159,7 @@ curl -sS -X POST "$TASKFORGE_URL/api/users/$AGENT_ID/tokens" \
 | Permission | Write endpoints it allows (under `/api`) |
 | --- | --- |
 | `task:read` | None |
-| `task:create` | `POST /projects/:projectId/tasks` |
+| `task:create` | `POST /projects/:projectId/tasks`, `POST /projects/:projectId/issue-imports` (human administrator only) |
 | `task:claim` | `POST /projects/:projectId/tasks/claim` |
 | `task:delete` | `DELETE /tasks/:id` |
 | `task:update:status` | `PATCH /tasks/:id` for the status |

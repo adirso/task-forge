@@ -23,6 +23,8 @@ export type DetailsPanelProps = {
   onUploadFiles: (files: FileList | File[]) => void;
   onDownloadAttachment: (attachment: Attachment) => void;
   onRemoveAttachment: (attachment: Attachment) => void;
+  reviewing: boolean;
+  onReview: (review: NonNullable<import("@taskforge/contracts").TaskUpdate["criterionReview"]>) => void;
   onAutoRoute: () => void;
   /** Shown above the fields; on phones it follows the task name and main properties. */
   children?: ReactNode;
