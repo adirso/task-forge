@@ -195,3 +195,16 @@ test("a fresh authorization executes after TaskForge accepts a still-visible sum
   assert.equal(f.merged(), 1);
   assert.equal(f.results.at(-1).status, "MERGED");
 });
+
+test("one report carries both the verified diff and review feedback", async () => {
+  const f = fixture();
+  const diff = { paths: ["auth/a.ts"], files: 1, lines: 2 };
+  const feedback = [{ sourceId: "review", body: "fix", filePath: null, lineNumber: null }];
+  let reported;
+  await syncTask({ id: "task", pullRequestUrl: url }, { ...f.github, diff: async () => diff, feedback: async () => feedback }, async (path, method, body) => {
+    if (method === "PUT") reported = body;
+    return { requiresDiff: true, ...await f.api(path, method, body) };
+  });
+  assert.deepEqual(reported, { ...await f.github.evidence(url, f.pr), feedback, diff });
+  assert.equal(f.merged(), 0);
+});

@@ -19,6 +19,12 @@ Create a separate TaskForge **agent** identity with project membership and an ex
 
 Reviewer Smithy credentials additionally need `task:gate:approve`. After a review explicitly sets the canonical task to the project's approved status, Smithy records approval only if its verified published handoff, checked-out commit, and gate head all match. Existing independent-review, reviewer allow-list, quorum, artifacts, findings, and visual-proof checks still apply. A finding sent back for a fix keeps blocking until a re-review [accepts the published fix](../../docs/API.md#findings-sent-back-for-a-fix). CI must pass for agent approval. If evidence is not ready, Smithy logs the blocked sign-off; retry the review after checks pass. Implementation subprocess run credentials do not gain approval or execution permissions.
 
+## Protected paths and limits
+
+Keep this worker running for every project with `reviewPolicy.protectedPaths`, `maxChangedFiles` or `maxChangedLines`. Without it even unrelated open PRs wait for a verified diff. When `GET /tasks/:taskId/gate` returns `requiresDiff`, the worker includes GitHub `diff` data (paths, file count and lines added plus deleted) in `PUT /tasks/:taskId/gate`. Inspect `gate.risk` for matched files, limits and pending approvals.
+
+For human-protected files an owner or administrator approves the head first through `POST /tasks/:taskId/gate/approve`. Agent approvals count next, including any Smithy verdicts deferred until this step. Named reviewers and the full quorum must sign off before separate human merge authorization. See [policy fields and approval order](../../docs/API.md#protected-paths-and-change-limits).
+
 ## Configuration
 
 Supply via a secret manager or the process environment:

@@ -8,9 +8,10 @@ export const needsSync = (task: { pullRequestUrl: string | null; pullRequestStat
 export type TaskforgeRequest = (path: string, method?: string, body?: unknown) => Promise<any>;
 
 /** One task at a time. GitHub's expected SHA makes retries safe across worker restarts. */
-export async function syncTask(task: MergeTask, github: Pick<GithubClient, "pullRequest" | "evidence" | "merge" | "feedback">, api: TaskforgeRequest) {
+export async function syncTask(task: MergeTask, github: Pick<GithubClient, "pullRequest" | "evidence" | "merge" | "feedback"> & Partial<Pick<GithubClient, "diff">>, api: TaskforgeRequest) {
   const path = `/api/tasks/${task.id}/gate`;
-  let gate: TaskGate | null = (await api(path)).gate;
+  const initial = await api(path);
+  let gate: TaskGate | null = initial.gate;
   try {
     const pr = await github.pullRequest(task.pullRequestUrl);
     const binding = { headSha: pr.head.sha, pullRequestUrl: task.pullRequestUrl, baseRef: pr.base.ref };
@@ -21,8 +22,9 @@ export async function syncTask(task: MergeTask, github: Pick<GithubClient, "pull
     }
     if (pr.state !== "open" || pr.draft) return;
     const evidence = await github.evidence(task.pullRequestUrl, pr);
+    const diff = initial.requiresDiff ? await github.diff!(task.pullRequestUrl, pr) : undefined;
     const feedback = await github.feedback(task.pullRequestUrl, pr.head.sha);
-    const recorded = await api(path, "PUT", { ...evidence, feedback });
+    const recorded = await api(path, "PUT", { ...evidence, feedback, ...(diff && { diff }) });
     // The evidence endpoint also records a task update for a mismatched base.
     if (recorded.gate?.targetBase !== binding.baseRef) return;
     gate = recorded.gate;
@@ -31,7 +33,7 @@ export async function syncTask(task: MergeTask, github: Pick<GithubClient, "pull
     if (evidence.mergeConflict || evidence.checks.some((check) => check.status !== "PASS")) return;
     // Collecting evidence takes several requests, so re-read the PR identity. GitHub also atomically enforces sha.
     const current = await github.pullRequest(task.pullRequestUrl);
-    if (current.head.sha !== binding.headSha || current.base.ref !== binding.baseRef || current.state !== "open" || current.draft) {
+    if (current.head.sha !== binding.headSha || (diff && current.base.sha !== pr.base.sha) || current.base.ref !== binding.baseRef || current.state !== "open" || current.draft) {
       await api(path, "PUT", await github.evidence(task.pullRequestUrl, current));
       return;
     }

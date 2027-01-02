@@ -1075,6 +1075,12 @@ export const migrations: readonly Migration[] = [
       if (await db.get("PRAGMA foreign_key_check", [])) throw new Error("Planning migration broke foreign keys");
     },
   },
+  {
+    version: "0051_gate_diff_capacity",
+    async up(db, dialect) {
+      if (dialect === "mysql") await db.run("ALTER TABLE task_gate_evidence MODIFY delivery_json MEDIUMTEXT NULL", []);
+    },
+  },
 ];
 
 async function validateMigrationLedger(adapter: Adapter, registry: readonly Migration[]) {
