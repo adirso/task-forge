@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync 
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test, type TestContext } from "node:test";
+import { verify } from "../src/verification.js";
 import { cleanupWorktree, parseSetup, setupWorktree } from "../src/setup.js";
 import { buildSandboxInvocation, DISABLED_SANDBOX_POLICY } from "../src/sandbox.js";
 import { prepareWorktree } from "../src/worktree.js";
@@ -194,4 +195,31 @@ test("npm release bumps reuse copies while dependency changes run the installer 
   await prepare();
   await prepare();
   assert.deepEqual(seeded, [true, true, true, false]);
+});
+
+test("verification checks only the published tree with offline, credential-free commands", async t => {
+  const { repo, cwd } = await fixture(t);
+  git(repo, "remote", "add", "origin", repo);
+  git(repo, "update-ref", "refs/remotes/origin/main", "HEAD");
+  const headSha = git(repo, "rev-parse", "HEAD").toString().trim();
+  git(repo, "branch", "published", headSha);
+  writeFileSync(path.join(cwd, "agent-output"), "uncommitted");
+  const publication = { branch: "published", headSha, status: "PUBLISHED" };
+  const policy = { digest: "test", commands: ["trusted-check"] };
+  let checkout = "";
+  const execute: typeof executeCommand = async (command, _, dir, __, ___, ____, env, sandbox) => {
+    checkout = dir;
+    assert.equal(command, "trusted-check");
+    assert.equal(git(dir, "rev-parse", "HEAD").toString().trim(), headSha);
+    assert.equal(existsSync(path.join(dir, "agent-output")), false);
+    assert.deepEqual(Object.keys(env!).sort(), ["HOME", "PATH", "TMPDIR"]);
+    assert.equal(sandbox?.mode, "required");
+    assert.deepEqual(sandbox.networkAllow, []);
+    return { code: 0, stdout: "", stderr: "" };
+  };
+  const check = () => verify(repo, publication, "main", policy, DISABLED_SANDBOX_POLICY, new AbortController().signal, undefined, execute);
+  assert.equal((await check()).status, "PASS");
+  assert.ok(checkout && !existsSync(checkout));
+  publication.headSha = "a".repeat(40);
+  assert.equal((await check()).status, "FAIL");
 });

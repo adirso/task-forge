@@ -1,3 +1,4 @@
+import { verify, watchPublication, type Verification } from "./verification.js";
 import { setupWorktree, cleanupWorktree, type Setup } from "./setup.js";
 import { checkoutRepository, removePlanningWorktree, taskWorkspace } from "./repository.js";
 import { ensurePhase, phasePrompt, verifyPhase } from "./phase.js";
@@ -483,7 +484,7 @@ export class SmithyRunner {
         runId = String((created.run as { id: string }).id);
         this.store.setRunId(event.id, runId);
       }
-      const claimResponse = await api.request(`/api/runs/${runId}/claim`, { method: "POST", body: JSON.stringify({ leaseMs: 120_000 }) }) as unknown as { run?: { targetBase?: string | null; controlVersion?: number; requestedModel?: string | null; retryCount?: number; movedFromAgentId?: string | null; repairReason?: string | null } };
+      const claimResponse = await api.request(`/api/runs/${runId}/claim`, { method: "POST", body: JSON.stringify({ leaseMs: 120_000 }) }) as unknown as { run?: { verification?: Verification; targetBase?: string | null; controlVersion?: number; requestedModel?: string | null; retryCount?: number; movedFromAgentId?: string | null; repairReason?: string | null } };
       controlVersion = claimResponse.run?.controlVersion ?? 1;
       if (!Number.isInteger(controlVersion) || controlVersion! < 1) throw new Error("TaskForge claim did not return a valid run control version");
       const requestedModel = claimResponse.run?.requestedModel ?? null;
@@ -536,6 +537,15 @@ export class SmithyRunner {
         : `Finding [${finding.severity ?? "UNKNOWN"}] ${finding.disposition ? `(${finding.disposition}) ` : ""}${redact(finding.title ?? "")}: ${redact(finding.body ?? "")}${finding.filePath ? ` (${finding.filePath}${finding.lineNumber ? `:${finding.lineNumber}` : ""})` : ""}`);
       const prTask = task as typeof task & { pullRequestUrl?: string | null; pullRequestTitle?: string | null; pullRequestState?: "DRAFT" | "OPEN" | "MERGED" | "CLOSED" | null; headSha?: string | null; branchPublished?: boolean; status?: string };
       const publication = verifiedHandoff ?? prTask;
+      const reviewPolicy = (kind === "REVIEW" || kind === "RE_REVIEW") && claimResponse.run?.verification;
+      let verificationNote = "";
+      if (reviewPolicy && verifiedHandoff?.headSha) {
+        const { artifacts } = await api.request("/api/tasks/" + task.id + "/artifacts?headSha=" + verifiedHandoff.headSha) as {
+          artifacts: Array<{ metadata: { runnerPolicy?: string; summary?: string } }>;
+        };
+        const report = artifacts.find(item => item.metadata.runnerPolicy === reviewPolicy.digest);
+        if (report) verificationNote = "Verified by runner. " + redact(report.metadata.summary ?? "");
+      }
       const publicationState = publication.status === "PUBLISHED" && publication.branchPublished && publication.branch && publication.headSha && publication.pullRequestUrl ? "verified" : "incomplete or unverified";
       const memoryUpdates = contextPack
         ? [...(contextPack.content.history?.decisions ?? []), ...(contextPack.content.history?.recentUpdates ?? [])].map((update) => `Historical context: ${redact(update.body ?? "")}`)
@@ -553,6 +563,7 @@ export class SmithyRunner {
         ...(contextPack.content.repository?.relevantFiles?.length ? [`Relevant files: ${contextPack.content.repository.relevantFiles.map(redact).join(", ")}`] : []),
       ] : ["Durable context pack metadata was not returned; continue with the canonical task context and report the compatibility gap."];
       const publishing = kind === "IMPLEMENTATION" || kind === "FIX";
+      const verification = publishing ? claimResponse.run?.verification : undefined;
       const target = claimResponse.run?.targetBase;
       const phaseMode = target === undefined ? context.project.mergeTarget === "phase" : target !== "main";
       const phase = publishing && phaseMode ? target : null;
@@ -563,7 +574,7 @@ export class SmithyRunner {
         "Return only JSON with summary (written steps and likely files), expectedFiles (array of repository-relative paths or globs using *, ** and ?, also optional on each subtask), risks and acceptanceEvidence (arrays of strings describing risks and tests), acceptanceCriteria (additional ordered requirements for the source task, preserving existing criteria), requiresApproval: true, and items: [] unless subtasks are needed. Each subtask needs key, title, description, definitionOfDone and dependencyKeys. Include acceptanceCriteria as an ordered array of strings on each applicable subtask.",
         `Existing acceptance criteria: ${redact(JSON.stringify(task.criteria ?? contextPack?.content.task?.criteria ?? []))}`,
         redact(task.title ?? ""), redact(task.description ?? ""), redact(task.definitionOfDone ?? ""), ...memoryUpdates,
-      ].join("\n\n") : [...(phase ? [phasePrompt(phase)] : []), `TaskForge task ${projectKey}-${taskNumber}: ${redact(task.title ?? "")}`, `Branch: ${task.branch?.trim() || "(no branch configured)"}`, `Canonical publication (${publicationState}): branch ${redact(publication.branch ?? task.branch ?? "(not recorded)")}; head SHA ${redact(publication.headSha ?? "(not recorded)")}; pull request ${redact(publication.pullRequestUrl ?? prTask.pullRequestUrl ?? "(not recorded)")} (${redact(publication.pullRequestState ?? prTask.pullRequestState ?? "unknown")})`, ...contextPackLines, ...(contextPack?.content.approvedPlan ? ["Approved plan: " + contextPack.content.approvedPlan] : []), redact(task.description ?? ""), `Definition of done: ${redact(task.definitionOfDone ?? "")}`, ...memoryUpdates, ...(event.operatorInput ? [`Operator input: ${redact(event.operatorInput)}`] : []), ...(claimResponse.run?.repairReason ? [`Repair needed: ${redact(claimResponse.run.repairReason)} Fix this on the existing branch. For failed checks, read the check logs first, for example with gh run view --log-failed. For merge conflicts, bring the latest target branch into this branch and resolve them. Then push a new commit.`] : []), ...(claimResponse.run?.retryCount || claimResponse.run?.movedFromAgentId ? ["A provider limit interrupted an earlier attempt of this run. Check the working tree, the branch, and the task for finished work before continuing."] : []), ...(findingLines.length ? ["Review findings:", ...findingLines] : []), this.statusPrompt(task, statuses, workflow, kind, contextEndpoint, runId), `If a decision is required, POST /api/runs/${runId}/interventions with an Idempotency-Key and {"action":"REQUEST_INPUT","controlVersion":${controlVersion},"input":"your concise question"}; stop work after TaskForge accepts it.`, "TaskForge access is available through TASKFORGE_API_URL and the short-lived TASKFORGE_TOKEN. The credential is bound to this task and run; never print, persist, or copy it.", "Report provider output through agent logs and keep human updates focused on decisions and handoffs. Do not merge changes yourself."].join("\n\n");
+      ].join("\n\n") : [...(verificationNote ? [verificationNote] : []), ...(verification ? ["After publishing, wait for Smithy verification. Poll GET /api/runs/" + runId + "/artifacts until TOOL_OUTCOME metadata.runnerPolicy matches " + verification.digest + " for the exact head. On FAIL stop for automatic repair. Request review only on PASS."] : []), ...(phase ? [phasePrompt(phase)] : []), `TaskForge task ${projectKey}-${taskNumber}: ${redact(task.title ?? "")}`, `Branch: ${task.branch?.trim() || "(no branch configured)"}`, `Canonical publication (${publicationState}): branch ${redact(publication.branch ?? task.branch ?? "(not recorded)")}; head SHA ${redact(publication.headSha ?? "(not recorded)")}; pull request ${redact(publication.pullRequestUrl ?? prTask.pullRequestUrl ?? "(not recorded)")} (${redact(publication.pullRequestState ?? prTask.pullRequestState ?? "unknown")})`, ...contextPackLines, ...(contextPack?.content.approvedPlan ? ["Approved plan: " + contextPack.content.approvedPlan] : []), redact(task.description ?? ""), `Definition of done: ${redact(task.definitionOfDone ?? "")}`, ...memoryUpdates, ...(event.operatorInput ? [`Operator input: ${redact(event.operatorInput)}`] : []), ...(claimResponse.run?.repairReason ? [`Repair needed: ${redact(claimResponse.run.repairReason)} Fix this on the existing branch. For failed checks, read the check logs first, for example with gh run view --log-failed. For merge conflicts, bring the latest target branch into this branch and resolve them. Then push a new commit.`] : []), ...(claimResponse.run?.retryCount || claimResponse.run?.movedFromAgentId ? ["A provider limit interrupted an earlier attempt of this run. Check the working tree, the branch, and the task for finished work before continuing."] : []), ...(findingLines.length ? ["Review findings:", ...findingLines] : []), this.statusPrompt(task, statuses, workflow, kind, contextEndpoint, runId), `If a decision is required, POST /api/runs/${runId}/interventions with an Idempotency-Key and {"action":"REQUEST_INPUT","controlVersion":${controlVersion},"input":"your concise question"}; stop work after TaskForge accepts it.`, "TaskForge access is available through TASKFORGE_API_URL and the short-lived TASKFORGE_TOKEN. The credential is bound to this task and run; never print, persist, or copy it.", "Report provider output through agent logs and keep human updates focused on decisions and handoffs. Do not merge changes yourself."].join("\n\n");
       const cwd = await taskWorkspace(context.project, config.repo, task.branch ?? event.task?.branch ?? null,
         task.id, planning ? runId : undefined, this.worktree);
       if (planning && !context.project.localRepoPath && context.project.repoUrl) managedPlan = cwd;
@@ -592,10 +603,16 @@ export class SmithyRunner {
           (text) => logOutput("stdout", planning ? "Planning provider activity" : text),
           (message) => appendLog("system", "progress", message));
         try {
-          return await this.execute(command, prompt, cwd, undefined, (stream, chunk) => {
-            if (stream === "stdout") activity.write(chunk);
-            else if (!planning) logOutput(stream, chunk);
-          }, controller.signal, env, policy);
+          const finish = verification ? watchPublication(api, runId!, verification, publication =>
+            verify(path.dirname(path.dirname(cwd)), publication, target ?? "main", verification, this.sandboxPolicy, controller.signal, this.setup)) : undefined;
+          try {
+            return await this.execute(command, prompt, cwd, undefined, (stream, chunk) => {
+              if (stream === "stdout") activity.write(chunk);
+              else if (!planning) logOutput(stream, chunk);
+            }, controller.signal, env, policy);
+          } finally {
+            if (await finish?.() === "FAIL") throw new Error("Runner verification failed");
+          }
         } finally {
           activityFailure = activity.finish();
         }
@@ -746,7 +763,7 @@ export class SmithyRunner {
       await logQueue;
       const message = wasCancelled ? "Smithy run cancelled by operator." : `Smithy run failed: ${redact(error instanceof Error ? error.message : "Runner failure")}`;
       if (event.runKind !== "PLAN") await api.request(`/api/tasks/${event.task!.id}/updates`, { method: "POST", body: JSON.stringify({ body: message }) }).catch(() => undefined);
-      if (runId && event.runKind !== "PLAN") await api.request(`/api/runs/${runId}/handoff`, { method: "PUT", body: JSON.stringify({ branch: event.task?.branch ?? null, headSha: null, branchPublished: false, pullRequestUrl: event.task?.pullRequestUrl ?? null, pullRequestTitle: event.task?.pullRequestTitle ?? null, pullRequestState: event.task?.pullRequestState ?? null, status: "FAILED", lastError: redact(error instanceof Error ? error.message : "Runner failure"), controlVersion }) }).catch(() => undefined);
+      if (runId && event.runKind !== "PLAN" && !(error instanceof Error && error.message === "Runner verification failed")) await api.request(`/api/runs/${runId}/handoff`, { method: "PUT", body: JSON.stringify({ branch: event.task?.branch ?? null, headSha: null, branchPublished: false, pullRequestUrl: event.task?.pullRequestUrl ?? null, pullRequestTitle: event.task?.pullRequestTitle ?? null, pullRequestState: event.task?.pullRequestState ?? null, status: "FAILED", lastError: redact(error instanceof Error ? error.message : "Runner failure"), controlVersion }) }).catch(() => undefined);
       if (runId && !wasCancelled && controlVersion !== null) await api.request(`/api/runs/${runId}/complete`, { method: "POST", body: JSON.stringify({ status: "FAILED", controlVersion, error: redact(error instanceof Error ? error.message : "Runner failure").slice(0, 1000) }) }).catch(() => undefined);
     } finally {
       this.controllers.delete(event.id);

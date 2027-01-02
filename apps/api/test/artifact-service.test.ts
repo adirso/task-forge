@@ -4,13 +4,14 @@ import test from "node:test";
 import { AgentArtifactApplicationService, MAX_AGENT_ARTIFACTS_PER_RUN } from "../src/application/artifact-service.js";
 import type { RepositorySet } from "../src/application/repositories.js";
 
-const run = { id: "run-1", taskId: "task-1", projectId: "project-1", status: "RUNNING", controlState: "ACTIVE", leaseOwner: "agent-1" };
+const run = { kind: "IMPLEMENTATION", id: "run-1", taskId: "task-1", projectId: "project-1", status: "RUNNING", controlState: "ACTIVE", leaseOwner: "agent-1" };
 const task = { id: "task-1", projectId: "project-1" };
 const context = { actor: { userId: "agent-1", kind: "AGENT" as const, role: "MEMBER" as const, name: "Builder", tokenScopes: ["task:artifact"] as const } };
 
 function setup(member = true) {
   const artifacts: any[] = []; const activity: any[] = [];
   const repositories = {
+    handoffs: { findByRun: async () => ({ status: "PUBLISHED", headSha: "a".repeat(40) }) },
     runs: { findById: async () => run }, tasks: { findById: async () => task }, projects: { findById: async () => ({ id: "project-1", ownerId: "owner-1" }) }, memberships: { isMember: async () => member },
     artifacts: {
       lockRun: async () => undefined, countForRun: async () => artifacts.length,
@@ -20,7 +21,7 @@ function setup(member = true) {
     },
     activity: { record: async (input: any) => { activity.push(input); } },
   } as unknown as RepositorySet;
-  return { service: new AgentArtifactApplicationService({ run: async (work) => work(repositories) }, () => "2026-09-10T12:00:00.000Z", () => `artifact-${artifacts.length + 1}`), artifacts, activity };
+  return { repositories, service: new AgentArtifactApplicationService({ run: async (work) => work(repositories) }, () => "2026-09-10T12:00:00.000Z", () => `artifact-${artifacts.length + 1}`), artifacts, activity };
 }
 
 test("artifacts are immutable, content-addressed, redacted, and idempotent", async () => {
@@ -54,4 +55,26 @@ test("captures accept images and playable recordings only", async () => {
   }
   for (const mediaType of ["video/quicktime", "image/svg+xml", "text/html"]) await assert.rejects(() => service.create(context, run.id, { ...input, mediaType }), /PNG, JPEG, or WebP.*MP4 or WebM/);
   await assert.rejects(() => service.create(context, run.id, { ...input, type: "TEST_RESULT", mediaType: "video/mp4", metadata: { command: "x", status: "PASS" } }), /text or JSON/);
+});
+
+import { verificationPolicy, verdict } from "../src/application/verification.js";
+
+test("agent claims cannot verify a head or impersonate the runner", async t => {
+  const old = process.env.TASKFORGE_VERIFICATION;
+  t.after(() => { if (old === undefined) delete process.env.TASKFORGE_VERIFICATION; else process.env.TASKFORGE_VERIFICATION = old; });
+  process.env.TASKFORGE_VERIFICATION = JSON.stringify({ [run.projectId]: ["npm test"] });
+  const { service, repositories } = setup();
+  const policy = verificationPolicy(run.projectId)!;
+  const head = "a".repeat(40);
+  const agent = { actor: { ...context.actor, credentialRunId: run.id } };
+  const common = { headSha: head, name: policy.digest, mediaType: "text/plain", data: Buffer.from("pass").toString("base64") };
+  await service.create(agent, run.id, { ...common, type: "TEST_RESULT", metadata: { command: "npm test", status: "PASS" } });
+  const result = { ...common, type: "TOOL_OUTCOME" as const, metadata: { tool: "verified by runner", status: "PASS" as const } };
+  await assert.rejects(service.create(agent, run.id, result), /Only the runner/);
+  assert.equal(await verdict(repositories, run.id, head, policy.digest), null);
+  await assert.rejects(service.create(context, run.id, result), /Only the runner/);
+  await service.create({ actor: { ...context.actor, tokenScopes: ["task:run", "task:artifact"] } }, run.id, result);
+  assert.equal(await verdict(repositories, run.id, head, policy.digest), "PASS");
+  assert.equal(await verdict(repositories, run.id, "b".repeat(40), policy.digest), null);
+  assert.equal(await verdict(repositories, run.id, head, "new policy"), null);
 });

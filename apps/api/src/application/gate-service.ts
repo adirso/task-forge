@@ -9,6 +9,7 @@ import { parseDeliveryMonitorPullRequestUrl, DEFAULT_AGENT_WORKFLOW, type AgentA
 import type { RepositorySet, UnitOfWork } from "./repositories.js";
 import type { TaskGateService } from "./services.js";
 import { assertVisualProof, withVisualProofRequest } from "./visual-proof.js";
+import { requireVerification } from "./verification.js";
 import { repairPullRequest, reviewFindingId, trackRepair } from "./repair.js";
 import { enqueueTaskStatusWebhook } from "./transition-effects.js";
 
@@ -117,6 +118,7 @@ export class TaskGateApplicationService implements TaskGateService {
   async approve(context: RequestContext, taskId: string, headSha: string, deferUntilHuman = false) {
     return withVisualProofRequest(this.unitOfWork, context, () => this.unitOfWork.run(async (r) => {
       const task = await this.lockedTask(r, taskId); const project = await this.authorize(r, context, task.projectId);
+      await requireVerification(r, task, project, headSha);
       if (context.actor.kind === "HUMAN" && (context.actor.role === "ADMIN" || context.actor.userId === project.ownerId) && requiresDiff(project.reviewPolicy)) {
         this.assertNotCancelled(task);
         await assertCriteria(r, task, true, headSha);
@@ -166,6 +168,7 @@ export class TaskGateApplicationService implements TaskGateService {
       if (context.actor.kind !== "HUMAN" || (context.actor.role !== "ADMIN" && context.actor.userId !== project.ownerId)) throw new ForbiddenError("Only a project owner or administrator can authorize a merge");
       await assertCriteria(r, task, true, headSha);
       this.assertNotCancelled(task);
+      await requireVerification(r, task, project, headSha);
       const gate = await this.requireReady(r, taskId, headSha, false);
       await assertVisualProof(r, taskId, gate.delivery?.reviewedHead ?? headSha);
       if (!gate.approvedHeadSha || gate.approvedHeadSha !== headSha) throw new ValidationError("A Codex approval for the current PR head is required before merging");

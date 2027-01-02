@@ -226,7 +226,7 @@ async function handOver(taskId: string, agentId: string, headSha: string, status
   await call("PATCH", `/tasks/${taskId}`, { status: status === "RE_REVIEW" ? "FIX_IN_PROGRESS" : "IN_PROGRESS", runId: run.id }, as(agentId));
   await call("PUT", `/runs/${run.id}/handoff`, { branch: "agent/recovery", headSha, branchPublished: true, pullRequestUrl: `${repoUrl}/pull/1`, pullRequestTitle: "Recoverable work", pullRequestState: "OPEN", status: "PUBLISHED" }, as(agentId));
   await call("POST", `/runs/${run.id}/artifacts`, { type: "CHANGED_FILES", name: "Changed files", headSha, mediaType: "application/json", data: Buffer.from("{}").toString("base64"), metadata: { files: ["README.md"] } }, as(agentId));
-  await call("PATCH", `/tasks/${taskId}`, { status, runId: run.id }, as(agentId));
+  if (status) await call("PATCH", `/tasks/${taskId}`, { status, runId: run.id }, as(agentId));
 }
 const evidence = (headSha: string, status: "PASS" | "FAIL" | "PENDING", mergeConflict?: boolean) => ({ headSha, pullRequestUrl: `${repoUrl}/pull/1`, baseRef: "main", ...(mergeConflict === undefined ? {} : { mergeConflict }), requiredChecks: ["Quality"], checks: [{ name: "Quality", status, headSha, detailsUrl: "https://github.com/example/repo/actions/runs/7" }] });
 const report = (taskId: string, body: object) => call("PUT", `/tasks/${taskId}/gate`, body, workerToken);
@@ -579,4 +579,55 @@ test("GitHub approval clears a manual request and releases the authorized merge"
   await call("POST", `/tasks/${task.id}/gate/execute`, { headSha: sha("a"), pullRequestUrl: `${repoUrl}/pull/1`, baseRef: "main" }, workerToken);
   assert.equal((await getRuns(task.id)).length, 1);
   smithy.stop();
+});
+
+test("runner verification blocks false claims and starts a checks repair without CI", async t => {
+  const task = await createTask();
+  const old = process.env.TASKFORGE_VERIFICATION;
+  t.after(() => { if (old === undefined) delete process.env.TASKFORGE_VERIFICATION; else process.env.TASKFORGE_VERIFICATION = old; });
+  process.env.TASKFORGE_VERIFICATION = JSON.stringify({ [task.projectId]: ["npm test"] });
+  const smithy = startSmithy(async () => {
+    await handOver(task.id, implementerId, sha("a"), "");
+    const [run] = await getRuns(task.id);
+    await call("POST", `/runs/${run!.id}/artifacts`, { type: "TEST_RESULT", name: "claim", headSha: sha("a"),
+      mediaType: "text/plain", data: Buffer.from("pass").toString("base64"), metadata: { command: "npm test", status: "PASS" } }, as(implementerId));
+    return succeed;
+  });
+  t.after(smithy.stop);
+  await smithy.deliver();
+  // Smithy closes the local job before its failure callback completes.
+  for (let i = 0; i < 100 && (await getTask(task.id)).status === "IN_PROGRESS"; i++) {
+    await new Promise(resolve => setTimeout(resolve, 20));
+  }
+  assert.equal((await getTask(task.id)).status, "FIX_NEEDED");
+  const [fix, implementation] = await getRuns(task.id);
+  assert.equal(fix?.repairKind, "CHECKS");
+  assert.equal(implementation?.status, "FAILED");
+  const { artifacts } = await call("GET", `/runs/${implementation!.id}/artifacts`);
+  assert.equal(artifacts.find((item: { metadata: { runnerPolicy?: string } }) => item.metadata.runnerPolicy)?.metadata.status, "FAIL");
+  for (const status of ["READY_FOR_REVIEW", "APPROVED"]) {
+    const response = await request("PATCH", `/tasks/${task.id}`, { status });
+    assert.match(response.body.error, /runner verification/);
+  }
+});
+
+test("only the runner can unlock review and its pass expires on a new head", async t => {
+  const task = await createTask();
+  const old = process.env.TASKFORGE_VERIFICATION;
+  t.after(() => { if (old === undefined) delete process.env.TASKFORGE_VERIFICATION; else process.env.TASKFORGE_VERIFICATION = old; });
+  process.env.TASKFORGE_VERIFICATION = JSON.stringify({ [task.projectId]: ["npm test"] });
+  const { run } = await call("POST", `/tasks/${task.id}/runs`, { kind: "IMPLEMENTATION" });
+  const runner = as(implementerId);
+  const url = `/runs/${run.id}`;
+  const claimed = await call("POST", url + "/claim", {}, runner);
+  const { credential } = await call("POST", url + "/credential", {}, runner);
+  await handOver(task.id, implementerId, sha("a"), "");
+  const proof = { type: "TOOL_OUTCOME", name: claimed.run.verification.digest, headSha: sha("a"),
+    mediaType: "text/plain", data: Buffer.from("pass").toString("base64"), metadata: { tool: "verified by runner", status: "PASS" } };
+  assert.equal((await request("POST", url + "/artifacts", proof, "Bearer " + credential.token)).status, 403);
+  await call("POST", url + "/artifacts", proof, runner);
+  await call("PATCH", `/tasks/${task.id}`, { status: "READY_FOR_REVIEW", runId: run.id }, runner);
+  await call("PUT", url + "/handoff", { branch: "agent/recovery", headSha: sha("b"), branchPublished: true,
+    pullRequestUrl: repoUrl + "/pull/1", pullRequestTitle: "Recoverable work", pullRequestState: "OPEN", status: "PUBLISHED" }, runner);
+  assert.match((await request("PATCH", `/tasks/${task.id}`, { status: "APPROVED" })).body.error, /runner verification/);
 });
