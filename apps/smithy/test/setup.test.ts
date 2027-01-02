@@ -39,11 +39,12 @@ test("ignored dependencies work offline and exclude credentials and external lin
   writeFileSync(path.join(modules, "fixture.js"), "module.exports = 42");
   const excluded = [".env", ".env.local", ".npmrc", "credentials.json", "private.pem"];
   for (const file of excluded) writeFileSync(path.join(modules, file), "");
+  symlinkSync("credentials.json", path.join(modules, "alias"));
   symlinkSync("../../outside", path.join(modules, "external"));
   assert.ok(!existsSync(path.join(cwd, "node_modules")));
   await setupWorktree(repo, cwd, parseSetup('{"copyIgnored":["node_modules"]}')!, DISABLED_SANDBOX_POLICY);
   execFileSync(process.execPath, ["-e", "require('node:assert').equal(require('fixture'),42)"], { cwd, env: {} });
-  for (const file of [...excluded, "external"]) assert.ok(!existsSync(path.join(cwd, "node_modules", file)));
+  for (const file of [...excluded, "external", "alias"]) assert.ok(!existsSync(path.join(cwd, "node_modules", file)));
 });
 
 test("setup retries failures, isolates credentials and permissions, and invalidates on lock changes", async t => {
@@ -91,16 +92,20 @@ test("cleanup retains unpushed, modified, untracked and ignored personal files",
 test("workspace imports use checkout edits and ordinary auth directories survive", async t => {
   const { repo, cwd } = await fixture(t);
   for (const root of [repo, cwd]) {
-    mkdirSync(path.join(root, "packages/lib"), { recursive: true });
-    writeFileSync(path.join(root, "packages/lib/index.js"), "module.exports = " + Number(root === cwd));
+    mkdirSync(path.join(root, "packages/auth"), { recursive: true });
+    writeFileSync(path.join(root, "packages/auth/index.js"), "module.exports = " + Number(root === cwd));
   }
   const modules = path.join(repo, "node_modules");
   mkdirSync(path.join(modules, "@x"), { recursive: true });
-  symlinkSync("../../packages/lib", path.join(modules, "@x/lib"));
+  symlinkSync("../../packages/auth", path.join(modules, "@x/auth"));
+  mkdirSync(path.join(modules, ".bin"));
+  symlinkSync("../pkg/auth/cli.js", path.join(modules, ".bin/tool"));
   mkdirSync(path.join(modules, "pkg/auth"), { recursive: true });
+  writeFileSync(path.join(modules, "pkg/auth/cli.js"), "");
   for (const file of ["authors.json", "tokens.json"]) writeFileSync(path.join(modules, "pkg/auth", file), "{}");
   await setupWorktree(repo, cwd, parseSetup('{"copyIgnored":["node_modules"]}')!, DISABLED_SANDBOX_POLICY);
-  execFileSync(process.execPath, ["-e", "require('node:assert').equal(require('@x/lib'),1)"], { cwd, env: {} });
+  execFileSync(process.execPath, ["-e", "require('node:assert').equal(require('@x/auth'),1)"], { cwd, env: {} });
+  assert.ok(existsSync(path.join(cwd, "node_modules/.bin/tool")));
   for (const file of ["authors.json", "tokens.json"]) assert.ok(existsSync(path.join(cwd, "node_modules/pkg/auth", file)));
 });
 
@@ -139,4 +144,54 @@ test("successful setup stderr cannot trigger inferred policy violations", async 
   assert.equal(result.code, 0);
   assert.match(result.stderr, /permission denied/);
   assert.equal(result.policyViolation, undefined);
+});
+
+test("setup validates its own library grants and excludes provider paths", async t => {
+  for (const entry of ["/", "relative", 123]) {
+    assert.throws(() => parseSetup(JSON.stringify({ readPaths: [entry] })));
+  }
+  const { repo, cwd } = await fixture(t);
+  const readPaths = ["/opt/homebrew/opt", "/opt/homebrew/Cellar"];
+  const setup = parseSetup(JSON.stringify({ commands: ["node"], readPaths }))!;
+  await setupWorktree(repo, cwd, setup, { ...DISABLED_SANDBOX_POLICY, readPaths: ["/provider"] },
+    undefined, async (_, __, ___, ____, _____, ______, env, policy) => {
+      assert.deepEqual(policy?.readPaths, readPaths);
+      return { code: 0, stdout: "", stderr: "" };
+    });
+});
+
+test("npm release bumps reuse copies while dependency changes run the installer without seeding", async t => {
+  const { repo, cwd } = await fixture(t);
+  function lock(root: string, version: string, dependency: string) {
+    writeFileSync(path.join(root, "package-lock.json"), JSON.stringify({
+      version, packages: { "": { version }, "apps/mcp": { version }, "node_modules/pkg": { version: dependency } },
+    }));
+  }
+  lock(repo, "1", "1");
+  lock(cwd, "2", "1");
+  mkdirSync(path.join(repo, "node_modules"));
+  writeFileSync(path.join(repo, "node_modules/base"), "");
+  const setup = parseSetup('{"commands":["npm ci"],"copyIgnored":["node_modules"]}')!;
+  const seeded: boolean[] = [];
+  const installed = path.join(cwd, "node_modules/installed");
+  const prepare = () => setupWorktree(repo, cwd, setup, DISABLED_SANDBOX_POLICY, undefined, async () => {
+    seeded.push(existsSync(path.join(cwd, "node_modules/base")));
+    if (seeded.length >= 3) {
+      mkdirSync(path.dirname(installed), { recursive: true });
+      writeFileSync(installed, "updated");
+    }
+    return { code: 0, stdout: "", stderr: "" };
+  });
+  await prepare();
+  lock(cwd, "3", "1");
+  await prepare();
+  await prepare();
+  lock(cwd, "3", "2");
+  await prepare();
+  assert.ok(existsSync(installed));
+  rmSync(path.join(cwd, "node_modules"), { recursive: true });
+  lock(cwd, "3", "3");
+  await prepare();
+  await prepare();
+  assert.deepEqual(seeded, [true, true, true, false]);
 });

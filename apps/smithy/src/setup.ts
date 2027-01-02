@@ -11,6 +11,7 @@ export interface Setup {
   commands: string[];
   copyIgnored: string[];
   networkAllow: string[];
+  readPaths: string[];
   cleanup: boolean;
   disposableIgnored: string[];
 }
@@ -32,7 +33,7 @@ export function parseSetup(raw?: string): Setup | undefined {
   let value;
   try { value = JSON.parse(raw); } catch { throw invalid; }
   if (!value || typeof value !== "object" || Array.isArray(value)) throw invalid;
-  const { commands = [], copyIgnored = [], disposableIgnored = [], networkAllow = [], cleanup = false } = value;
+  const { commands = [], copyIgnored = [], disposableIgnored = [], networkAllow = [], readPaths = [], cleanup = false } = value;
   for (const list of [commands, copyIgnored, disposableIgnored, networkAllow]) {
     if (!Array.isArray(list) || list.some(item => typeof item !== "string" || !item.trim())) throw invalid;
   }
@@ -40,7 +41,8 @@ export function parseSetup(raw?: string): Setup | undefined {
     if (folder.split("/").some((part: string) => !/^[\w.@-]+$/.test(part) || [".", "..", ".smithy-worktrees"].includes(part.toLowerCase()) || sensitive(part, true))) throw invalid;
   }
   if (typeof cleanup !== "boolean") throw invalid;
-  return { commands, copyIgnored, disposableIgnored, cleanup, networkAllow: parseSandboxPolicy(JSON.stringify({ networkAllow })).networkAllow };
+  const policy = parseSandboxPolicy(JSON.stringify({ networkAllow, readPaths, browser: false }));
+  return { commands, copyIgnored, disposableIgnored, cleanup, networkAllow: policy.networkAllow, readPaths: policy.readPaths };
 }
 
 const run = promisify(execFile);
@@ -66,17 +68,35 @@ async function markerPath(repo: string, cwd: string) {
   return path.join(dir, "smithy-setup");
 }
 
+// npm records release metadata alongside the resolved dependency graph.
+function dependencyContent(file: string, bytes: Buffer) {
+  if (!["package-lock.json", "npm-shrinkwrap.json"].includes(path.basename(file))) return bytes;
+  try {
+    const lock = JSON.parse(bytes.toString());
+    delete lock.version;
+    for (const [location, entry] of Object.entries(lock.packages ?? {})) {
+      if (!location.split("/").includes("node_modules") && entry && typeof entry === "object") {
+        Reflect.deleteProperty(entry, "version");
+      }
+    }
+    return JSON.stringify(lock);
+  } catch { return bytes; }
+}
+
 async function fingerprint(cwd: string, setup: Setup) {
   const hash = createHash("sha256").update(JSON.stringify(setup));
+  const dependencies = createHash("sha256");
   const files = await git(cwd, "ls-files", "-z", "--cached", "--others", "--exclude-standard",
     ...["package-lock.json", "npm-shrinkwrap.json", "pnpm-lock.yaml", "bun.lockb", "*.lock", "go.sum", "deno.lock"].map(name => ":(glob)**/" + name));
   for (const file of files.split("\0").filter(Boolean).sort()) {
     const source = path.join(cwd, file);
     if ((await exists(source))?.isFile() && await realpath(source) === source) {
-      hash.update(file).update("\0").update(await readFile(source));
+      const bytes = await readFile(source);
+      hash.update(file).update("\0").update(bytes);
+      dependencies.update(file).update("\0").update(dependencyContent(file, bytes));
     }
   }
-  return hash.digest("hex");
+  return { key: hash.digest("hex"), dependencies: dependencies.digest("hex") };
 }
 
 async function seed(repo: string, cwd: string, folder: string) {
@@ -98,7 +118,7 @@ async function seed(repo: string, cwd: string, folder: string) {
       recursive: true, mode: constants.COPYFILE_FICLONE, verbatimSymlinks: true, force: false,
       async filter(file) {
         const stat = await lstat(file);
-        if (!sensitive(path.basename(file), stat.isDirectory())) {
+        if (!sensitive(path.basename(file), stat.isDirectory() || stat.isSymbolicLink())) {
           if (stat.isDirectory() || stat.isFile()) return true;
           if (stat.isSymbolicLink()) {
             const link = await readlink(file);
@@ -108,9 +128,13 @@ async function seed(repo: string, cwd: string, folder: string) {
             // Keep package binaries and workspace links only when neither
             // checkout redirects the target through another symlink.
             if (link === path.relative(path.dirname(file), target) && target.startsWith(repo + path.sep)
-                && !relative.split(path.sep).some(part => sensitive(part) || part === ".smithy-worktrees")
                 && await realpath(file).catch(() => "") === target
-                && (target.startsWith(src + path.sep) || await realpath(mapped).catch(() => "") === mapped)) return true;
+                && (target.startsWith(src + path.sep) || await realpath(mapped).catch(() => "") === mapped)) {
+              const directory = (await lstat(target)).isDirectory();
+              if (!sensitive(path.basename(file), directory) &&
+                  !relative.split(path.sep).some((part, index, parts) =>
+                    sensitive(part, index < parts.length - 1 || directory) || part === ".smithy-worktrees")) return true;
+            }
           }
         }
         skipped++;
@@ -129,29 +153,34 @@ export async function setupWorktree(repo: string, cwd: string, setup: Setup, san
     repo = await realpath(repo);
     cwd = await realpath(cwd);
     const marker = await markerPath(repo, cwd);
-    const key = await fingerprint(cwd, setup);
+    const { key, dependencies } = await fingerprint(cwd, setup);
     const previous = await exists(marker);
     if (previous?.isFile() && await readFile(marker, "utf8") === key) return;
     if (previous) await rm(marker);
     if (setup.copyIgnored.length) {
-      stage = "cache validation (base and worktree lockfiles differ, rebuild the base cache or use install commands)";
-      if (await fingerprint(repo, setup) !== key) throw new Error();
-      // Keep provenance across failed command retries. Never delete an
-      // existing tree that might contain local work.
+      const matches = (await fingerprint(repo, setup)).dependencies === dependencies;
       const stamp = marker + "-cache";
-      const known = (await exists(stamp))?.isFile() && await readFile(stamp, "utf8") === key;
-      stage = "cache validation (stale or unknown cache, move existing copyIgnored folders aside)";
-      if (!known) {
-        for (const folder of setup.copyIgnored) {
-          if (await exists(path.join(cwd, folder))) throw new Error();
+      const known = (await exists(stamp))?.isFile() && await readFile(stamp, "utf8") === dependencies;
+      const stale = !known && (await Promise.all(setup.copyIgnored.map(folder => exists(path.join(cwd, folder))))).some(Boolean);
+      if (!matches || stale) {
+        // Let the configured installer reconcile existing folders. Never
+        // recursively delete an unknown tree or certify it as a base copy.
+        if (!setup.commands.length) {
+          stage = matches ? "cache validation (stale or unknown cache, configure install commands)"
+            : "cache validation (base and worktree lockfiles differ, rebuild the base cache or use install commands)";
+          throw new Error();
         }
         await rm(stamp, { force: true });
-        await writeFile(stamp, key, { flag: "wx" });
+        console.warn("Smithy skipped incompatible caches. Setup commands must install dependencies.");
+      } else {
+        if (!known) {
+          await rm(stamp, { force: true });
+          await writeFile(stamp, dependencies, { flag: "wx" });
+        }
+        for (const folder of setup.copyIgnored) await seed(repo, cwd, folder);
       }
-      stage = "cache preparation";
-      for (const folder of setup.copyIgnored) await seed(repo, cwd, folder);
     }
-    const policy: SandboxPolicy = { ...sandbox, browser: false, mode: "required", networkAllow: setup.networkAllow, readPaths: [], writePaths: [], environmentAllow: [] };
+    const policy: SandboxPolicy = { ...sandbox, browser: false, mode: "required", networkAllow: setup.networkAllow, readPaths: setup.readPaths, writePaths: [], environmentAllow: [] };
     const home = await mkdtemp(path.join(cwd, ".smithy-home-"));
     try {
       for (const [index, command] of setup.commands.entries()) {
