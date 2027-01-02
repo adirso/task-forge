@@ -29,7 +29,7 @@ for (const suite of ["workspace browser smoke", "mobile workspace smoke"]) test(
   const github = new GithubClient("test-only", async (input, init) => {
     const path = String(input);
     if (path.includes("/protection/")) return Response.json({ contexts: ["Quality"] });
-    if (path.includes("/rules/") || path.includes("/statuses")) return Response.json([]);
+    if (path.includes("/rules/") || path.includes("/statuses") || path.includes("/reviews?")) return Response.json([]);
     if (path.includes("/check-runs")) return Response.json({ check_runs: [{ name: "Quality", head_sha: binding.headSha, status: "completed", conclusion: "success", app: { id: 42 } }] });
     if (init?.method === "PUT") {
       expect(JSON.parse(String(init.body)).sha).toBe(binding.headSha);

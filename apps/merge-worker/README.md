@@ -57,3 +57,11 @@ API additions:
 - `POST /api/tasks/:taskId/gate/merge` remains human authorization; existing `mergedHeadSha/ById/At` fields denote authorization for compatibility. `delivery.status` and `delivery.confirmedAt` denote actual execution.
 
 GitHub references: [Merge a pull request](https://docs.github.com/en/rest/pulls/pulls#merge-a-pull-request), [Get status checks protection](https://docs.github.com/en/rest/branches/branch-protection#get-status-checks-protection), [Get rules for a branch](https://docs.github.com/en/rest/repos/rules#get-rules-for-a-branch).
+
+### Review feedback
+
+The worker reads change requests across PR head changes using the GitHub reviews and collaborator permission endpoints and GraphQL review threads. Give the installation read access to pull requests and repository metadata. Human reviewers need write access. Bots are ignored by default. On the worker for this project, set `MERGE_WORKER_ALLOW_BOT_REVIEWS=example-app[bot],second-app[bot]` to trust those exact GitHub App bots without collaborator permission. The legacy value `true` still requires write permission.
+
+Each author's change requests since their last approval or dismissal supply summaries and unresolved, current line and file comments. Once TaskForge confirms every reported finding is handled, a surviving summary allows normal merge validation. GitHub branch protections still apply. The worker sends these as gate feedback. TaskForge records each source ID once per task and PR, schedules one delayed review repair for the batch and escalates further requests to a person. A new commit requires fresh approval.
+
+When a person owns the task or there is no implementing agent, TaskForge posts a redacted task note for each new request. Resolve the thread or ask the reviewer to approve or dismiss the request. The next successful review poll accepts open manual findings that have disappeared from that PR. Checks-only reports leave them open. Agent fixes still require normal re-review.

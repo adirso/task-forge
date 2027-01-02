@@ -7,7 +7,7 @@ import { DEFAULT_AGENT_WORKFLOW, type AgentArtifactType } from "@taskforge/contr
 import type { UnitOfWork } from "./repositories.js";
 import type { TaskGateService } from "./services.js";
 import { assertVisualProof, withVisualProofRequest } from "./visual-proof.js";
-import { repairPullRequest, trackRepair } from "./repair.js";
+import { repairPullRequest, reviewFindingId, trackRepair } from "./repair.js";
 import { enqueueTaskStatusWebhook } from "./transition-effects.js";
 
 const sha = (value: string) => /^[0-9a-f]{7,64}$/i.test(value);
@@ -17,7 +17,7 @@ export class TaskGateApplicationService implements TaskGateService {
 
   async get(context: RequestContext, taskId: string) { return this.unitOfWork.run(async (r) => { const task = await r.tasks.findById(taskId); if (!task) throw new NotFoundError("Task"); await this.authorize(r, context, task.projectId); return r.gates.findByTask(taskId); }); }
 
-  async record(context: RequestContext, taskId: string, input: Pick<TaskGateEntity, "headSha" | "requiredChecks" | "checks"> & { requiredArtifactTypes?: AgentArtifactType[]; pullRequestUrl?: string; baseRef?: string; mergeConflict?: boolean }) {
+  async record(context: RequestContext, taskId: string, input: Pick<TaskGateEntity, "headSha" | "requiredChecks" | "checks"> & { requiredArtifactTypes?: AgentArtifactType[]; pullRequestUrl?: string; baseRef?: string; feedback?: import("@taskforge/contracts").ReviewFeedback[]; mergeConflict?: boolean }) {
     return this.unitOfWork.run(async (r) => {
       const task = await this.lockedTask(r, taskId); const project = await this.authorize(r, context, task.projectId);
       if (!(context.actor.role === "ADMIN" || context.actor.userId === project.ownerId || (context.actor.kind === "AGENT" && context.actor.tokenScopes?.includes("task:gate:evidence")))) throw new ForbiddenError("Only the project owner, administrator, or authorized CI agent can record gate evidence");
@@ -57,7 +57,15 @@ export class TaskGateApplicationService implements TaskGateService {
           return { ...saved, targetBase };
         }
       }
-      const result = input.pullRequestUrl && input.baseRef === targetBase ? await repairPullRequest(r, context, project, task, saved, this.now()) : saved;
+      const result = input.pullRequestUrl && input.baseRef === targetBase ? await repairPullRequest(r, context, project, task, saved, this.now(), input.feedback) : saved;
+      // A busy task may have skipped intake. Missing findings must still block delivery.
+      if (input.feedback?.length) {
+        const handled = new Set((await r.findings.listForTask(taskId))
+          .filter(f => f.disposition === "ACCEPTED" || f.disposition === "REJECTED")
+          .map(f => f.id));
+        const feedbackHandled = input.feedback.every(item => handled.has(reviewFindingId(task, item)));
+        return { ...result, targetBase, feedbackHandled };
+      }
       return { ...result, targetBase };
     });
   }
