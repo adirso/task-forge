@@ -66,6 +66,50 @@ for (const [state, expected] of [
   assert.equal((await client.evidence(url, { ...pr, ...state })).mergeConflict, expected);
 });
 
+test("approval proof requires a verified GitHub merge with exactly the expected ordered parents", async () => {
+  const commit = { author: { type: "Bot", login: "worker[bot]" }, sha: head, commit: { verification: { verified: true } }, committer: { login: "web-flow" }, parents: [{ sha: "old" }, { sha: "target" }] };
+  const client = new GithubClient("test-only", async () => Response.json(commit), "", "worker[bot]");
+  assert.ok(await client.verifiedUpdate(url, head, "old", "target"));
+  assert.equal(await client.verifiedUpdate(url, head, "old", "other"), false);
+  commit.author.login = "someone";
+  assert.equal(await client.verifiedUpdate(url, head, "old", "target"), false);
+  commit.author.login = "worker[bot]";
+  commit.commit.verification.verified = false;
+  assert.equal(await client.verifiedUpdate(url, head, "old", "target"), false);
+});
+
+test("target compares the live ref and pins both kinds of GitHub writes to the checked head", async () => {
+  const sha = "b".repeat(40);
+  let native = false, base = sha;
+  const writes: unknown[] = [];
+  const client = new GithubClient("test-only", async (input, init) => {
+    const body = JSON.parse(String(init?.body ?? "{}"));
+    if (body.query?.startsWith("query")) {
+      assert.equal(body.variables.ref, "refs/heads/main");
+      return Response.json({ data: { repository: { mergeQueue: native ? { id: "queue" } : null, ref: { target: { oid: sha } } }, node: { mergeQueueEntry: null } } });
+    }
+    if (body.variables?.input) {
+      writes.push(body.variables.input);
+      return Response.json({ data: { enqueuePullRequest: { mergeQueueEntry: { position: 1 } } } });
+    }
+    if (String(input).endsWith("/update-branch")) {
+      writes.push(body);
+      return Response.json({}, { status: 202 });
+    }
+    assert.ok(String(input).includes(`/compare/${sha}...${head}`));
+    return Response.json({ merge_base_commit: { sha: base } });
+  });
+  const pull = { ...pr, node_id: "PR" };
+  assert.ok((await client.target(url, pull)).current);
+  base = "c".repeat(40);
+  assert.equal((await client.target(url, pull)).current, false);
+  await client.update(url, head);
+  native = true;
+  assert.ok((await client.target(url, pull)).native);
+  await client.enqueue(pull);
+  assert.deepEqual(writes, [{ expected_head_sha: head }, { pullRequestId: "PR", expectedHeadOid: head }]);
+});
+
 test("verified diff covers both rename paths and rejects incomplete or stale snapshots", async () => {
   const current = { ...pr, base: { ...pr.base, sha: "b".repeat(40) }, additions: 2, deletions: 1, changed_files: 1 };
   const file = { filename: "new.ts", previous_filename: "auth/old.ts", status: "renamed", additions: 2, deletions: 1 };

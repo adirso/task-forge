@@ -252,6 +252,8 @@ export interface AgentPlanRepository {
 }
 export interface DeliveryMonitorRepository { health(now: string, pollIntervalMs: number): Promise<DeliveryMonitorHealthEntity>; taskCheckpoint(taskId: string): Promise<Record<string, unknown> | null>; }
 export interface TaskGateRepository {
+  acquire(target: string, holder: string, now: string, expires: string): Promise<boolean>;
+  release(target: string, holder: string): Promise<void>;
   findByTask(taskId: string): Promise<TaskGateEntity | null>;
   save(input: TaskGateEntity): Promise<TaskGateEntity>;
   invalidateApprovals(taskId: string): Promise<void>;

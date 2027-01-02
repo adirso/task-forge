@@ -869,13 +869,25 @@ function toTaskGate(row: Row, approvals: TaskGateEntity["approvals"] = []): Task
 
 function createTaskGateRepository(db: DatabasePort): TaskGateRepository {
   return {
+    async acquire(target, holder, now, expires) {
+      const insert = db.dialect === "mysql" ? "INSERT IGNORE" : "INSERT OR IGNORE";
+      await db.prepare(`${insert} INTO merge_leases (target_key, holder, expires_at) VALUES (?, ?, ?)`).run(target, holder, expires);
+      await db.prepare("UPDATE merge_leases SET holder = ?, expires_at = ? WHERE target_key = ? AND expires_at <= ?").run(holder, expires, target, now);
+      const row = await db.prepare("SELECT holder FROM merge_leases WHERE target_key = ?").get(target);
+      return row?.holder === holder;
+    },
+    async release(target, holder) {
+      await db.prepare("DELETE FROM merge_leases WHERE target_key = ? AND holder = ?").run(target, holder);
+    },
     async findByTask(taskId) { const row = await db.prepare("SELECT * FROM task_gate_evidence WHERE task_id = ?").get(taskId); if (!row) return null; const approvals = await db.prepare("SELECT reviewer_id, approved_at FROM task_gate_approvals WHERE task_id = ? AND head_sha = ? ORDER BY approved_at, reviewer_id").all(taskId, row.head_sha); return toTaskGate(row, approvals.map((approval) => ({ reviewerId: text(approval.reviewer_id), approvedAt: text(approval.approved_at) }))); },
     async save(input) {
       const existing = await db.prepare("SELECT task_id, head_sha, approved_head_sha FROM task_gate_evidence WHERE task_id = ?").get(input.taskId);
       const values = [input.headSha, JSON.stringify(input.requiredChecks), JSON.stringify(input.requiredArtifactTypes ?? []), JSON.stringify(input.checks), input.implementationRunId, input.implementationAgentId, input.approvedHeadSha, input.approvedById, input.approvedAt, input.mergedHeadSha, input.mergedById, input.mergedAt, input.updatedAt, JSON.stringify(input.delivery ?? null), input.repair ? JSON.stringify(input.repair) : null, input.taskId];
       if (existing) await db.prepare("UPDATE task_gate_evidence SET head_sha = ?, required_checks = ?, required_artifact_types = ?, checks_json = ?, implementation_run_id = ?, implementation_agent_id = ?, approved_head_sha = ?, approved_by_id = ?, approved_at = ?, merged_head_sha = ?, merged_by_id = ?, merged_at = ?, updated_at = ?, delivery_json = ?, repair_json = ? WHERE task_id = ?").run(...values);
       else await db.prepare("INSERT INTO task_gate_evidence (head_sha, required_checks, required_artifact_types, checks_json, implementation_run_id, implementation_agent_id, approved_head_sha, approved_by_id, approved_at, merged_head_sha, merged_by_id, merged_at, updated_at, delivery_json, repair_json, task_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)").run(...values);
-      if (existing && (text(existing.head_sha) !== input.headSha || (nullableText(existing.approved_head_sha) !== null && input.approvedHeadSha === null))) await db.prepare("DELETE FROM task_gate_approvals WHERE task_id = ?").run(input.taskId);
+      if (existing && text(existing.head_sha) !== input.headSha && input.approvedHeadSha === input.headSha && input.delivery?.reviewedHead) {
+        await db.prepare("UPDATE task_gate_approvals SET head_sha = ? WHERE task_id = ? AND head_sha = ?").run(input.headSha, input.taskId, existing.head_sha);
+      } else if (existing && (text(existing.head_sha) !== input.headSha || (nullableText(existing.approved_head_sha) !== null && input.approvedHeadSha === null))) await db.prepare("DELETE FROM task_gate_approvals WHERE task_id = ?").run(input.taskId);
       return this.findByTask(input.taskId) as Promise<TaskGateEntity>;
     },
     async invalidateApprovals(taskId) { await db.prepare("DELETE FROM task_gate_approvals WHERE task_id = ?").run(taskId); },

@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import type { Project, Task, TaskGate, User } from "@taskforge/contracts";
 import { api } from "../../../lib/api";
 import styles from "./MergePanel.module.css";
+import { mergeStatus } from "../../../lib/mergeStatus";
 
 export function MergePanel({ task, project, currentUser }: { task: Task; project: Project; currentUser: User }) {
   const [gate, setGate] = useState<TaskGate | null>(null);
@@ -49,13 +50,13 @@ export function MergePanel({ task, project, currentUser }: { task: Task; project
       </>}
       <p>Agent review: {gate.approvals.length} approval(s), {gate.risk?.required ?? project.reviewPolicy.requiredReviewerCount} required. {approved ? "Review approved." : "Eligible agent review required."}</p>
       {project.reviewPolicy.requireIndependentReview && <p>Independent review is required. The implementing agent cannot approve this commit.</p>}
-      <p role="status">{merged ? "Merged — confirmed by GitHub." : cancelled ? "Task cancelled. This commit will not be merged. Reopen the task to authorize a merge again." : gate.delivery?.status === "FAILED" ? "Merge failed. Retry after resolving the error." : gate.mergedHeadSha === gate.headSha ? "Merge authorized. Waiting for required checks and GitHub confirmation." : "Awaiting human merge authorization."}</p>
+      <p role="status">{mergeStatus(gate, merged, cancelled, bound)}</p>
       {gate.repair?.latest?.status === "STOPPED" && !merged && !cancelled && <p role="alert"><strong>Automatic repair stopped.</strong> {gate.repair.latest.reason}</p>}
       {gate.delivery?.error && !cancelled && <p role="alert">{gate.delivery.error}</p>}
       {!bound && !merged && !cancelled && <p>Waiting for current pull request and target branch evidence.</p>}
       {human && !merged && !cancelled && <button type="button" disabled={busy || !approved || !bound} onClick={() => void act("authorize")}>{busy ? "Authorizing…" : gate.delivery?.status === "FAILED" ? "Retry merge" : "Authorize merge"}</button>}
       {currentUser.kind === "AGENT" && !approved && !merged && <button type="button" disabled={busy || !bound || riskBlocked} onClick={() => void act("approve")}>Approve reviewed commit</button>}
-      {human && !merged && !cancelled && <p>Authorization applies to this commit and target branch. A new commit requires fresh review and authorization.</p>}
+      {human && !merged && !cancelled && <p>Authorization applies to this commit and target branch. Only a verified target-only update keeps approval and authorization. Checks must pass again.</p>}
     </>}
     {error && <p role="alert">{error}</p>}
   </section>;
