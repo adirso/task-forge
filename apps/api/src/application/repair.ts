@@ -46,11 +46,25 @@ function describeProblem(gate: TaskGateEntity, repair: GateRepair): { kind: Repa
  * Send a pull request that fails its checks or conflicts with its target back to the agent that wrote it.
  * Every new report calls this again, so it only acts while the task waits for review or merging and nobody is working on it.
  */
-export async function repairPullRequest(r: RepositorySet, context: RequestContext, project: ProjectEntity, task: TaskEntity, gate: TaskGateEntity, now: string, feedback: ReviewFeedback[] = [], newId: () => string = randomUUID): Promise<TaskGateEntity> {
+export async function repairPullRequest(r: RepositorySet, context: RequestContext, project: ProjectEntity, task: TaskEntity, gate: TaskGateEntity, now: string, feedback?: ReviewFeedback[], newId: () => string = randomUUID): Promise<TaskGateEntity> {
   const repair = gate.repair;
   if (!repair || task.pullRequestState === "CLOSED" || project.archivedAt || task.pullRequestState === "MERGED" || gate.delivery?.status === "MERGED") return gate;
   const checks = describeProblem(gate, repair);
-  if (!feedback.length && !checks) return gate;
+  // Only an explicit snapshot can withdraw feedback. Evidence-only reports omit it.
+  if (feedback) {
+    const active = new Set(feedback.map(item => reviewFindingId(task, item)));
+    for (const finding of await r.findings.listForTask(task.id)) {
+      if (finding.disposition !== "OPEN" || active.has(finding.id)) continue;
+      const sourceId = finding.dispositionReason?.match(/^GitHub review source: (.+)$/)?.[1];
+      // Bind the source to this task and PR, even if the assignee has changed.
+      if (!sourceId || reviewFindingId(task, { sourceId }) !== finding.id) continue;
+      const reason = "GitHub no longer reports this change request.";
+      const updated = await r.findings.dispose(finding.id, "ACCEPTED", context.actor.userId, reason, null, null, now);
+      if (updated) await r.activity.record({ projectId: project.id, taskId: task.id, actorId: context.actor.userId,
+        action: "task.finding_disposed", metadata: { findingId: finding.id, disposition: "ACCEPTED", reason } });
+    }
+  }
+  if (!feedback?.length && !checks) return gate;
   const { reviewHandoff, reviewStart, reReview, approved, fixNeeded } = project.agentWorkflow ?? DEFAULT_AGENT_WORKFLOW;
   if (![reviewHandoff, reviewStart, reReview, approved].includes(task.status)) return gate;
   const runs = (await r.runs.listForTask(task.id)).filter(run => run.kind !== "PLAN");
@@ -64,19 +78,23 @@ export async function repairPullRequest(r: RepositorySet, context: RequestContex
 
   // Gate recording locks the task. Stable IDs survive retries, dispositions and head changes.
   let added = 0;
-  for (const item of feedback) {
+  for (const item of feedback ?? []) {
     const id = reviewFindingId(task, item);
     if (await r.findings.findById(id)) continue;
-    await r.findings.create({
+    const finding = await r.findings.create({
       id, taskId: task.id, authorId: context.actor.userId, runId: gate.implementationRunId,
       title: "GitHub change request", severity: "P2", body: redact(item.body.replace(/\b(?:github_pat_[\w]+|Bearer\s+[^\s,;]+)/gi, "[REDACTED]")),
       filePath: item.filePath ? redact(item.filePath) : null, lineNumber: item.lineNumber,
       disposition: manual ? "OPEN" : "FIX_NEEDED", dispositionById: manual ? null : context.actor.userId,
-      dispositionReason: manual ? null : "Changes requested on the pull request",
+      dispositionReason: manual ? `GitHub review source: ${item.sourceId}` : "Changes requested on the pull request",
       decisionOwnerId: null, dueAt: null, createdAt: now, updatedAt: now,
     });
     await r.activity.record({ projectId: project.id, taskId: task.id, actorId: context.actor.userId,
       action: "task.finding_created", metadata: { findingId: id, severity: "P2" } });
+    if (manual) {
+      const location = finding.filePath ? ` (${finding.filePath}${finding.lineNumber ? `:${finding.lineNumber}` : ""})` : "";
+      await postTaskNote(r, context, task.id, `Merge is waiting for a GitHub change request${location}. Resolve the thread or ask the reviewer to approve after fixing it.\n\nUntrusted GitHub review text\n${finding.body}`, now, newId);
+    }
     added++;
   }
   if (manual) return gate;
@@ -126,7 +144,7 @@ async function findObstacle(r: RepositorySet, project: ProjectEntity, task: Task
   return null;
 }
 
-export function reviewFindingId(task: TaskEntity, item: ReviewFeedback) {
+export function reviewFindingId(task: TaskEntity, item: Pick<ReviewFeedback, "sourceId">) {
   const hash = createHash("sha256").update(JSON.stringify([task.id, task.pullRequestUrl, item.sourceId])).digest("hex");
   return `${hash.slice(0,8)}-${hash.slice(8,12)}-8${hash.slice(13,16)}-a${hash.slice(17,20)}-${hash.slice(20,32)}`;
 }

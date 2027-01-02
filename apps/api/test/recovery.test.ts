@@ -545,3 +545,24 @@ test("a person can resolve GitHub feedback without an agent fix handoff", async 
   assert.equal((await getRuns(task.id)).length, 1);
   smithy.stop();
 });
+
+test("GitHub approval clears a manual request and releases the authorized merge", async () => {
+  const { task, smithy } = await authorizedTask(async () => succeed);
+  await call("PATCH", `/tasks/${task.id}`, { assigneeId: ownerId });
+  const checks = evidence(sha("a"), "PASS", false);
+  const feedback = [{ sourceId: "comment", body: "Update exports Bearer example", filePath: "src/index.ts", lineNumber: 3 }];
+  await report(task.id, { ...checks, feedback });
+  await report(task.id, { ...checks, feedback });
+  const notes = (await getNotes(task.id)).filter(note => note.includes("src/index.ts:3"));
+  assert.equal(notes.length, 1);
+  assert.match(notes[0], /Update exports \[REDACTED\]/);
+  assert.doesNotMatch(notes[0], /example/);
+  const disposition = async () => (await call("GET", `/tasks/${task.id}/findings`)).findings[0].disposition;
+  await report(task.id, checks);
+  assert.equal(await disposition(), "OPEN");
+  await report(task.id, { ...checks, feedback: [] });
+  assert.equal(await disposition(), "ACCEPTED");
+  await call("POST", `/tasks/${task.id}/gate/execute`, { headSha: sha("a"), pullRequestUrl: `${repoUrl}/pull/1`, baseRef: "main" }, workerToken);
+  assert.equal((await getRuns(task.id)).length, 1);
+  smithy.stop();
+});
