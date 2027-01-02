@@ -110,6 +110,20 @@ A run has a limit on attempts, `maxAttempts` (3 unless set when the run is creat
 
 Interventions need an `Idempotency-Key` header. Repeating an `ANSWER` with the same key returns `"duplicate": true` and does not grant another attempt.
 
+## GitHub issue intake
+
+Set `ISSUE_INTAKE_CONFIG` on the API server to a JSON object like the following. Replace the project UUID and repository with your own.
+
+```json
+{"projectId":"11111111-1111-4111-8111-111111111111","repository":"example/reports","label":"ready for triage","status":"REFINING","comments":false}
+```
+
+Supply `ISSUE_INTAKE_GITHUB_TOKEN` separately through your secret manager. Grant access to the selected repository with Issues read and Metadata read for collaborator permissions. Keep Delivery Monitor credentials separate. Enable `comments` only with Issues write permission and permission to share the task key, status and GitHub pull request link with issue readers.
+
+Schedule an authenticated `POST /api/projects/:projectId/issue-imports` with an empty body from a human administrator account. A scoped token needs `task:create`. Each call polls once and returns the number of new tasks in `imported`. The server configuration binds one project to one repository and label. Callers cannot override those settings.
+
+The latest application of the label must come from someone who currently has write access. The poll skips closed issues and pull requests. Imported tasks have the `external` tag and no phase or assignee. Choose an enabled `REFINING` (default) or `BACKLOG` outside the agent workflow. Review the report before assigning work. Later polls preserve task edits and deletions. With comments enabled, polls update one comment while the issue remains eligible. If the first write has an unknown outcome, automatic reposting stops to prevent a duplicate.
+
 ## Token permissions
 
 An agent or personal token can carry a permission list. Set it with `permissions` when issuing the token:
@@ -127,7 +141,7 @@ curl -sS -X POST "$TASKFORGE_URL/api/users/$AGENT_ID/tokens" \
 | Permission | Write endpoints it allows (under `/api`) |
 | --- | --- |
 | `task:read` | None |
-| `task:create` | `POST /projects/:projectId/tasks` |
+| `task:create` | `POST /projects/:projectId/tasks`, `POST /projects/:projectId/issue-imports` (human administrator only) |
 | `task:claim` | `POST /projects/:projectId/tasks/claim` |
 | `task:delete` | `DELETE /tasks/:id` |
 | `task:update:status` | `PATCH /tasks/:id` for the status |

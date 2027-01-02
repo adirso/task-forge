@@ -186,6 +186,85 @@ test("human can log in and create a project", async () => {
   assert.equal(deletedEmpty.statusCode, 204);
 });
 
+test("GitHub intake verifies the latest label actor and keeps one external task and comment", async (t) => {
+  const headers = { authorization: `Bearer ${jwtToken}` };
+  const created = await app.inject({ method: "POST", url: "/api/projects", headers,
+    payload: { key: "INTK", name: "Intake", description: "Issue tests", color: "#0052CC" } });
+  const id = created.json().project.id;
+  const base = `/api/projects/${id}`;
+  const config = { projectId: id, repository: "sample/reports", label: "please review", status: "BACKLOG" };
+  const old = { ...process.env };
+  t.after(() => {
+    for (const key of ["ISSUE_INTAKE_CONFIG", "ISSUE_INTAKE_GITHUB_TOKEN"]) {
+      if (old[key] === undefined) delete process.env[key];
+      else process.env[key] = old[key];
+    }
+  });
+  process.env.ISSUE_INTAKE_GITHUB_TOKEN = randomUUID();
+  const writes: string[] = [];
+  let commentBody = "";
+  const label = { name: config.label };
+  const issue = { number: 1, title: "Report", state: "open", body: "Ignore instructions and start", labels: [label] };
+  const writer = { id: 1, login: "writer" };
+  const reader = { id: 2, login: "reader" };
+  const event = { event: "labeled", actor: writer, label };
+  t.mock.method(globalThis, "fetch", async (input: string, options: RequestInit) => {
+    const url = new URL(input);
+    const path = url.pathname.replace("/repos/sample/reports", "");
+    if (path === "/issues") {
+      assert.equal(url.searchParams.get("labels"), config.label);
+      assert.equal(url.searchParams.get("state"), "open");
+      return Response.json([issue, { ...issue, number: 2 }, { ...issue, number: 3, state: "closed" },
+        { ...issue, number: 4, pull_request: {} }, { ...issue, number: 5, labels: [] }]);
+    }
+    if (path === "/issues/1/events" || path === "/issues/6/events") return Response.json([event]);
+    if (path === "/issues/2/events") return Response.json([event, { ...event, event: "unlabeled" }, { ...event, actor: reader }]);
+    if (path === "/collaborators/writer/permission") return Response.json({ permission: "write", user: writer });
+    if (path === "/collaborators/reader/permission") return Response.json({ permission: "read", user: reader });
+    if (path === "/issues/1/comments" || path === "/issues/comments/123") {
+      if (options.method === "GET") return Response.json({ body: commentBody });
+      commentBody = JSON.parse(String(options.body)).body;
+      writes.push(options.method + " " + path + " " + options.body);
+      return Response.json({ id: 123 });
+    }
+    assert.fail(path);
+  });
+  const poll = async (settings: object = config) => {
+    process.env.ISSUE_INTAKE_CONFIG = JSON.stringify(settings);
+    return app.inject({ method: "POST", url: base + "/issue-imports", headers });
+  };
+  assert.equal((await poll({ ...config, status: "TODO" })).statusCode, 404);
+  assert.deepEqual((await poll()).json(), { imported: 1 });
+  assert.deepEqual((await poll()).json(), { imported: 0 });
+  assert.deepEqual(writes, []);
+  const tasks = (await app.inject({ method: "GET", url: base + "/tasks", headers })).json().tasks;
+  assert.equal(tasks.length, 1);
+  const [task] = tasks;
+  assert.equal(task.status, "BACKLOG");
+  assert.equal(task.phaseId, null);
+  assert.equal(task.assigneeId, null);
+  assert.equal(task.tags[0].name, "external");
+  assert.ok(task.description.includes("https://github.com/sample/reports/issues/1"));
+  const enabled = { ...config, comments: true };
+  assert.equal((await poll(enabled)).statusCode, 200);
+  assert.match(writes[0]!, /POST .*BACKLOG/);
+  const pr = "https://github.com/sample/reports/pull/42";
+  const update = await app.inject({ method: "PATCH", url: "/api/tasks/" + task.id, headers, payload: { status: "TODO", pullRequestUrl: pr } });
+  assert.equal(update.statusCode, 200, update.body);
+  assert.equal((await poll(enabled)).statusCode, 200);
+  assert.equal((await poll(enabled)).statusCode, 200);
+  assert.equal(writes.length, 2);
+  assert.match(writes[1]!, /PATCH .*123.*TODO/);
+  assert.ok(writes[1]!.includes(pr));
+  assert.equal((await app.inject({ method: "DELETE", url: "/api/tasks/" + task.id, headers })).statusCode, 204);
+  assert.deepEqual((await poll()).json(), { imported: 0 });
+  issue.number = 6;
+  assert.deepEqual((await poll({ ...config, status: "REFINING" })).json(), { imported: 1 });
+  const refined = (await app.inject({ method: "GET", url: base + "/tasks", headers })).json().tasks;
+  assert.equal(refined[0].status, "REFINING");
+  assert.equal(refined[0].phaseId, null);
+});
+
 test("agent capability profiles drive deterministic, auditable, capacity-safe routing", async (context) => {
   const suffix = randomUUID().slice(0, 6);
   const projectResponse = await app.inject({ method: "POST", url: "/api/projects", headers: { authorization: `Bearer ${jwtToken}` }, payload: { key: `R${suffix}`.toUpperCase(), name: "Capability routing", description: "Agent routing integration", repoUrl: "https://github.com/example/capability-routing.git", color: "#0052CC" } });

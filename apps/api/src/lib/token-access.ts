@@ -35,6 +35,7 @@ export const WRITE_PERMISSIONS: Record<string, Requirement> = {
   "PATCH /api/automations/:id": "automation:manage",
   "DELETE /api/automations/:id": "automation:manage",
 
+  "POST /api/projects/:projectId/issue-imports": "task:create",
   "POST /api/projects/:projectId/tasks": "task:create",
   "POST /api/projects/:projectId/tasks/claim": "task:claim",
   // The task service then checks the permission for each field in the request.

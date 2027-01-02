@@ -379,6 +379,20 @@ function createTaskRepository(db: DatabasePort): TaskRepository {
       const mapped = await hydrateTasks(db, rows.map(toTask));
       return toPage(mapped, page, (task) => [task.status, task.position, task.createdAt, task.id]);
     },
+    async findImport(projectId, url) {
+      const row = await db.prepare("SELECT task_id, comment_id FROM issue_imports WHERE project_id = ? AND source_url = ?").get(projectId, url);
+      return row ? { taskId: nullableText(row.task_id), commentId: nullableText(row.comment_id) } : null;
+    },
+    async linkImport(projectId, url, taskId) {
+      await db.prepare("INSERT INTO issue_imports (project_id, source_url, task_id) VALUES (?, ?, ?)").run(projectId, url, taskId);
+    },
+    async claimComment(taskId) {
+      const result = await db.prepare("UPDATE issue_imports SET comment_id = 'pending' WHERE task_id = ? AND comment_id IS NULL").run(taskId);
+      return result.changes === 1;
+    },
+    async saveComment(taskId, commentId) {
+      await db.prepare("UPDATE issue_imports SET comment_id = ? WHERE task_id = ? AND comment_id = 'pending'").run(commentId, taskId);
+    },
     async allocateNumber(projectId, status) { const project = await db.prepare(`SELECT next_task_number FROM projects WHERE id = ?${db.dialect === "mysql" ? " FOR UPDATE" : ""}`).get(projectId); if (!project) throw new Error("Project not found"); const positionRow = await db.prepare("SELECT COALESCE(MAX(position), -1) + 1 AS next FROM tasks WHERE project_id = ? AND status = ?").get(projectId, status); const position = Number(positionRow?.next ?? 0); await db.prepare("UPDATE projects SET next_task_number = next_task_number + 1, updated_at = ? WHERE id = ?").run(new Date().toISOString(), projectId); return { number: Number(project.next_task_number), position }; },
     async create(input) { if (input.phaseId && !terminalStatuses.has(input.status)) await noteUnfinishedWork(input.phaseId); await db.prepare(`INSERT INTO tasks (id, project_id, number, title, description, definition_of_done, expected_files, status, priority, type, assignee_id, creator_id, parent_id, branch, due_date, estimate_points, phase_id, pull_request_url, pull_request_title, pull_request_state, position, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(input.id, input.projectId, input.number, input.title, input.description, input.definitionOfDone, JSON.stringify(input.expectedFiles ?? []), input.status, input.priority, input.type, input.assigneeId, input.creatorId, input.parentId, input.branch, input.dueDate, input.estimatePoints, input.phaseId, input.pullRequestUrl, input.pullRequestTitle, input.pullRequestState, input.position, input.createdAt, input.updatedAt); if (!terminalStatuses.has(input.status) && !durationExcludedStatuses.has(input.status)) await db.prepare("INSERT INTO task_status_history (id, task_id, status, entered_at, exited_at, duration_seconds) VALUES (?, ?, ?, ?, ?, ?)").run(randomUUID(), input.id, input.status, input.createdAt, null, null); return (await hydrateTasks(db, [input]))[0]!; },
     async update(id, input) {

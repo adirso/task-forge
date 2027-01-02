@@ -5,6 +5,8 @@ import { createUnitOfWork } from "../infrastructure/database.js";
 import { TaskApplicationService } from "../application/task-service.js";
 import { taskResponse } from "../lib/task-response.js";
 import { pageRequest } from "../infrastructure/pagination.js";
+import { pollIssues } from "../application/issue-import.js";
+import { githubIssues, intakeConfig } from "../infrastructure/github-issues.js";
 
 type ProjectParams = { projectId: string };
 type TaskParams = { id: string };
@@ -17,6 +19,17 @@ const numberParam = (value: string | undefined) => value === undefined ? undefin
 
 export async function taskRoutes(app: FastifyInstance) {
   app.addHook("preHandler", app.authenticate);
+  app.post<{ Params: ProjectParams }>("/projects/:projectId/issue-imports", async (request, reply) => {
+    const token = process.env.ISSUE_INTAKE_GITHUB_TOKEN;
+    let raw: unknown;
+    try { raw = JSON.parse(process.env.ISSUE_INTAKE_CONFIG ?? "null"); } catch { raw = null; }
+    const config = intakeConfig.safeParse(raw);
+    if (!config.success || !token || config.data.projectId !== request.params.projectId) {
+      return reply.code(404).send({ error: "Issue intake is not configured for this project" });
+    }
+    const { projectId, status, comments } = config.data;
+    return pollIssues(createUnitOfWork(db), projectContext(request, projectId), githubIssues(config.data, token), status, comments);
+  });
   app.get<{ Params: ProjectParams; Querystring: TaskQuery }>("/projects/:projectId/tasks", { schema: { tags: ["Tasks"], summary: "List project tasks" } }, async (request) => {
     const query = request.query;
     const filters = { status: query.status ? taskStatusSchema.parse(query.status) : undefined, assigneeId: query.assigneeId, priority: query.priority, type: query.type ? taskTypeSchema.parse(query.type) : undefined, phaseId: query.phaseId, tag: query.tag ? taskTagNameSchema.parse(query.tag) : undefined, minPoints: numberParam(query.minPoints), maxPoints: numberParam(query.maxPoints), query: query.q };
