@@ -133,6 +133,7 @@ export interface AgentPlanEntity {
   risks: string[];
   expectedFiles?: string[];
   acceptanceEvidence: string[];
+  acceptanceCriteria?: string[];
   requiresApproval: boolean;
   items: AgentPlanItem[];
   createdTaskIds: Record<string, string>;
@@ -189,6 +190,7 @@ export interface DeliveryMonitorHealthEntity { status: "healthy" | "stale" | "id
 
 export type GateCheckStatus = "PASS" | "FAIL" | "PENDING";
 export interface TaskGateEntity {
+  headRecordedAt?: string;
   repair?: GateRepair | null;
   delivery?: import("@taskforge/contracts").TaskGate["delivery"];
   taskId: string;
@@ -385,6 +387,7 @@ export interface TaskEntity {
   expectedFiles?: string[];
   fileWarnings?: Array<{ number: number; title: string; paths: string[] }>;
   definitionOfDone: string;
+  criteria?: import("@taskforge/contracts").Criterion[];
   status: TaskStatus;
   priority: TaskPriority;
   type: TaskType;

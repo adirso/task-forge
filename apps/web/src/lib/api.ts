@@ -164,6 +164,10 @@ function makeMockTask(
     title,
     description: "Demo task content for screenshots.",
     definitionOfDone: "Looks good in screenshots.",
+    criteria: number === 3 ? [
+      { number: 1, text: "Filters collapse on phone screens", proof: { number: 1, headSha: "a".repeat(40), type: "TEST", value: "Mobile layout test at 390px" }, review: { number: 1, headSha: "a".repeat(40), decision: "ACCEPTED", reviewerId: MOCK_USER.id } },
+      { number: 2, text: "Selected filters survive reopening", proof: { number: 2, headSha: "a".repeat(40), type: "NOTE", value: "Reopened with two active filters" } },
+    ] : [],
     status,
     priority,
     type,
@@ -359,6 +363,12 @@ async function mockRequest<T>(path: string, options: Options = {}): Promise<T> {
     const id = pathname.split("/")[2]!;
     const index = mockTasks.findIndex((item) => item.id === id);
     if (index < 0) throw new ApiError("Task not found", 404);
+    const { acceptanceCriteria: criteria, criterionReview } = options.body as TaskUpdate;
+    if (criterionReview) {
+      const item = mockTasks[index]!.criteria?.find(entry => entry.number === criterionReview.number);
+      if (item) item.review = { ...criterionReview, reviewerId: MOCK_USER.id };
+    }
+    if (criteria) mockTasks[index]!.criteria = criteria.map((text, i) => ({ number: i + 1, text }));
     mockTasks[index] = { ...mockTasks[index]!, ...(options.body as Partial<Task>), updatedAt: new Date().toISOString() };
     return { task: mockTasks[index] } as T;
   }
@@ -382,6 +392,7 @@ async function mockRequest<T>(path: string, options: Options = {}): Promise<T> {
     const created = makeMockTask(nextNumber, input.title, input.status ?? mockProjects[0]!.defaultStatus, input.priority, input.type, input.phaseId ?? null, assignee, []);
     created.description = input.description;
     created.definitionOfDone = input.definitionOfDone;
+    created.criteria = input.acceptanceCriteria?.map((text, i) => ({ number: i + 1, text }));
     created.branch = input.branch ?? null;
     created.dueDate = input.dueDate ?? null;
     created.estimatePoints = input.estimatePoints ?? null;

@@ -1,3 +1,4 @@
+import { assertCriteria, changeCriteria, numberCriteria } from "./criteria.js";
 import { assertRisk, requiresDiff, reviewRisk } from "./review-risk.js";
 import { randomUUID } from "node:crypto";
 import { DEFAULT_AGENT_WORKFLOW, DEFAULT_DEPENDENCY_RESOLUTION_STATUSES, TASK_CLAIM_SOURCE_STATUSES, TASK_CLAIM_TARGET_STATUS, TASK_REVIEW_STATUSES, type AgentRoutingRequest, type TaskStatus } from "@taskforge/contracts";
@@ -21,7 +22,7 @@ export class TaskApplicationService implements TaskService {
   async list(context: ProjectContext, filters: TaskFilters | undefined, page: PageRequest) { return this.unitOfWork.run(async (repositories) => { await this.assertProjectAccess(repositories, context); return repositories.tasks.listByProject(context.projectId, filters, page); }); }
 
   private BRANCH_FIELDS = new Set(["branch", "pullRequestUrl", "pullRequestTitle", "pullRequestState"] as const);
-  private META_FIELDS = new Set(["title", "description", "definitionOfDone", "expectedFiles", "priority", "type", "assigneeId", "parentId", "dueDate", "estimatePoints", "phaseId", "tags", "dependencyIds"] as const);
+  private META_FIELDS = new Set(["title", "description", "definitionOfDone", "acceptanceCriteria", "expectedFiles", "priority", "type", "assigneeId", "parentId", "dueDate", "estimatePoints", "phaseId", "tags", "dependencyIds"] as const);
 
 
   async get(context: RequestContext, taskId: string) { return this.unitOfWork.run(async (repositories) => { const task = await this.requireTask(repositories, taskId); await this.assertProjectAccess(repositories, context, task.projectId); return task; }); }
@@ -36,13 +37,20 @@ export class TaskApplicationService implements TaskService {
       await this.validateRelations(repositories, context.projectId, null, normalized);
       const allocation = await repositories.tasks.allocateNumber(context.projectId, normalized.status);
       const now = this.now();
-      const { tags: _tags, dependencyIds: _dependencyIds, ...taskFields } = normalized;
-      const task: TaskEntity = { ...taskFields, id: this.newId(), projectId: context.projectId, number: allocation.number, position: allocation.position, creatorId: context.actor.userId, createdAt: now, updatedAt: now } as TaskEntity;
+      const { acceptanceCriteria, tags: _tags, dependencyIds: _dependencyIds, ...taskFields } = normalized;
+      const task: TaskEntity = { ...taskFields, criteria: numberCriteria(acceptanceCriteria ?? []), id: this.newId(), projectId: context.projectId, number: allocation.number, position: allocation.position, creatorId: context.actor.userId, createdAt: now, updatedAt: now } as TaskEntity;
+      if (task.criteria?.length && [project.agentWorkflow?.approved ?? "APPROVED", project.agentWorkflow?.reviewHandoff ?? "READY_FOR_REVIEW", project.agentWorkflow?.reReview ?? "RE_REVIEW"].includes(task.status)) {
+        throw new ValidationError("Create the task before submitting criteria for review");
+      }
       await repositories.tasks.create(task);
       await this.replaceMetadata(repositories, task, normalized.tags, normalized.dependencyIds, now);
       await repositories.activity.record({ projectId: task.projectId, taskId: task.id, actorId: context.actor.userId, action: "task.created", metadata: { title: task.title } });
       if (task.assigneeId && task.assigneeId !== context.actor.userId) await this.notify(repositories, task.assigneeId, task, context, "TASK_ASSIGNED", "Task assigned to you");
       const automated = await this.automationEngine.apply(repositories, context, null, task, "TASK_CREATED");
+      if (automated.criteria?.length && automated.status !== task.status) {
+        const flow = project.agentWorkflow ?? DEFAULT_AGENT_WORKFLOW;
+        if ([flow.reviewHandoff, flow.reReview, flow.approved].includes(automated.status)) await assertCriteria(repositories, automated, automated.status === flow.approved);
+      }
       if (automated.pullRequestUrl && (automated.pullRequestState !== "MERGED" || context.actor.kind !== "HUMAN") && project.reviewPolicy && requiresDiff(project.reviewPolicy) && [project.agentWorkflow?.approved, "APPROVED", "DONE"].includes(automated.status)) {
         assertRisk(project.reviewPolicy, null, automated.pullRequestUrl);
       }
@@ -53,6 +61,7 @@ export class TaskApplicationService implements TaskService {
 
   async update(context: RequestContext, taskId: string, input: TaskUpdateInput) {
     return withVisualProofRequest(this.unitOfWork, context, () => this.unitOfWork.run(async (repositories) => {
+      if (input.status || input.acceptanceCriteria || input.criterionProof || input.criterionReview) await repositories.plans?.lockTask(taskId);
       const existing = await this.requireTask(repositories, taskId);
       await this.assertProjectAccess(repositories, context, existing.projectId);
       // Check field-level scopes when token has an explicit scope list
@@ -60,6 +69,9 @@ export class TaskApplicationService implements TaskService {
       if ("status" in input) assertTokenScope(context, "task:update:status");
       if (hasField(this.BRANCH_FIELDS)) assertTokenScope(context, "task:update:branch");
       if (hasField(this.META_FIELDS)) assertTokenScope(context, "task:update:meta");
+      if (input.criterionProof) assertTokenScope(context, "task:update:status");
+      if (input.criterionReview && !context.actor.credentialRunId) assertTokenScope(context, "task:gate:approve");
+      const criteria = await changeCriteria(repositories, existing, context, input, this.now(), this.newId);
       if (input.status) {
         const project = await repositories.projects.findById(existing.projectId);
         if (!project) throw new NotFoundError("Project");
@@ -69,14 +81,15 @@ export class TaskApplicationService implements TaskService {
           const blockers = (await repositories.dependencies.listForTask(existing.id)).filter((dependency) => !resolutionStatuses.includes(dependency.status as (typeof resolutionStatuses)[number]));
           if (blockers.length) throw new ValidationError(`Task is blocked by incomplete dependencies: ${blockers.map((dependency) => `${dependency.projectKey}-${dependency.number} (${dependency.status})`).join(", ")}`);
         }
-        if (context.actor.kind === "AGENT") await this.assertAgentHandoff(repositories, context, project, existing, input);
+        if (context.actor.kind === "AGENT") await this.assertAgentHandoff(repositories, context, project, { ...existing, criteria }, input);
       }
       if (context.actor.kind === "AGENT" && existing.pullRequestUrl && input.pullRequestUrl !== undefined && !input.pullRequestUrl) {
         const project = await repositories.projects.findById(existing.projectId);
         if (project && requiresDiff(project.reviewPolicy)) throw new ValidationError("Only a person can unlink a pull request under review policy");
       }
       await this.validateRelations(repositories, existing.projectId, taskId, input, existing.assigneeId);
-      const { tags, dependencyIds, runId, ...fields } = input;
+      const { tags, dependencyIds, runId, acceptanceCriteria, criterionProof, criterionReview, ...changes } = input;
+      const fields = acceptanceCriteria || criterionProof || criterionReview ? { ...changes, criteria } : changes;
       const now = this.now();
       if ((input.pullRequestUrl !== undefined && input.pullRequestUrl !== existing.pullRequestUrl) || (input.branch !== undefined && input.branch !== existing.branch)) {
         const gate = await repositories.gates?.findByTask(taskId);
@@ -95,6 +108,11 @@ export class TaskApplicationService implements TaskService {
       if (input.status && reviewStatuses.has(input.status) && !reviewStatuses.has(existing.status) && existing.creatorId !== context.actor.userId) await this.notify(repositories, existing.creatorId, { ...existing, ...task, title: input.title ?? existing.title }, context, "REVIEW_REQUESTED", "Review requested");
       const automated = await this.automationEngine.apply(repositories, context, existing, { ...task, updatedAt: now }, "TASK_UPDATED");
       await revokeMergeOnCancellation(repositories, context, existing, automated, now);
+      if (automated.criteria?.length && (automated.status !== existing.status || input.status || acceptanceCriteria || criterionProof || criterionReview)) {
+        const workflow = (await repositories.projects.findById(existing.projectId))?.agentWorkflow;
+        if (automated.status !== existing.status && [workflow?.reviewHandoff ?? "READY_FOR_REVIEW", workflow?.reReview ?? "RE_REVIEW"].includes(automated.status)) await assertCriteria(repositories, automated, false);
+        if (automated.status === (workflow?.approved ?? "APPROVED")) await assertCriteria(repositories, automated, true);
+      }
       if (automated.status !== existing.status) {
         const project = await repositories.projects.findById(existing.projectId);
         const approvedStatus = project?.agentWorkflow?.approved ?? "APPROVED";
@@ -278,6 +296,7 @@ export class TaskApplicationService implements TaskService {
     if (!handoff || handoff.status !== "PUBLISHED" || !handoff.branch || !handoff.headSha || !handoff.branchPublished || !handoff.pullRequestUrl || !handoff.pullRequestState) throw new ValidationError(`${required}. Save a PUBLISHED handoff with PUT /api/runs/${run.id}/handoff first.`);
     const shown = { ...existing, ...input };
     if (shown.branch !== handoff.branch || shown.pullRequestUrl !== handoff.pullRequestUrl || !shown.pullRequestTitle?.trim() || !shown.pullRequestState) throw new ValidationError(`Review handoff requires the task to show the branch and pull request URL, title, and state from the run's handoff. Save it again with PUT /api/runs/${run.id}/handoff, and do not change those fields in this request.`);
+    await assertCriteria(repositories, existing, false, handoff.headSha);
     await assertHandoffProof(repositories, run.id, handoff.headSha);
   }
 
