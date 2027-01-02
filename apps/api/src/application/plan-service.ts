@@ -1,3 +1,4 @@
+import { numberCriteria } from "./criteria.js";
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import type { AgentPlanDecision, AgentPlanProposal } from "@taskforge/contracts";
@@ -23,7 +24,7 @@ export class AgentPlanApplicationService {
       if (context.actor.kind !== "AGENT") throw new ForbiddenError("Only an agent can propose an execution plan");
       const run = await repositories.runs.findById(input.sourceRunId);
       if (!run || run.taskId !== task.id || run.projectId !== task.projectId) throw new ForbiddenError("Source run is not assigned to this task");
-      if (run.kind === "PLAN" && !input.requiresApproval) throw new ForbiddenError("Planning requires human approval");
+      if ((run.kind === "PLAN" || input.acceptanceCriteria || input.items.some(item => item.acceptanceCriteria)) && !input.requiresApproval) throw new ForbiddenError("Planning requires human approval");
       if (run.status !== "RUNNING" || run.controlState !== "ACTIVE" || run.leaseOwner !== context.actor.userId) throw new ConflictError("Only the current run lease owner can propose a plan");
       await repositories.plans.lockTask(task.id);
       const duplicate = await repositories.plans.findByIdempotency(input.sourceRunId, idempotencyKey);
@@ -33,6 +34,7 @@ export class AgentPlanApplicationService {
           summary: duplicate.summary,
           risks: duplicate.risks,
           acceptanceEvidence: duplicate.acceptanceEvidence,
+          ...(duplicate.acceptanceCriteria && { acceptanceCriteria: duplicate.acceptanceCriteria }),
           requiresApproval: duplicate.requiresApproval,
           items: duplicate.items,
         };
@@ -43,7 +45,7 @@ export class AgentPlanApplicationService {
       const now = this.now();
       const plan: AgentPlanEntity = {
         id: this.newId(), taskId: task.id, sourceRunId: input.sourceRunId, version: await repositories.plans.nextVersion(task.id), status: "PROPOSED",
-        summary: input.summary, risks: input.risks, acceptanceEvidence: input.acceptanceEvidence, requiresApproval: input.requiresApproval, items: input.items,
+        summary: input.summary, risks: input.risks, acceptanceEvidence: input.acceptanceEvidence, acceptanceCriteria: input.acceptanceCriteria, requiresApproval: input.requiresApproval, items: input.items,
         createdTaskIds: {}, idempotencyKey, proposedById: context.actor.userId, reviewedById: null, reviewComment: null, createdAt: now, reviewedAt: null,
       };
       await repositories.plans.create(plan);
@@ -88,6 +90,9 @@ export class AgentPlanApplicationService {
       if (!superseded) throw new ConflictError("A sibling plan changed while this plan was being approved");
       await repositories.activity.record({ projectId: project.id, taskId: sourceTask.id, actorId: reviewerId, action: "agent_plan.rejected", metadata: { planId: sibling.id, version: sibling.version, reason: "superseded", supersededByPlanId: plan.id, supersededByVersion: plan.version } });
     }
+    if (plan.acceptanceCriteria) {
+      await repositories.tasks.update(sourceTask.id, { criteria: numberCriteria(plan.acceptanceCriteria, sourceTask.criteria) });
+    }
     if (!plan.items.length) {
       await repositories.activity.record({ projectId: project.id, taskId: sourceTask.id, actorId: reviewerId, action: "agent_plan.approved", metadata: { planId: plan.id, version: plan.version, createdTaskIds: {} } });
       return (await repositories.plans.findById(plan.id))!;
@@ -96,7 +101,7 @@ export class AgentPlanApplicationService {
     for (const item of plan.items) {
       const allocation = await repositories.tasks.allocateNumber(sourceTask.projectId, project.defaultStatus);
       const task: TaskEntity = {
-        id: this.newId(), projectId: sourceTask.projectId, number: allocation.number, title: item.title, description: item.description, definitionOfDone: item.definitionOfDone,
+        id: this.newId(), projectId: sourceTask.projectId, number: allocation.number, title: item.title, description: item.description, definitionOfDone: item.definitionOfDone, criteria: numberCriteria(item.acceptanceCriteria ?? []),
         status: project.defaultStatus, priority: item.priority, type: item.type, assigneeId: null, creatorId: reviewerId, parentId: sourceTask.id, branch: null, dueDate: null,
         estimatePoints: item.estimatePoints, phaseId: sourceTask.phaseId, pullRequestUrl: null, pullRequestTitle: null, pullRequestState: null, position: allocation.position, createdAt: reviewedAt, updatedAt: reviewedAt,
       };

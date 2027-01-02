@@ -296,3 +296,9 @@
   .prFieldsRow { grid-template-columns: minmax(0, 1fr); }
   .dropzone > span, .routingControl small, .browse { font-size: calc(12px * var(--text-scale)); }
 }
+
+.criteria { display: grid; gap: 8px; }
+.criteria > div { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; padding: 8px 0; border-bottom: 1px solid var(--border); overflow-wrap: anywhere; }
+.criteria strong { flex: 1; font-size: 13px; }
+.criteria span { font-size: 11px; font-weight: 600; }
+.criteria small { width: 100%; color: var(--muted); }

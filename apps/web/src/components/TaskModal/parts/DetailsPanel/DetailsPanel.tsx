@@ -42,6 +42,21 @@ export function DetailsPanel({
         <label className={styles.name}>Task name<input autoFocus={focusName} value={form.title} onChange={(e) => set("title", e.target.value)} placeholder="What needs to be done?" required /></label>
         <label>Description<textarea value={form.description} onChange={(e) => set("description", e.target.value)} placeholder="Add context, requirements, or useful links…" rows={5} /></label>
         <label>Definition of done<textarea value={form.definitionOfDone} onChange={(e) => set("definitionOfDone", e.target.value)} placeholder="Describe the observable outcome that marks this complete…" rows={4} /></label>
+        <section className={styles.criteria}>
+          <label>Acceptance criteria
+            <textarea rows={2} placeholder="Optional · One requirement per line"
+              value={(form.acceptanceCriteria ?? task?.criteria?.map(item => item.text) ?? []).join("\n")}
+              onChange={e => set("acceptanceCriteria", e.target.value.split("\n"))} />
+          </label>
+          {form.acceptanceCriteria === undefined && task?.criteria?.map(item => (
+            <div key={item.number}>
+              <strong>{item.number}. {item.text}</strong>
+              <span>{item.review?.decision ?? (item.proof ? "Awaiting review" : "Awaiting proof")}</span>
+              {item.proof && <small>{item.proof.type === "NOT_VERIFIED" ? "Not verified" : item.proof.type} · {item.proof.value} · <code title={item.proof.headSha}>{item.proof.headSha.slice(0, 8)}</code></small>}
+              {item.review?.comment && <small>{item.review.comment}</small>}
+            </div>
+          ))}
+        </section>
         <section className={`${styles.dependencyField} ${styles.dependencySection}`}>
           <div className="section-heading"><span>Dependencies</span></div>
           <TaskDependencyEditor value={form.dependencyIds ?? []} tasks={tasks} projectKey={project.key} currentTaskId={task?.id} resolutionStatuses={project.dependencyResolutionStatuses} onChange={(dependencyIds) => set("dependencyIds", dependencyIds)} />

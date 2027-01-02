@@ -1075,6 +1075,16 @@ export const migrations: readonly Migration[] = [
       if (await db.get("PRAGMA foreign_key_check", [])) throw new Error("Planning migration broke foreign keys");
     },
   },
+  {
+    version: "0051_acceptance_criteria",
+    async up(executor, dialect) {
+      for (const table of ["tasks", "agent_plans"]) {
+        if (!(await hasColumn(executor, dialect, table, "criteria_json"))) {
+          await executor.run(`ALTER TABLE ${table} ADD COLUMN criteria_json ${dialect === "mysql" ? "MEDIUMTEXT" : "TEXT"} NULL`, []);
+        }
+      }
+    },
+  },
 ];
 
 async function validateMigrationLedger(adapter: Adapter, registry: readonly Migration[]) {

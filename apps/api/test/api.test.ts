@@ -2108,7 +2108,7 @@ test("agent plans are versioned, reviewable, acyclic, and idempotently create ex
 
   const secondProposal = { sourceRunId: runId, summary: "Revised proposal", requiresApproval: true, risks: [], acceptanceEvidence: ["Graph is executable"], items: [
     { key: "schema", title: "Create planning schema", type: "INFRA", priority: "HIGH", estimatePoints: 2, dependencyKeys: [] },
-    { key: "api", title: "Expose planning API", type: "FEATURE", priority: "MEDIUM", estimatePoints: 3, dependencyKeys: ["schema"] },
+    { key: "api", title: "Expose planning API", acceptanceCriteria: ["Returns plan details"], type: "FEATURE", priority: "MEDIUM", estimatePoints: 3, dependencyKeys: ["schema"] },
   ] };
   const revised = await app.inject({ method: "POST", url: `/api/tasks/${sourceTaskId}/plans`, headers: { authorization: `Bearer ${runToken}`, "idempotency-key": "plan-callback-2" }, payload: secondProposal });
   assert.equal(revised.statusCode, 201, revised.body);
@@ -2129,6 +2129,7 @@ test("agent plans are versioned, reviewable, acyclic, and idempotently create ex
   const apiTaskId = approved.json().plan.createdTaskIds.api as string;
   const apiTask = await app.inject({ method: "GET", url: `/api/tasks/${apiTaskId}`, headers: { authorization: `Bearer ${jwtToken}` } });
   assert.equal(apiTask.json().task.parentId, sourceTaskId);
+  assert.deepEqual(apiTask.json().task.criteria, [{ number: 1, text: "Returns plan details" }]);
   assert.equal(apiTask.json().task.phaseId, phaseId);
   assert.equal(apiTask.json().task.dependencies[0].dependsOnTaskId, approved.json().plan.createdTaskIds.schema);
   const duplicateApproval = await app.inject({ method: "POST", url: `/api/tasks/${sourceTaskId}/plans/${revised.json().plan.id}/decision`, headers: { authorization: `Bearer ${jwtToken}` }, payload: { action: "APPROVE" } });
@@ -3487,4 +3488,52 @@ test("recordings upload up to the 5 MB limit and stay private to the project", a
   assert.equal((await app.inject({ method: "GET", url: artifact.downloadUrl })).statusCode, 401);
   const tooBig = await f.send(f.ownerToken, "POST", `/runs/${f.run.id}/artifacts`, { type: "SCREENSHOT", name: "Big", headSha: f.headSha, mediaType: "video/mp4", data: Buffer.alloc(bytes.length + 1).toString("base64"), metadata: { stage: "AFTER" } });
   assert.equal(tooBig.statusCode, 400, tooBig.body);
+});
+
+test("criteria require per-head proof and acceptance, with findings for rejections", async () => {
+  const headers = { authorization: `Bearer ${jwtToken}` };
+  const project = await app.inject({ method: "POST", url: "/api/projects", headers, payload: { key: "ACR", name: "Acceptance tests" } });
+  assert.equal(project.statusCode, 201, project.body);
+  const base = `/api/projects/${project.json().project.id}`;
+  const configured = await app.inject({ method: "PATCH", url: base, headers, payload: {
+    availableStatuses: ["TODO", "IN_REVIEW", "READY_FOR_REVIEW", "APPROVED", "RE_REVIEW", "DONE"],
+    defaultStatus: "TODO", reviewPolicy: { requireIndependentReview: false, requiredReviewerCount: 1, allowedReviewerAgentIds: [] },
+  } });
+  assert.equal(configured.statusCode, 200, configured.body);
+  const created = await app.inject({ method: "POST", url: base + "/tasks", headers, payload: {
+    title: "Check export", definitionOfDone: "Export works", acceptanceCriteria: ["CSV downloads", "Handles empty rows"],
+  } });
+  assert.equal(created.statusCode, 201, created.body);
+  assert.equal(created.json().task.definitionOfDone, "Export works");
+  const url = `/api/tasks/${created.json().task.id}`;
+  const patch = async (payload: Record<string, unknown>, expected = 200) => {
+    const result = await app.inject({ method: "PATCH", url, headers, payload });
+    assert.equal(result.statusCode, expected, result.body);
+    return result.json().task;
+  };
+  const record = async (headSha: string) => {
+    const result = await app.inject({ method: "PUT", url: url + "/gate", headers, payload: {
+      headSha, requiredChecks: ["test"], checks: [{ name: "test", status: "PASS", headSha }],
+    } });
+    assert.equal(result.statusCode, 200, result.body);
+  };
+  const headSha = "a".repeat(40);
+  await record(headSha);
+  await patch({ criterionProof: { number: 1, headSha, type: "TEST", value: "npm test" } });
+  await patch({ status: "READY_FOR_REVIEW" }, 400);
+  await patch({ criterionProof: { number: 2, headSha, type: "NOT_VERIFIED", value: " " } }, 400);
+  await patch({ criterionProof: { number: 2, headSha, type: "NOT_VERIFIED", value: "Fixture unavailable" } });
+  await patch({ status: "READY_FOR_REVIEW" });
+  await patch({ criterionReview: { number: 1, headSha, decision: "ACCEPTED" } });
+  await patch({ status: "APPROVED" }, 400);
+  await patch({ criterionReview: { number: 2, headSha, decision: "REJECTED", comment: "Needs coverage" } });
+  await patch({ status: "APPROVED" }, 400);
+  const findings = await app.inject({ method: "GET", url: url + "/findings", headers });
+  assert.match(findings.json().findings[0].body, /Needs coverage/);
+  await patch({ criterionReview: { number: 2, headSha, decision: "ACCEPTED" } });
+  await patch({ status: "APPROVED" });
+  await record("b".repeat(40));
+  await patch({ status: "APPROVED" }, 400);
+  await patch({ status: "RE_REVIEW" }, 400);
+  await patch({ criterionReview: { number: 1, headSha, decision: "ACCEPTED" } }, 400);
 });

@@ -124,7 +124,7 @@ export function TaskModal({ task, initialStatus, defaultPhaseId, project, curren
   const set = <K extends keyof TaskCreate>(key: K, value: TaskCreate[K]) => setForm((current) => ({ ...current, [key]: value }));
   async function submit(event: FormEvent) {
     event.preventDefault(); setSaving(true); setError("");
-    try { await onSave({ ...form, status: form.status ?? initialStatus }); onClose(); } catch (err) { setError(err instanceof Error ? err.message : "Could not save task"); }
+    try { await onSave({ ...form, acceptanceCriteria: form.acceptanceCriteria?.map(text => text.trim()).filter(Boolean), status: form.status ?? initialStatus }); onClose(); } catch (err) { setError(err instanceof Error ? err.message : "Could not save task"); }
     finally { setSaving(false); }
   }
   async function postUpdate() {

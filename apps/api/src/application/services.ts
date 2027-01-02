@@ -3,9 +3,9 @@ import type { ProjectContext, RequestContext } from "./context.js";
 import type { ActivityEntity, AgentHandoffEntity, AgentLogEntity, ApiTokenEntity, AttachmentEntity, FindingDisposition, FindingSeverity, NotificationEntity, Page, PageRequest, PhaseEntity, ProjectEntity, TaskEntity, TaskFindingEntity, TaskGateEntity, TaskUpdateEntity, UserEntity } from "./models.js";
 
 export type ProjectCreateInput = { sourceProjectId?: string } & Omit<ProjectEntity, "id" | "ownerId" | "archivedAt" | "createdAt" | "updatedAt" | "sortOrder" | "availableStatuses" | "defaultStatus" | "agentWorkflow" | "hiddenEmptyStatuses" | "mergeTarget" | "dependencyResolutionStatuses" | "reviewPolicy" | "escalationPolicy" | "managementPolicy">;
-type TaskInputFields = Partial<Omit<TaskEntity, "id" | "projectId" | "number" | "creatorId" | "position" | "createdAt" | "updatedAt" | "assignee" | "tags" | "dependencies">> & Pick<TaskEntity, "title">;
+type TaskInputFields = Partial<Omit<TaskEntity, "criteria" | "id" | "projectId" | "number" | "creatorId" | "position" | "createdAt" | "updatedAt" | "assignee" | "tags" | "dependencies">> & Pick<TaskEntity, "title"> & { acceptanceCriteria?: string[] };
 export type TaskCreateInput = TaskInputFields & { tags?: string[]; dependencyIds?: string[] };
-export type TaskUpdateInput = Partial<TaskInputFields> & { tags?: string[]; dependencyIds?: string[]; runId?: string | null };
+export type TaskUpdateInput = Partial<TaskInputFields> & Pick<import("@taskforge/contracts").TaskUpdate, "criterionProof" | "criterionReview"> & { tags?: string[]; dependencyIds?: string[]; runId?: string | null };
 export interface TaskFilters {
   status?: string;
   assigneeId?: string;

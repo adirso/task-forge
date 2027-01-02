@@ -38,7 +38,7 @@ export const WRITE_PERMISSIONS: Record<string, Requirement> = {
   "POST /api/projects/:projectId/tasks": "task:create",
   "POST /api/projects/:projectId/tasks/claim": "task:claim",
   // The task service then checks the permission for each field in the request.
-  "PATCH /api/tasks/:id": { any: ["task:update:status", "task:update:branch", "task:update:meta"] },
+  "PATCH /api/tasks/:id": { any: ["task:update:status", "task:update:branch", "task:update:meta", "task:gate:approve"] },
   "POST /api/tasks/:id/dependencies": "task:update:meta",
   "POST /api/tasks/:id/route": "task:update:meta",
   "DELETE /api/tasks/:id": "task:delete",

@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { mergeBase } from "./merge-target.js";
+import { assertCriteria } from "./criteria.js";
 import { ForbiddenError, NotFoundError, ValidationError } from "./errors.js";
 import type { RequestContext } from "./context.js";
 import type { TaskGateEntity } from "./models.js";
@@ -66,6 +67,7 @@ export class TaskGateApplicationService implements TaskGateService {
     return withVisualProofRequest(this.unitOfWork, context, () => this.unitOfWork.run(async (r) => {
       const task = await r.tasks.findById(taskId); if (!task) throw new NotFoundError("Task"); const project = await this.authorize(r, context, task.projectId);
       if (context.actor.kind !== "AGENT" || !context.actor.tokenScopes?.includes("task:gate:approve")) throw new ForbiddenError("Only an agent with the task:gate:approve capability can approve a task gate");
+      await assertCriteria(r, task, true, headSha);
       const policy = project.reviewPolicy;
       const blockingFindings = r.findings ? (await r.findings.listForTask(taskId)).filter((finding) => ["P0", "P1", "P2"].includes(finding.severity) && ["OPEN", "FIX_NEEDED", "DEFERRED", "ESCALATED"].includes(finding.disposition)) : [];
       if (blockingFindings.length) throw new ValidationError(`Blocking review findings must be resolved before approval: ${blockingFindings.map((finding) => finding.id).join(", ")}`);
@@ -84,6 +86,7 @@ export class TaskGateApplicationService implements TaskGateService {
     return this.unitOfWork.run(async (r) => {
       const task = await this.lockedTask(r, taskId); const project = await this.authorize(r, context, task.projectId);
       if (context.actor.kind !== "HUMAN" || (context.actor.role !== "ADMIN" && context.actor.userId !== project.ownerId)) throw new ForbiddenError("Only a project owner or administrator can authorize a merge");
+      await assertCriteria(r, task, true, headSha);
       this.assertNotCancelled(task);
       await this.requireReady(r, taskId, headSha, false); await assertVisualProof(r, taskId, headSha); const gate = await r.gates.findByTask(taskId); if (!gate?.approvedHeadSha || gate.approvedHeadSha !== headSha) throw new ValidationError("A Codex approval for the current PR head is required before merging");
       const eligibleApprovals = this.eligibleApprovals(gate, project.reviewPolicy);

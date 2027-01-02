@@ -100,7 +100,12 @@ export async function assembleContextPack(repositories: RepositorySet, run: Agen
     schemaVersion: AGENT_CONTEXT_PACK_SCHEMA_VERSION,
     task: {
       id: task.id, projectKey: project.key, number: task.number, title: redact(task.title), description: redact(task.description),
-      definitionOfDone: redact(task.definitionOfDone), status: task.status, priority: task.priority, type: task.type,
+      definitionOfDone: redact(task.definitionOfDone),
+      criteria: task.criteria?.map(item => ({
+        ...item, text: redact(item.text),
+        proof: item.proof && { ...item.proof, value: redact(item.proof.value).slice(0, 1000) },
+        review: item.review && { ...item.review, comment: item.review.comment && redact(item.review.comment).slice(0, 1000) },
+      })), status: task.status, priority: task.priority, type: task.type,
       branch: task.branch ? redact(task.branch) : null, phaseId: task.phaseId,
     },
     project: {

@@ -240,7 +240,7 @@ export interface AgentArtifactRepository {
   listForTask(taskId: string, headSha?: string): Promise<AgentArtifactSummary[]>;
   create(input: AgentArtifactEntity): Promise<AgentArtifactEntity>;
 }
-export interface AgentHandoffRepository { findByRun(runId: string): Promise<AgentHandoffEntity | null>; findPublishedByTaskHead(taskId: string, headSha: string): Promise<AgentHandoffEntity | null>; save(input: AgentHandoffEntity): Promise<AgentHandoffEntity>; }
+export interface AgentHandoffRepository { latestPublished(taskId: string): Promise<AgentHandoffEntity | null>; findByRun(runId: string): Promise<AgentHandoffEntity | null>; findPublishedByTaskHead(taskId: string, headSha: string): Promise<AgentHandoffEntity | null>; save(input: AgentHandoffEntity): Promise<AgentHandoffEntity>; }
 export interface AgentPlanRepository {
   lockTask(taskId: string): Promise<void>;
   listForTask(taskId: string): Promise<AgentPlanEntity[]>;

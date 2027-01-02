@@ -28,6 +28,7 @@ export function PlansPanel({ project, plans, tasksById, canControlRuns, reviewin
               </header>
               <p style={{ whiteSpace: "pre-wrap" }}>{plan.summary}</p>
               {plan.risks.length > 0 && <div><strong>Risks</strong><ul>{plan.risks.map((risk) => <li key={risk}>{risk}</li>)}</ul></div>}
+              {plan.acceptanceCriteria && <div><strong>Proposed acceptance criteria</strong><ol>{plan.acceptanceCriteria.map((text, i) => <li key={i}>{text}</li>)}</ol></div>}
               {plan.acceptanceEvidence.length > 0 && <div><strong>Acceptance evidence</strong><ul>{plan.acceptanceEvidence.map((evidence) => <li key={evidence}>{evidence}</li>)}</ul></div>}
               <div className={styles.items}>
                 {plan.items.map((item) => (
@@ -42,6 +43,7 @@ export function PlansPanel({ project, plans, tasksById, canControlRuns, reviewin
                     <div className={styles.taskReview}>
                       <p><strong>Description</strong><span>{item.description || "No description provided"}</span></p>
                       <p><strong>Definition of Done</strong><span>{item.definitionOfDone || "No Definition of Done provided"}</span></p>
+                      {Boolean(item.acceptanceCriteria?.length) && <ol>{item.acceptanceCriteria?.map((text, i) => <li key={i}>{text}</li>)}</ol>}
                     </div>
                   </div>
                 ))}

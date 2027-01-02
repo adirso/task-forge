@@ -132,6 +132,7 @@ export interface AgentPlanEntity {
   summary: string;
   risks: string[];
   acceptanceEvidence: string[];
+  acceptanceCriteria?: string[];
   requiresApproval: boolean;
   items: AgentPlanItem[];
   createdTaskIds: Record<string, string>;
@@ -382,6 +383,7 @@ export interface TaskEntity {
   title: string;
   description: string;
   definitionOfDone: string;
+  criteria?: import("@taskforge/contracts").Criterion[];
   status: TaskStatus;
   priority: TaskPriority;
   type: TaskType;

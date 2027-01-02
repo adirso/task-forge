@@ -21,6 +21,7 @@ const dependsOn = z.array(taskRef).max(50).describe("Every task that must finish
 const plainFields = {
   title: z.string().trim().min(1).max(240),
   description: z.string().max(10000).optional(),
+  acceptanceCriteria: z.array(z.string().trim().min(1).max(500)).max(50).optional().describe("Ordered requirements. Replaces all criteria."),
   definitionOfDone: z.string().max(10000).optional().describe("The observable outcome that completes the task"),
   status: status.optional(),
   priority: priority.optional(),
@@ -36,11 +37,15 @@ const plainFields = {
 };
 const translatedFields = { assignee: assignee.nullable().optional(), parent: taskRef.nullable().optional(), dependsOn: dependsOn.optional() };
 const createFields = { ...plainFields, ...translatedFields };
-const updateFields = { ...createFields, title: plainFields.title.optional(), runId: runId.optional() };
+const criterionRef = { number: z.number().int().min(1).max(50), headSha: z.string().regex(/^[0-9a-f]{7,64}$/i) };
+const updateFields = {
+  criterionProof: z.strictObject({ ...criterionRef, type: z.enum(["TEST", "ARTIFACT", "NOTE", "NOT_VERIFIED"]), value: z.string().trim().min(1).max(1000).describe("Test, artifact ID, note or reason verification was skipped") }).optional(),
+  criterionReview: z.strictObject({ ...criterionRef, decision: z.enum(["ACCEPTED", "REJECTED"]), comment: z.string().trim().min(1).max(1000).optional() }).optional(),
+  ...createFields, title: plainFields.title.optional(), runId: runId.optional() };
 
 /** API names this server sends. A test checks them against the contract, because the API drops unknown names silently. */
 export const FORWARDED_CREATE_FIELDS = [...Object.keys(plainFields), "assigneeId", "parentId", "dependencyIds"];
-export const FORWARDED_UPDATE_FIELDS = [...FORWARDED_CREATE_FIELDS, "runId"];
+export const FORWARDED_UPDATE_FIELDS = [...FORWARDED_CREATE_FIELDS, "runId", "criterionProof", "criterionReview"];
 
 /** An object that rejects unknown fields and says which ones it accepts. */
 const fields = <Shape extends z.ZodRawShape>(shape: Shape) => z.strictObject(shape, {
@@ -63,7 +68,7 @@ const taskSummary = (project: Project, task: Task) => ({
 });
 const taskView = (project: Project, task: Task) => ({
   ...taskSummary(project, task),
-  description: task.description, definitionOfDone: task.definitionOfDone, parentId: task.parentId, dueDate: task.dueDate, estimatePoints: task.estimatePoints,
+  description: task.description, definitionOfDone: task.definitionOfDone, criteria: task.criteria, parentId: task.parentId, dueDate: task.dueDate, estimatePoints: task.estimatePoints,
   pullRequestUrl: task.pullRequestUrl, pullRequestTitle: task.pullRequestTitle, pullRequestState: task.pullRequestState,
   updates: task.updates?.map((update) => ({ author: update.author?.name, createdAt: update.createdAt, body: update.body })),
 });

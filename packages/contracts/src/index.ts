@@ -324,7 +324,25 @@ export function captureStage(artifact: Pick<AgentArtifact, "name" | "metadata">)
 }
 
 export const agentPlanStatusSchema = z.enum(["PROPOSED", "APPROVED", "REJECTED"]);
+const criteriaSchema = z.array(z.string().trim().min(1).max(500)).max(50).optional();
+const criterionRef = z.object({ number: z.number().int().min(1).max(50), headSha: z.string().regex(/^[0-9a-f]{7,64}$/i) });
+export const criterionProofSchema = criterionRef.extend({
+  type: z.enum(["TEST", "ARTIFACT", "NOTE", "NOT_VERIFIED"]),
+  value: z.string().trim().min(1).max(1000),
+}).strict();
+export const criterionReviewSchema = criterionRef.extend({
+  decision: z.enum(["ACCEPTED", "REJECTED"]),
+  comment: z.string().trim().min(1).max(1000).optional(),
+}).strict();
+const criterionSchema = z.object({
+  number: z.number().int().positive(), text: z.string(),
+  proof: criterionProofSchema.optional(),
+  review: criterionReviewSchema.extend({ reviewerId: z.string() }).optional(),
+});
+export type Criterion = z.infer<typeof criterionSchema>;
+
 export const agentPlanItemSchema = z.object({
+  acceptanceCriteria: criteriaSchema,
   key: z.string().trim().regex(/^[A-Za-z0-9_-]{1,64}$/, "Item keys may contain letters, numbers, underscores, and hyphens"),
   title: z.string().trim().min(1).max(240),
   description: z.string().trim().max(10_000).default(""),
@@ -337,6 +355,7 @@ export const agentPlanItemSchema = z.object({
 });
 export const agentRunKindSchema = z.enum(["IMPLEMENTATION", "REVIEW", "RE_REVIEW", "FIX", "PLAN"]);
 export const agentPlanProposalSchema = z.object({
+  acceptanceCriteria: criteriaSchema,
   sourceRunId: z.string().uuid(),
   summary: z.string().trim().min(1).max(10_000),
   risks: z.array(z.string().trim().min(1).max(1000)).max(50).default([]),
@@ -376,7 +395,7 @@ export const agentContextPackContentSchema = z.object({
   schemaVersion: z.literal(AGENT_CONTEXT_PACK_SCHEMA_VERSION),
   task: z.object({
     id: z.string(), projectKey: z.string(), number: z.number().int().positive(), title: contextPackTextSchema,
-    description: contextPackTextSchema, definitionOfDone: contextPackTextSchema, status: taskStatusSchema,
+    description: contextPackTextSchema, definitionOfDone: contextPackTextSchema, criteria: z.array(criterionSchema).optional(), status: taskStatusSchema,
     priority: taskPrioritySchema, type: taskTypeSchema, branch: contextPackTextSchema.nullable(), phaseId: z.string().nullable(),
   }),
   project: z.object({
@@ -553,6 +572,7 @@ export const phaseDeleteSchema = z.object({
 });
 
 export const taskCreateSchema = z.object({
+  acceptanceCriteria: criteriaSchema,
   title: z.string().trim().min(1).max(240),
   description: z.string().trim().max(10000).default(""),
   definitionOfDone: z.string().trim().max(10000).default(""),
@@ -573,6 +593,8 @@ export const taskCreateSchema = z.object({
 });
 
 export const taskUpdateSchema = taskCreateSchema.partial().extend({
+  criterionProof: criterionProofSchema.optional(),
+  criterionReview: criterionReviewSchema.optional(),
   position: z.number().int().min(0).optional(),
   runId: z.string().uuid().nullable().optional(),
 });
@@ -893,6 +915,7 @@ export interface Task {
   title: string;
   description: string;
   definitionOfDone: string;
+  criteria?: Criterion[];
   status: TaskStatus;
   priority: TaskPriority;
   type: TaskType;
@@ -931,6 +954,7 @@ export interface AgentPlan {
   summary: string;
   risks: string[];
   acceptanceEvidence: string[];
+  acceptanceCriteria?: string[];
   requiresApproval: boolean;
   items: AgentPlanItem[];
   createdTaskIds: Record<string, string>;
