@@ -1075,6 +1075,23 @@ export const migrations: readonly Migration[] = [
       if (await db.get("PRAGMA foreign_key_check", [])) throw new Error("Planning migration broke foreign keys");
     },
   },
+  {
+    version: "0051_project_lessons",
+    async up(executor, dialect) {
+      const mysql = dialect === "mysql";
+      const id = mysql ? "CHAR(36)" : "TEXT";
+      const suffix = mysql ? " ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci" : "";
+      await executor.run(`CREATE TABLE IF NOT EXISTS project_lessons (
+        project_id ${id} NOT NULL, cause CHAR(64) NOT NULL, decision TEXT NOT NULL,
+        decided_by ${id} NOT NULL, decided_at VARCHAR(30) NOT NULL,
+        PRIMARY KEY(project_id, cause), FOREIGN KEY(project_id) REFERENCES projects(id) ON DELETE CASCADE
+      )${suffix}`, []);
+      await executor.run(`CREATE TABLE IF NOT EXISTS lesson_failures (
+        task_id ${id} NOT NULL, cause CHAR(64) NOT NULL, summary TEXT NOT NULL, observed_at VARCHAR(30) NOT NULL,
+        PRIMARY KEY(task_id, cause), FOREIGN KEY(task_id) REFERENCES tasks(id) ON DELETE CASCADE
+      )${suffix}`, []);
+    },
+  },
 ];
 
 async function validateMigrationLedger(adapter: Adapter, registry: readonly Migration[]) {

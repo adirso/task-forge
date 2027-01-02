@@ -10,7 +10,7 @@ import type { PhaseService, PhaseUpdateInput, ProjectCreateInput, ProjectService
 
 const STUCK_THRESHOLD_MS = 4 * 60 * 60 * 1000;
 
-async function projectAccess(repositories: RepositorySet, context: RequestContext, projectId: string) {
+export async function projectAccess(repositories: RepositorySet, context: RequestContext, projectId: string) {
   const project = await repositories.projects.findById(projectId);
   if (!project) throw new NotFoundError("Project");
   if (context.actor.role !== "ADMIN" && !(await repositories.memberships.isMember(projectId, context.actor.userId))) throw new ForbiddenError("You are not a member of this project");

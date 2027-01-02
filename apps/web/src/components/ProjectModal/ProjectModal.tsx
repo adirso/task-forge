@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from "react";
+import { ProjectLessons } from "./ProjectLessons";
 import { Archive, ArchiveRestore, X } from "lucide-react";
 import { DEFAULT_AGENT_WORKFLOW, DEFAULT_DEPENDENCY_RESOLUTION_STATUSES, DEFAULT_PROJECT_REVIEW_POLICY, TASK_STATUSES, type AgentWorkflow, type DependencyResolutionStatus, type Project, type ProjectEscalationPolicy, type ProjectManagementPolicy, type ProjectReviewPolicy, type TaskStatus } from "@taskforge/contracts";
 import { canAutoFocusField } from "../../lib/pointer";
@@ -66,6 +67,7 @@ export function ProjectModal({ project, projects = [], sourceProjects = projects
             <div className="project-modal-main">
               {!project && <label>Based on project<select value={sourceProjectId} onChange={(event) => setSourceProjectId(event.target.value)}><option value="">Start from scratch</option>{sourceProjects.map((source) => <option key={source.id} value={source.id}>{source.name} ({source.key})</option>)}</select><small>Copy members, roles, automations, and workflow settings. The source owner remains owner. Tasks and history are not copied. Requires source owner or administrator access.</small></label>}
               <div className="project-form-row"><label>Project name<input autoFocus={canAutoFocusField()} value={name} onChange={(e) => { const nextName = e.target.value; setName(nextName); if (!keyEdited && !project) setKey(suggestedKey(nextName)); }} placeholder="Website launch" required /></label><label>Key<input value={key} onChange={(e) => { setKeyEdited(true); setKey(e.target.value.replace(/[^A-Za-z0-9]/g, "").toUpperCase()); }} placeholder="WEB" minLength={2} maxLength={8} required disabled={Boolean(project)} /></label></div>
+              {project && <ProjectLessons key={project.id} projectId={project.id} />}
               <label>Description<textarea value={description} onChange={(e) => setDescription(e.target.value)} rows={3} placeholder="What is this project trying to achieve?" /></label>
               <label>Repository URL <span className="optional">Optional</span><input type="text" placeholder="HTTPS, ssh:// or git@host:owner/repo.git" value={repoUrl} onChange={(e) => setRepoUrl(e.target.value)} /></label>
               <label>Local Smithy repository path <span className="optional">Optional</span><input value={localRepoPath} onChange={(e) => setLocalRepoPath(e.target.value)} placeholder="/Users/me/Development/task-forge" /><small>Leave blank to let Smithy clone the repository URL. The Smithy machine needs Git access to the repository.</small></label>

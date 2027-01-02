@@ -1,3 +1,5 @@
+import { LessonService } from "../application/lessons.js";
+import { lessonDecisionSchema } from "@taskforge/contracts";
 import type { FastifyInstance } from "fastify";
 import { memberAddSchema, projectCreateSchema, projectListQuerySchema, projectOrderSchema, projectUpdateSchema } from "@taskforge/contracts";
 import { db } from "../db/database.js";
@@ -11,6 +13,10 @@ const projectContext = (request: Parameters<typeof requestContext>[0], projectId
 
 export async function projectRoutes(app: FastifyInstance) {
   app.addHook("preHandler", app.authenticate);
+  const lessons = new LessonService(createUnitOfWork(db));
+  app.get<{ Params: ProjectParams }>("/:id/lessons", request => lessons.review(requestContext(request), request.params.id));
+  app.patch<{ Params: ProjectParams & { cause: string } }>("/:id/lessons/:cause", request =>
+    lessons.review(requestContext(request), request.params.id, { id: request.params.cause, decision: lessonDecisionSchema.parse(request.body) }));
   app.get("/", { schema: { tags: ["Projects"], summary: "List accessible projects; archived projects are excluded unless ?archived=archived|all" } }, async (request) => ({ projects: await service.list(requestContext(request), projectListQuerySchema.parse(request.query).archived) }));
   app.post("/", { schema: { tags: ["Projects"], summary: "Create a project" } }, async (request, reply) => { const body = projectCreateSchema.parse(request.body); try { return reply.code(201).send({ project: await service.create(requestContext(request), { ...body, repoUrl: body.repoUrl ?? null, localRepoPath: body.localRepoPath ?? null }) }); } catch (error) { if (typeof error === "object" && error !== null && "code" in error && error.code === "CONFLICT") return reply.code(409).send({ error: error instanceof Error ? error.message : "Project name or key is already in use" }); throw error; } });
   app.patch("/order", { schema: { tags: ["Projects"], summary: "Reorder accessible projects" } }, async (request, reply) => { await service.reorder(requestContext(request), projectOrderSchema.parse(request.body).projectIds); return reply.code(204).send(); });

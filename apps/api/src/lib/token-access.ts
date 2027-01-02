@@ -14,6 +14,7 @@ type Requirement = TokenScope | { all: TokenScope[] } | { any: TokenScope[] } | 
 export const WRITE_PERMISSIONS: Record<string, Requirement> = {
   "POST /api/projects": "project:manage",
   "PATCH /api/projects/order": "project:manage",
+  "PATCH /api/projects/:id/lessons/:cause": "project:manage",
   "PATCH /api/projects/:id": "project:manage",
   "DELETE /api/projects/:id": "project:manage",
   "POST /api/projects/:id/agent-workflow/enable": "project:manage",

@@ -44,6 +44,7 @@ function fixture() {
       { id: "finding-unsafe", taskId: task.id, runId: null, authorId: "reviewer", severity: "P2", title: "Unsafe path", body: "Review", filePath: "../private.env", lineNumber: null, disposition: "OPEN", dispositionById: null, dispositionReason: null, decisionOwnerId: null, dueAt: null, createdAt: now, updatedAt: now },
     ] },
     runs: { findById: async (id: string) => id === run.id ? run : null, listForTask: async () => [run] },
+    lessons: { decisions: async () => [] },
     contextPacks: {
       findCurrent: async (runId: string) => packs.filter((pack) => pack.runId === runId).at(-1) ?? null,
       listForRun: async (runId: string) => packs.filter((pack) => pack.runId === runId).slice().reverse(),

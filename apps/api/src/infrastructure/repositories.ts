@@ -1,3 +1,5 @@
+import { causeId, cleanLesson } from "../application/lessons.js";
+import { lessonDecisionSchema } from "@taskforge/contracts";
 import { randomUUID } from "node:crypto";
 import { DEFAULT_DEPENDENCY_RESOLUTION_STATUSES, DEFAULT_PROJECT_REVIEW_POLICY, DEFAULT_PROJECT_STATUSES, TASK_STATUSES, agentBudgetLimitsSchema, agentCapabilityProfileSchema, agentWorkflowSchema, dependencyResolutionStatusesSchema, projectEscalationPolicySchema, projectManagementPolicySchema, projectReviewPolicySchema, type AgentArtifactMetadata, type AgentArtifactType, type AgentUsageBreakdown, type AgentUsageReport, type AgentUsageTotals, type AlertItemType, type RunLimitRequest, type TaskStatus } from "@taskforge/contracts";
 import type { AccountLinkEntity, UserCredentials, ActivityEntity, AlertSubscriptionEntity, BackupScheduleEntity, InboxEntryEntity, FinishedPhaseEntity, AgentArtifactEntity, AgentArtifactSummary, AgentBudgetEntity, AgentContextPackEntity, AgentHandoffEntity, AgentLastActiveEntity, AgentLogEntity, AgentPlanEntity, AgentRunCredentialEntity, AgentRunEntity, AgentUsageEventEntity, ApiTokenEntity, AttachmentEntity, AutomationEntity, DeliveryMonitorHealthEntity, NotificationEntity, PageRequest, PhaseEntity, ProjectEntity, ProjectTrackedTimeEntity, ReportingTaskEntity, TaskDependencyEntity, TaskDispatchEntity, TaskHoldEntity, TaskEntity, TaskFindingEntity, TaskGateEntity, TaskStatusCountEntity, TaskTagEntity, TaskUpdateEntity, UserEntity, WebhookDeliveryEntity } from "../application/models.js";
@@ -812,7 +814,14 @@ function createAgentRunRepository(db: DatabasePort): AgentRunRepository {
     async claim(id, owner, now, leaseExpiresAt) { return Boolean((await db.prepare("UPDATE agent_runs SET status = 'RUNNING', attempt_count = attempt_count + 1, control_version = control_version + 1, executed_by_id = ?, lease_owner = ?, lease_expires_at = ?, heartbeat_at = ?, completed_at = NULL, retry_at = NULL, updated_at = ? WHERE id = ? AND (retry_at IS NULL OR status = 'FAILED') AND control_state = 'ACTIVE' AND (assigned_agent_id IS NULL OR assigned_agent_id = ?) AND status IN ('PENDING', 'FAILED') AND attempt_count < max_attempts").run(owner, owner, leaseExpiresAt, now, now, id, owner)).changes); },
     async recordModel(id, owner, controlVersion, input, now) { return Boolean((await db.prepare("UPDATE agent_runs SET model = ?, escalation_status = ?, escalation_reason = ?, updated_at = ? WHERE id = ? AND status = 'RUNNING' AND control_state = 'ACTIVE' AND control_version = ? AND lease_owner = ?").run(input.model ?? null, input.escalationStatus ?? null, input.escalationReason ?? null, now, id, controlVersion, owner)).changes); },
     async heartbeat(id, owner, controlVersion, now, leaseExpiresAt) { return Boolean((await db.prepare("UPDATE agent_runs SET heartbeat_at = ?, lease_expires_at = ?, updated_at = ? WHERE id = ? AND status = 'RUNNING' AND control_state = 'ACTIVE' AND control_version = ? AND lease_owner = ?").run(now, leaseExpiresAt, now, id, controlVersion, owner)).changes); },
-    async complete(id, owner, controlVersion, status, now, error = null) { return Boolean((await db.prepare("UPDATE agent_runs SET status = ?, last_error = ?, completed_at = ?, lease_owner = NULL, lease_expires_at = NULL, updated_at = ? WHERE id = ? AND status = 'RUNNING' AND control_state = 'ACTIVE' AND control_version = ? AND lease_owner = ?").run(status, error, now, now, id, controlVersion, owner)).changes); },
+    async complete(id, owner, controlVersion, status, now, error = null) {
+      const completed = Boolean((await db.prepare("UPDATE agent_runs SET status = ?, last_error = ?, completed_at = ?, lease_owner = NULL, lease_expires_at = NULL, updated_at = ? WHERE id = ? AND status = 'RUNNING' AND control_state = 'ACTIVE' AND control_version = ? AND lease_owner = ?").run(status, error, now, now, id, controlVersion, owner)).changes);
+      if (completed && status === "FAILED" && error) {
+        const run = await db.prepare("SELECT task_id FROM agent_runs WHERE id = ?").get(id);
+        if (run) await rememberFailure(db, text(run.task_id), error, now);
+      }
+      return completed;
+    },
     async cancel(id, now, error = null) { return Boolean((await db.prepare("UPDATE agent_runs SET status = 'CANCELLED', last_error = ?, completed_at = ?, lease_owner = NULL, lease_expires_at = NULL, updated_at = ? WHERE id = ? AND status IN ('PENDING', 'RUNNING', 'FAILED')").run(error, now, now, id)).changes); },
     async listWaiting() { return (await db.prepare("SELECT * FROM agent_runs WHERE status = 'PENDING' AND control_state = 'ACTIVE' AND retry_at IS NOT NULL ORDER BY retry_at, id").all()).map(toAgentRun); },
     async findIntervention(requestId) {
@@ -872,6 +881,9 @@ function createTaskGateRepository(db: DatabasePort): TaskGateRepository {
     async findByTask(taskId) { const row = await db.prepare("SELECT * FROM task_gate_evidence WHERE task_id = ?").get(taskId); if (!row) return null; const approvals = await db.prepare("SELECT reviewer_id, approved_at FROM task_gate_approvals WHERE task_id = ? AND head_sha = ? ORDER BY approved_at, reviewer_id").all(taskId, row.head_sha); return toTaskGate(row, approvals.map((approval) => ({ reviewerId: text(approval.reviewer_id), approvedAt: text(approval.approved_at) }))); },
     async save(input) {
       const existing = await db.prepare("SELECT task_id, head_sha, approved_head_sha FROM task_gate_evidence WHERE task_id = ?").get(input.taskId);
+      for (const check of input.checks) {
+        if (check.status === "FAIL") await rememberFailure(db, input.taskId, check.name, input.updatedAt);
+      }
       const values = [input.headSha, JSON.stringify(input.requiredChecks), JSON.stringify(input.requiredArtifactTypes ?? []), JSON.stringify(input.checks), input.implementationRunId, input.implementationAgentId, input.approvedHeadSha, input.approvedById, input.approvedAt, input.mergedHeadSha, input.mergedById, input.mergedAt, input.updatedAt, JSON.stringify(input.delivery ?? null), input.repair ? JSON.stringify(input.repair) : null, input.taskId];
       if (existing) await db.prepare("UPDATE task_gate_evidence SET head_sha = ?, required_checks = ?, required_artifact_types = ?, checks_json = ?, implementation_run_id = ?, implementation_agent_id = ?, approved_head_sha = ?, approved_by_id = ?, approved_at = ?, merged_head_sha = ?, merged_by_id = ?, merged_at = ?, updated_at = ?, delivery_json = ?, repair_json = ? WHERE task_id = ?").run(...values);
       else await db.prepare("INSERT INTO task_gate_evidence (head_sha, required_checks, required_artifact_types, checks_json, implementation_run_id, implementation_agent_id, approved_head_sha, approved_by_id, approved_at, merged_head_sha, merged_by_id, merged_at, updated_at, delivery_json, repair_json, task_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)").run(...values);
@@ -1142,6 +1154,51 @@ function createBackupScheduleRepository(db: DatabasePort): BackupScheduleReposit
   };
 }
 
+async function rememberFailure(db: DatabasePort, task: string, raw: string, at: string) {
+  const summary = cleanLesson(raw);
+  const update = db.dialect === "mysql" ? "ON DUPLICATE KEY UPDATE observed_at = VALUES(observed_at)"
+    : "ON CONFLICT(task_id, cause) DO UPDATE SET observed_at = excluded.observed_at";
+  await db.prepare(`INSERT INTO lesson_failures (task_id, cause, summary, observed_at) VALUES (?, ?, ?, ?) ${update}`)
+    .run(task, causeId(summary), summary, at);
+}
+
+function createLessons(db: DatabasePort): RepositorySet["lessons"] {
+  return {
+    async decisions(project) {
+      const rows = await db.prepare("SELECT * FROM project_lessons WHERE project_id = ? ORDER BY decided_at DESC, cause").all(project);
+      return rows.map(row => ({ id: text(row.cause), at: text(row.decided_at), decision: lessonDecisionSchema.parse(JSON.parse(text(row.decision))) }));
+    },
+    async decide(project, id, decision, actor, at) {
+      const existing = await db.prepare("SELECT decision FROM project_lessons WHERE project_id = ? AND cause = ?").get(project, id);
+      if (!existing) {
+        await db.prepare("INSERT INTO project_lessons (project_id, cause, decision, decided_by, decided_at) VALUES (?, ?, ?, ?, ?)")
+          .run(project, id, JSON.stringify(decision), actor, at);
+      } else {
+        await db.prepare("UPDATE project_lessons SET decision = ?, decided_by = ?, decided_at = ? WHERE project_id = ? AND cause = ? AND decision = ?")
+          .run(JSON.stringify(decision), actor, at, project, id, existing.decision);
+      }
+    },
+    async signals(project) {
+      const rows = await db.prepare(`SELECT f.task_id, f.title AS summary, f.created_at AS observed_at FROM task_findings f JOIN tasks t ON t.id=f.task_id WHERE t.project_id=?
+        UNION ALL SELECT f.task_id, f.summary, f.observed_at FROM lesson_failures f JOIN tasks t ON t.id=f.task_id WHERE t.project_id=?
+        UNION ALL SELECT task_id, last_error, completed_at FROM agent_runs WHERE project_id=? AND status='FAILED' AND last_error IS NOT NULL`).all(project, project, project);
+      const signals = rows.map(row => ({ task: text(row.task_id), summary: text(row.summary), at: text(row.observed_at) }));
+      const gates = await db.prepare("SELECT g.task_id, g.checks_json, g.updated_at FROM task_gate_evidence g JOIN tasks t ON t.id=g.task_id WHERE t.project_id=?").all(project);
+      for (const gate of gates) {
+        for (const check of JSON.parse(text(gate.checks_json))) {
+          if (check.status === "FAIL") signals.push({ task: text(gate.task_id), summary: check.name, at: text(gate.updated_at) });
+        }
+      }
+      return signals;
+    },
+    async usage(project) {
+      const rows = await db.prepare("SELECT run_id, task_id, created_at, content FROM agent_context_packs WHERE project_id = ? AND content LIKE ?").all(project, '%"lessons":%');
+      return rows.map(row => ({ run: text(row.run_id), task: text(row.task_id), at: text(row.created_at),
+        ids: (JSON.parse(text(row.content)).lessons ?? []).map((lesson: { id: string }) => lesson.id) }));
+    },
+  };
+}
+
 export function createRepositories(db: DatabasePort): RepositorySet {
-  return { users: createUserRepository(db), projects: createProjectRepository(db), memberships: createMembershipRepository(db), phases: createPhaseRepository(db), tasks: createTaskRepository(db), management: createManagementRepository(db), tags: createTagRepository(db), dependencies: createDependencyRepository(db), updates: createUpdateRepository(db), agentLogs: createAgentLogRepository(db), attachments: createAttachmentRepository(db), automations: createAutomationRepository(db), notifications: createNotificationRepository(db), inbox: createInboxRepository(db), alerts: createAlertRepository(db), backupSchedule: createBackupScheduleRepository(db), accountLinks: createAccountLinkRepository(db), activity: createActivityRepository(db), webhookDeliveries: createWebhookDeliveryRepository(db), reporting: createReportingRepository(db), tokens: createTokenRepository(db), search: createSearchRepository(db), runs: createAgentRunRepository(db), contextPacks: createAgentContextPackRepository(db), handoffs: createAgentHandoffRepository(db), plans: createAgentPlanRepository(db), gates: createTaskGateRepository(db), findings: createTaskFindingRepository(db), deliveryMonitor: createDeliveryMonitorRepository(db), agentUsage: createAgentUsageRepository(db), agentPerformance: createAgentPerformanceRepository(db), agentBudgets: createAgentBudgetRepository(db), artifacts: createAgentArtifactRepository(db) };
+  return { lessons: createLessons(db), users: createUserRepository(db), projects: createProjectRepository(db), memberships: createMembershipRepository(db), phases: createPhaseRepository(db), tasks: createTaskRepository(db), management: createManagementRepository(db), tags: createTagRepository(db), dependencies: createDependencyRepository(db), updates: createUpdateRepository(db), agentLogs: createAgentLogRepository(db), attachments: createAttachmentRepository(db), automations: createAutomationRepository(db), notifications: createNotificationRepository(db), inbox: createInboxRepository(db), alerts: createAlertRepository(db), backupSchedule: createBackupScheduleRepository(db), accountLinks: createAccountLinkRepository(db), activity: createActivityRepository(db), webhookDeliveries: createWebhookDeliveryRepository(db), reporting: createReportingRepository(db), tokens: createTokenRepository(db), search: createSearchRepository(db), runs: createAgentRunRepository(db), contextPacks: createAgentContextPackRepository(db), handoffs: createAgentHandoffRepository(db), plans: createAgentPlanRepository(db), gates: createTaskGateRepository(db), findings: createTaskFindingRepository(db), deliveryMonitor: createDeliveryMonitorRepository(db), agentUsage: createAgentUsageRepository(db), agentPerformance: createAgentPerformanceRepository(db), agentBudgets: createAgentBudgetRepository(db), artifacts: createAgentArtifactRepository(db) };
 }

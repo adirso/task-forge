@@ -495,7 +495,11 @@ async function request<T>(path: string, options: Options = {}): Promise<T> {
   return data as T;
 }
 
+type LessonList = { lessons: import("@taskforge/contracts").ProjectLesson[]; canManage: boolean };
 export const api = {
+  lessons: (project: string, change?: { id: string; decision: import("@taskforge/contracts").LessonDecision }) =>
+    change ? request<LessonList>(`/projects/${project}/lessons/${change.id}`, { method: "PATCH", body: change.decision })
+      : request<LessonList>(`/projects/${project}/lessons`),
   login: (email: string, password: string) => request<AuthResponse>("/auth/login", { method: "POST", body: { email, password } }),
   checkAccountLink: (token: string) => request<AccountLinkDetails>("/auth/links/check", { method: "POST", body: { token } }),
   acceptAccountLink: (input: { token: string; password: string; name?: string }) => request<AuthResponse>("/auth/links/accept", { method: "POST", body: input }),

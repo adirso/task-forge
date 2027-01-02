@@ -1,4 +1,5 @@
 import { mergeBase } from "./merge-target.js";
+import { matchingLessons } from "./lessons.js";
 import { createHash, randomUUID } from "node:crypto";
 import { AGENT_CONTEXT_PACK_SCHEMA_VERSION, agentContextPackContentSchema, type AgentContextPackContent } from "@taskforge/contracts";
 import { ForbiddenError, NotFoundError } from "./errors.js";
@@ -93,10 +94,12 @@ export async function assembleContextPack(repositories: RepositorySet, run: Agen
   const omittedUpdates = Math.max(0, updates.length - includedUpdates);
   const safeFindings = [...findings].sort((a, b) => a.updatedAt.localeCompare(b.updatedAt) || a.id.localeCompare(b.id));
   const relevantFiles = [...new Set(safeFindings.map((finding) => safeRelativePath(finding.filePath)).filter((value): value is string => Boolean(value)))].sort();
+  const lessons = matchingLessons(await repositories.lessons.decisions(project.id), task.type, run.kind, relevantFiles);
   const approved = ["IMPLEMENTATION", "FIX"].includes(run.kind)
     ? (await repositories.plans.listForTask(run.taskId)).find(plan => plan.status === "APPROVED") : undefined;
   const content: AgentContextPackContent = {
     ...(approved ? { approvedPlan: redact(JSON.stringify({ summary: approved.summary, risks: approved.risks, acceptanceEvidence: approved.acceptanceEvidence, items: approved.items })) } : {}),
+    ...(lessons.length ? { lessons } : {}),
     schemaVersion: AGENT_CONTEXT_PACK_SCHEMA_VERSION,
     task: {
       id: task.id, projectKey: project.key, number: task.number, title: redact(task.title), description: redact(task.description),
@@ -176,14 +179,8 @@ function safeRepositoryUrl(value: string | null) {
   } catch { return null; }
 }
 
-export function redact(value: string) {
-  return value
-    .replace(/-----BEGIN [^-]*PRIVATE KEY-----[\s\S]*?-----END [^-]*PRIVATE KEY-----/gi, "[REDACTED PRIVATE KEY]")
-    .replace(/(authorization\s*:\s*bearer\s+|\b(?:token|password|secret|api[_-]?key|private[_-]?key)\s*[=:]\s*)([^\s,;]+)/gi, "$1[REDACTED]")
-    .replace(/\b(?:tfr?|sk|gh[opusr])_[A-Za-z0-9_-]+\b/g, "[REDACTED]")
-    .replace(/([a-z][a-z0-9+.-]*:\/\/)[^\s/@:]+:[^\s/@]+@/gi, "$1[REDACTED]@")
-    .slice(0, 10_000);
-}
+import { redact } from "./redact.js";
+export { redact };
 
 function stableStringify(value: unknown): string {
   if (Array.isArray(value)) return `[${value.map(stableStringify).join(",")}]`;
